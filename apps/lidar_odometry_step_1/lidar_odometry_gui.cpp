@@ -724,7 +724,7 @@ void step1(const std::string& input_folder_name, const std::atomic<bool>& loPaus
         else
         {
             std::string message_info = "Problem with loading data from folder '" + input_folder_name +
-                "' (Pease check if folder exists). Program will close once You click OK!!!";
+                "' (Please check if folder exists). Program will close once You click OK!!!";
             std::cout << message_info << std::endl;
             throw std::runtime_error("Input data loading failed: " + input_folder_name);
         }

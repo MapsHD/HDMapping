@@ -29,10 +29,21 @@ set(HDMAPPING_INSTALL_COMPONENT "applications")
 # suffix, so the installed Windows name keeps its .exe. DESTDIR has to be
 # honoured explicitly, the way CMake's own generated cmake_install.cmake does,
 # because CPack stages the DEB through it.
+#
+# On Windows it also embeds utf8.manifest, so every tool uses UTF-8 for narrow
+# (char) paths, as Linux and macOS do. Without it, paths with non-ASCII
+# characters break between the ANSI code page and UTF-8 users (LASzip,
+# portable-file-dialogs).
+set(HDMAPPING_UTF8_MANIFEST "${CMAKE_CURRENT_LIST_DIR}/utf8.manifest")
+
 function(hdmapping_install_app)
     foreach(target_name IN LISTS ARGN)
         if(NOT TARGET ${target_name})
             message(FATAL_ERROR "hdmapping_install_app: no such target '${target_name}'")
+        endif()
+
+        if(WIN32)
+            target_sources(${target_name} PRIVATE "${HDMAPPING_UTF8_MANIFEST}")
         endif()
 
         install(TARGETS ${target_name} RUNTIME DESTINATION bin COMPONENT ${HDMAPPING_INSTALL_COMPONENT})

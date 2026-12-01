@@ -121,7 +121,7 @@ Nothing fails if you miss one of these steps:
 1. `add_subdirectory(apps/<tool>)` in the top-level `CMakeLists.txt`, under the right `BUILD_WITH_*` option. Without
    it the tool isn't built.
 2. `hdmapping_install_app(<target>)` in the tool's `CMakeLists.txt`. Without it the tool is missing from the install
-   and the Debian package.
+   and the Debian package, and on Windows it lacks the UTF-8 manifest (`cmake/utf8.manifest`) and fails on non-ASCII paths.
 3. The `EXPECTED` list in `deploy_mandeye.bat`. Without it the Windows deploy doesn't warn when the tool stops being
    built.
 

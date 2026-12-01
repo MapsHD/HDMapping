@@ -34,6 +34,15 @@ static bool save_cache_data(LidarOdometryParams& params, const std::string& path
     return true;
 }
 
+//! Prints why compute_step_1 stopped and records it in the run report, whose errors the GUI shows. Returns false.
+static bool step_1_failed(const LidarOdometryParams& params, const std::string& reason)
+{
+    std::cerr << reason << std::endl;
+    if (params.run_report)
+        params.run_report->fail(reason);
+    return false;
+}
+
 static void release_freed_heap()
 {
 #if defined(__GLIBC__)
@@ -433,8 +442,10 @@ bool load_data(
 
         fs::path wdp = fs::path(working_directory) / "preview";
         params.working_directory_preview = wdp.string();
-        fs::path wdp_cache = fs::path(working_directory) / "cache";
-        params.working_directory_cache = wdp_cache.string();
+        const CacheLocation cache = current_cache_location(working_directory, params.session_cache_choice);
+        params.working_directory_cache = new_run_cache_folder(cache, working_directory).string();
+        if (params.run_report && cache.kind != CacheKind::DataFolder)
+            params.run_report->addVolume(cache.base, "cache");
 
         params.raw_cloud_loader.reset();
         if (params.lazy_load_raw_clouds)
@@ -471,10 +482,11 @@ bool load_data(
                 minSize,
                 [&](size_t i)
                 {
+                    auto data = L.load(i);
+                    // after the read: a cloud drive may report other metadata once it has downloaded the file
                     std::error_code ec;
                     L.file_size[i] = fs::file_size(L.files[i], ec);
                     L.file_time[i] = fs::last_write_time(L.files[i], ec);
-                    auto data = L.load(i);
                     L.n[i] = data.size();
                     if (!data.empty())
                     {
@@ -741,10 +753,7 @@ bool compute_step_1(
     if (loader)
     {
         if (ppf.size() != loader->n.size())
-        {
-            std::cerr << "lazy_load_raw_clouds: the cloud vector does not belong to the last load_data\n";
-            return false;
-        }
+            return step_1_failed(params, "lazy_load_raw_clouds: the cloud vector does not belong to the last load_data");
         // the flags describe THIS vector: a re-run reads every file again, and a file counts as loaded only if it is
         for (size_t i = 0; i < ppf.size(); i++)
         {
@@ -755,7 +764,7 @@ bool compute_step_1(
     for (size_t fi = 0; fi < pointsPerFile.size(); fi++)
     {
         if (!lazy_ensure(loader, ppf, fi))
-            return false;
+            return step_1_failed(params, loader->error);
         const auto& pp = pointsPerFile[fi];
         // number_of_points += pp.size();
         for (const auto& p : pp)
@@ -797,10 +806,10 @@ bool compute_step_1(
     std::cout << "number of poses: " << poses.size() << std::endl;
 
     if (poses.empty())
-    {
-        std::cerr << "Loading poses went wrong! Could not load poses!" << std::endl;
-        return false;
-    }
+        return step_1_failed(
+            params,
+            "No trajectory poses after the initial points: the IMU data is missing or ends before the LiDAR data (" +
+                std::to_string(trajectory.size()) + " IMU poses in total)");
 
     int threshold = params.threshold_nr_poses;
 
@@ -813,7 +822,7 @@ bool compute_step_1(
     if (!fs::exists(wdp_cache))
     {
         std::cout << "Creating folder: " << wdp_cache << "\n";
-        fs::create_directory(wdp_cache);
+        fs::create_directories(wdp_cache); // with a cache location that does not exist yet
     }
 
     for (size_t i = 0; i < n_iter; i++)
@@ -860,7 +869,7 @@ bool compute_step_1(
                 else if (L.t_first[index] < t1) // may hold points in [t0, t1): load; the search below decides
                 {
                     if (!lazy_ensure(loader, ppf, index))
-                        return false;
+                        return step_1_failed(params, loader->error);
                 }
             }
         }
@@ -1480,6 +1489,7 @@ void remove_cache(const LidarOdometryParams& params)
 std::vector<WorkerData> run_lidar_odometry(const std::string& input_dir, LidarOdometryParams& params)
 {
     HDMAP_ZONE_SCOPE("run_lidar_odometry");
+    check_output_folders(input_dir, params.session_cache_choice); // before anything is loaded
     Session session;
     std::vector<WorkerData> worker_data;
     std::vector<std::string> input_file_names;

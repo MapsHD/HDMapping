@@ -223,6 +223,14 @@ bool gui_xy_grid_01x01 = false;
 TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 ///////////////////////////////////////////////////////////////////////////////////
 
+//! Gives every session's point clouds the current point_size (View > Points size, keys 1-9).
+void applyPointSizeToSessions()
+{
+    for (auto& session : sessions)
+        for (auto& point_cloud : session.point_clouds_container.point_clouds)
+            point_cloud.point_size = point_size;
+}
+
 void ndt_gui()
 {
     static bool compute_mean_and_cov_for_bucket = false;
@@ -637,9 +645,7 @@ void loop_closure_gui()
             if (point_size < 1)
                 point_size = 1;
             if (tmp_point_size != point_size)
-                for (auto& session : sessions)
-                    for (auto& point_cloud : session.point_clouds_container.point_clouds)
-                        point_cloud.point_size = point_size;
+                applyPointSizeToSessions();
         }
 
         ImGui::Text("Manualy adding edges from session %d to %d", first_session_index, second_session_index);
@@ -3055,7 +3061,11 @@ void display()
         }
     }
 
+    // Keys 1-9 set point_size, which the sessions' point clouds don't read by themselves
+    const int point_size_before_keys = point_size;
     view_kbd_shortcuts();
+    if (point_size != point_size_before_keys)
+        applyPointSizeToSessions();
 
     if (IsFileDropped())
         loadDroppedFiles();
@@ -3811,9 +3821,7 @@ void display()
                     point_size = 10;
 
                 if (tmp != point_size)
-                    for (auto& session : sessions)
-                        for (auto& point_cloud : session.point_clouds_container.point_clouds)
-                            point_cloud.point_size = point_size;
+                    applyPointSizeToSessions();
 
                 ImGui::Separator();
             }

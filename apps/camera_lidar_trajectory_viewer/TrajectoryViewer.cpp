@@ -57,6 +57,7 @@ static const std::vector<raylib_widgets::ShortcutEntry> appShortcuts = {
     { "Normal keys", "C", "Toggle compass/ruler" },
     { "", "P", "Toggle show path" },
     { "", "V", "Toggle show frustums" },
+    { "", "1-9", "Point size" },
     { "", SHORTCUT_CTRL " (tap)", "Toggle Intensity <-> RGB point color" },
     { "", SHORTCUT_CTRL "+O", "Select session (.mjs)" },
     { "", SHORTCUT_CTRL "+Shift+O", "Select CAMERA_0 directory" },
@@ -2562,6 +2563,10 @@ int main(int argc, char* argv[])
                     s.orbit.setEulerPreset(raylib_widgets::OrbitCamera::EulerPreset::Reset);
                 if (IsKeyPressed(KEY_O))
                     s.orbit.isOrtho = !s.orbit.isOrtho;
+                // 1-9: point size, as in steps 2 and 3
+                for (int size = 1; size <= 9; size++)
+                    if (IsKeyPressed(KEY_ZERO + size))
+                        s.pointSize = static_cast<float>(size);
             }
 
             if (shiftDown && IsKeyPressed(KEY_R))

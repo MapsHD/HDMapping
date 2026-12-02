@@ -11,6 +11,8 @@
 #include <malloc.h>
 #endif
 
+#include "spdlog/spdlog.h"
+
 #include <functional>
 
 namespace fs = std::filesystem;
@@ -268,6 +270,45 @@ bool load_data(
         const auto preloadedCalibration = MLvxCalib::GetCalibrationFromFile(calibrationFile);
         const std::string imuSnToUse = MLvxCalib::GetImuSnToUse(calibrationFile);
         const auto idToSn = MLvxCalib::GetIdToSnMapping(sn_file);
+
+        // gate invalid calibration
+        std::stringstream err;
+        if (idToSn.size() > 1)
+        {
+            bool valid = true;
+            for (const auto& [_, sn] : idToSn)
+            {
+                if (!preloadedCalibration.contains(sn))
+                {
+                    valid = false;
+                    err << "Missing serial number from calibration file " << sn.c_str() << "\n";
+                }
+            }
+
+            if (!valid)
+            {
+                err << "Data containst Lidars with those serial numbers :" << std::endl;
+                for (const auto& [id, sn] : idToSn)
+                {
+                    err << " - " << id << " : " << sn.c_str() << "\n";
+                }
+
+                if (calibrationFile.empty())
+                {
+                    err << "But no calibration was given found\n";
+                }
+                else
+                {
+                    err << "Calibration file found : " << calibrationFile.c_str() << ", but contains following Lidars : \n";
+                    for (const auto& [sn, _] : preloadedCalibration)
+                    {
+                        err << " - " << sn << "\n";
+                    }
+                }
+                spdlog::error(err.str());
+                throw std::runtime_error(err.str());
+            }
+        }
 
         if (!preloadedCalibration.empty())
         {

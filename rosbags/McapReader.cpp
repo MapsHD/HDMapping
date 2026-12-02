@@ -9,6 +9,7 @@
 #include <mcap/reader.hpp>
 
 #include <algorithm>
+#include <fstream>
 #include <iostream>
 #include <unordered_map>
 
@@ -31,6 +32,9 @@ namespace rosbags
 
     struct McapFileReader::Impl
     {
+        // Read through an ifstream, not mcap's FILE* reader: that one seeks with fseek((long)offset), which is 32 bits
+        // on Windows and breaks past 2 GB. Declared before `reader`, which reads from it until it is destroyed.
+        std::ifstream stream;
         mcap::McapReader reader;
         McapReaderOptions options;
         ResolvedTopics resolved;
@@ -98,7 +102,13 @@ namespace rosbags
     {
         impl_->options = options;
 
-        auto status = impl_->reader.open(path.string());
+        impl_->stream.open(path, std::ios::binary);
+        if (!impl_->stream.is_open())
+        {
+            impl_->error = "failed to open " + path.string();
+            return;
+        }
+        auto status = impl_->reader.open(impl_->stream);
         if (!status.ok())
         {
             impl_->error = "failed to open " + path.string() + ": " + status.message;

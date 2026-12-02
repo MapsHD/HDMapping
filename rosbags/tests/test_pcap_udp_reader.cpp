@@ -107,6 +107,7 @@ TEST_CASE("PcapUdpReader: a zstd-compressed capture reads the same as the plain 
     pcap_test::writePcap(plain, sampleFrames());
     std::ifstream in(plain, std::ios::binary);
     const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close(); // Windows cannot remove a file that is still open
     std::vector<char> packed(ZSTD_compressBound(bytes.size()));
     const size_t packed_size = ZSTD_compress(packed.data(), packed.size(), bytes.data(), bytes.size(), 3);
     REQUIRE_FALSE(ZSTD_isError(packed_size));

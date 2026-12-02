@@ -1633,7 +1633,7 @@ bool initialize_lidar_odometry(
             update_rgd(params.in_out_params_indoor, params.buckets_indoor, pp, params.m_g.translation(), &lookup_stats.indoor_lookups);
         }
 
-        if (!fs::exists(params.working_directory_preview))
+        if (params.save_preview_point_clouds && !fs::exists(params.working_directory_preview))
         {
             spdlog::info("Creating folder: {}", params.working_directory_preview);
             fs::create_directory(params.working_directory_preview);
@@ -2608,7 +2608,7 @@ static bool compute_step_2_impl(
 
             // temp save
             HDMAP_ZONE_BEGIN(temp_save, "temp_save_laz");
-            if (i % 100 == 0)
+            if (params.save_preview_point_clouds && i % 100 == 0)
             {
                 std::vector<Eigen::Vector3d> global_pointcloud;
                 std::vector<unsigned short> intensity;

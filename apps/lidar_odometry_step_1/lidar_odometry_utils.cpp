@@ -4,6 +4,7 @@
 #include <cstring>
 #include <filesystem>
 #include <regex>
+#include <system_error>
 #include <tbb/parallel_for_each.h>
 #include <tbb/parallel_invoke.h>
 
@@ -489,6 +490,9 @@ std::vector<std::tuple<std::pair<double, double>, Eigen::Vector3f, Eigen::Vector
                 myfile.close();
             }
         }
+    } catch (const std::system_error&)
+    {
+        throw; // the file could not be read (e.g. a network or cloud drive failed): stop rather than lose its IMU data
     } catch (const std::exception& e)
     {
         std::cout << "load_imu error for file: '" << imu_file << "'" << e.what() << std::endl;

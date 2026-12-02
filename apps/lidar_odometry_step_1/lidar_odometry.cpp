@@ -173,8 +173,8 @@ static bool load_from_source(
             return false;
         }
         rotate_imu(imu_data, imu_offset);
-        std::cout << "IMU readings rotated by offset quaternion (w x y z): " << params.imu_offset_qw << " " << params.imu_offset_qx
-                  << " " << params.imu_offset_qy << " " << params.imu_offset_qz << "\n";
+        std::cout << "IMU readings rotated by offset quaternion (w x y z): " << params.imu_offset_qw << " " << params.imu_offset_qx << " "
+                  << params.imu_offset_qy << " " << params.imu_offset_qz << "\n";
     }
 
     if (params.imu_target_rate_hz > 0.0)

@@ -76,6 +76,8 @@ public:
     void pause(bool paused);
     void finishOperation(const std::string& status = "completed");
     void fail(const std::string& error);
+    //! Errors recorded so far by fail() and the cache checks, oldest first.
+    std::vector<std::string> errors() const;
     bool cacheFile(
         const std::filesystem::path& path, double writeSeconds, const std::string& kind, std::optional<std::uint64_t> expectedBytes = {});
     void cachePrepared();

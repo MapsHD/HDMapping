@@ -17,6 +17,8 @@ add_executable(lidar_odometry_step_1_tests
     test_mlvx_calib.cpp
     test_lidar_gaps.cpp
     ../lidar_odometry_utils.cpp
+    ../output_folders.cpp
+    test_output_folders.cpp
 )
 
 target_include_directories(lidar_odometry_step_1_tests PRIVATE

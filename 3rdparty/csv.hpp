@@ -36,11 +36,13 @@ SOFTWARE.
 
 #include <algorithm>
 #include <deque>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -6413,12 +6415,22 @@ namespace csv {
         /** @name Multi-Threaded File Reading: Flags and State */
         ///@{
         std::thread read_csv_worker; /**< Worker thread for read_csv() */
+        // HDMapping: an exception escaping the worker thread called std::terminate; it is kept here instead and
+        // rethrown on the reading thread once the worker has been joined
+        std::exception_ptr read_csv_exception = nullptr;
         ///@}
+
+        /** Rethrow what read_csv() threw on the worker thread; call after joining it */
+        void rethrow_read_csv_exception() {
+            if (this->read_csv_exception)
+                std::rethrow_exception(std::exchange(this->read_csv_exception, nullptr));
+        }
 
         /** Read initial chunk to get metadata */
         void initial_read() {
             this->read_csv_worker = std::thread(&CSVReader::read_csv, this, internals::ITERATION_CHUNK_SIZE);
             this->read_csv_worker.join();
+            this->rethrow_read_csv_exception();
         }
 
         void trim_header();
@@ -7130,7 +7142,8 @@ namespace csv {
             std::error_code error;
             this->data_ptr->_data = std::make_shared<mio::basic_mmap_source<char>>(mio::make_mmap_source(this->_filename, this->mmap_pos, length, error));
             this->mmap_pos += length;
-            if (error) throw error;
+            // HDMapping: a std::exception naming the file instead of a bare std::error_code, which no caller catches
+            if (error) throw std::system_error(error, "cannot read '" + this->_filename + "'");
 
             auto mmap_ptr = (mio::basic_mmap_source<char>*)(this->data_ptr->_data.get());
 
@@ -7517,11 +7530,16 @@ namespace csv {
         // Tell read_row() to listen for CSV rows
         this->records->notify_all();
 
-        this->parser->set_output(*this->records);
-        this->parser->next(bytes);
+        try {
+            this->parser->set_output(*this->records);
+            this->parser->next(bytes);
 
-        if (!this->header_trimmed) {
-            this->trim_header();
+            if (!this->header_trimmed) {
+                this->trim_header();
+            }
+        }
+        catch (...) {
+            this->read_csv_exception = std::current_exception(); // HDMapping: rethrown by the reading thread
         }
 
         // Tell read_row() to stop waiting
@@ -7557,6 +7575,7 @@ namespace csv {
                     // Reading thread is not active => start another one
                     if (this->read_csv_worker.joinable())
                         this->read_csv_worker.join();
+                    this->rethrow_read_csv_exception(); // HDMapping: a failed chunk would otherwise be read again forever
 
                     this->read_csv_worker = std::thread(&CSVReader::read_csv, this, internals::ITERATION_CHUNK_SIZE);
                 }
@@ -7594,6 +7613,7 @@ namespace csv {
         if (this->records->empty()) {
             this->read_csv_worker = std::thread(&CSVReader::read_csv, this, internals::ITERATION_CHUNK_SIZE);
             this->read_csv_worker.join();
+            this->rethrow_read_csv_exception();
 
             // Still empty => return end iterator
             if (this->records->empty()) return this->end();

@@ -23,10 +23,12 @@ struct RawCloudLoader
     std::vector<double> t_first, t_last;
     std::vector<size_t> n;
     std::vector<char> loaded, done;
+    std::string error; //!< why lazy_ensure last refused a file
 };
 
 //! Load file i if step 1 needs it and it is not in memory. Lazy loading reads every file twice (the range pass in
 //! load_data, then here), so a file that changed in between is refused rather than silently processed.
+//! @return false if file i was refused; L->error says why
 bool lazy_ensure(RawCloudLoader* L, std::vector<std::vector<Point3Di>>& ppf, size_t i);
 
 void lazy_release(RawCloudLoader* L, std::vector<std::vector<Point3Di>>& ppf, size_t i);

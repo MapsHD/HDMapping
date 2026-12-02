@@ -414,6 +414,12 @@ void RunReport::fail(const std::string& error)
     status_ = "partial_failure";
 }
 
+std::vector<std::string> RunReport::errors() const
+{
+    std::lock_guard lock(mutex_);
+    return errors_;
+}
+
 void RunReport::addVolume(const std::filesystem::path& path, const std::string& role)
 {
     const auto root = volumePath(path);

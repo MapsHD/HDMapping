@@ -16,6 +16,7 @@ set(SOURCES
   ${STEP1_DIR}/lidar_odometry.cpp
   ${STEP1_DIR}/points_global_spill.cpp
   ${STEP1_DIR}/raw_cloud_loader.cpp
+  ${STEP1_DIR}/output_folders.cpp
   ${STEP1_DIR}/toml_io.cpp
   "../../core/src/utils.cpp"
 )

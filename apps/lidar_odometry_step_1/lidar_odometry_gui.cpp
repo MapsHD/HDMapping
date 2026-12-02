@@ -701,6 +701,7 @@ void step1(const std::string& input_folder_name, const std::atomic<bool>& loPaus
 
     if (fs::exists(input_folder_name))
     {
+        check_output_folders(input_folder_name, params.session_cache_choice); // before anything is loaded
         RunReport::Scope discovery(params.run_report.get(), RunReport::Stage::Loading);
         for (const auto& entry : fs::directory_iterator(input_folder_name))
             if (entry.is_regular_file())
@@ -723,11 +724,13 @@ void step1(const std::string& input_folder_name, const std::atomic<bool>& loPaus
         else
         {
             std::string message_info = "Problem with loading data from folder '" + input_folder_name +
-                "' (Pease check if folder exists). Program will close once You click OK!!!";
+                "' (Please check if folder exists). Program will close once You click OK!!!";
             std::cout << message_info << std::endl;
             throw std::runtime_error("Input data loading failed: " + input_folder_name);
         }
     }
+    else
+        throw std::runtime_error("Data folder not found: " + input_folder_name);
 }
 
 void step2(const std::atomic<bool>& loPause)
@@ -1962,6 +1965,8 @@ static void launchPipeline(const std::string& folder, bool compute, bool save)
                 }
             } catch (const std::exception& error)
             {
+                // Loading a folder starts a new run report, so its errors are this run's reasons for the failure.
+                const auto reasons = params.run_report && !folder.empty() ? params.run_report->errors() : std::vector<std::string>{};
                 if (params.run_report)
                 {
                     params.run_report->fail(error.what());
@@ -1969,10 +1974,13 @@ static void launchPipeline(const std::string& folder, bool compute, bool save)
                 }
                 std::lock_guard lock(completionMutex);
                 completionMessage = std::string("Operation failed: ") + error.what();
+                for (const auto& reason : reasons)
+                    completionMessage += "\n" + reason;
                 try
                 {
                     const fs::path input = folder.empty() ? fs::path(working_directory) : fs::path(folder);
-                    if (fs::is_directory(input))
+                    // a folder that is not writable gets no failure report: the popup is the report
+                    if (!dynamic_cast<const NotWritableError*>(&error) && fs::is_directory(input))
                     {
                         const auto output = get_next_result_path(input.string());
                         if (save_failed_run_report(params, output, error.what()))
@@ -2000,6 +2008,7 @@ bool step1(
     const std::atomic<bool>& loPause)
 {
     params.run_report = std::make_shared<RunReport>(folder, params.points_global_spill_directory, "cli");
+    check_output_folders(folder, params.session_cache_choice); // before anything is loaded
     std::vector<std::string> input_file_names;
     RunReport::Scope discovery(params.run_report.get(), RunReport::Stage::Loading);
 
@@ -2054,6 +2063,49 @@ bool confirm_close()
     if (!loLoading)
         loPause.store(true);
     return false;
+}
+
+//! Menu bar entry next to "Load & process scanning": shows where the cache goes and picks another location for this
+//! session. The menu bar is hidden during a run, so the location cannot change under one.
+static void cache_location_menu()
+{
+    const CacheLocation location = current_cache_location({}, params.session_cache_choice);
+    const char* kind = location.kind == CacheKind::DataFolder ? "data folder"
+        : location.kind == CacheKind::SystemTemp              ? "system temp"
+                                                              : "custom";
+    const std::string title = std::string("Cache: ") + kind + "###cache_location";
+    if (ImGui::BeginMenu(title.c_str()))
+    {
+        ImGui::TextDisabled("Where step 1 keeps its intermediate files (%s)", cache_source_label(location.source));
+        if (location.kind == CacheKind::DataFolder)
+            ImGui::TextUnformatted("Next to the data: <data folder>/cache_<time>_<process id>");
+        else
+        {
+            const std::u8string base = location.base.u8string();
+            ImGui::TextUnformatted(std::string(base.begin(), base.end()).c_str());
+            std::error_code error;
+            const auto space = fs::space(location.base, error);
+            if (error)
+                ImGui::TextDisabled("Free space unknown (%s)", error.message().c_str());
+            else
+                ImGui::Text("Free: %.1f GiB", static_cast<double>(space.available) / (1024.0 * 1024.0 * 1024.0));
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Data folder", nullptr, location.kind == CacheKind::DataFolder))
+            params.session_cache_choice = CacheChoice{ CacheKind::DataFolder, {} };
+        if (ImGui::MenuItem("System temporary folder", nullptr, location.kind == CacheKind::SystemTemp))
+            params.session_cache_choice = CacheChoice{ CacheKind::SystemTemp, {} };
+        if (ImGui::MenuItem("Custom folder...", nullptr, location.kind == CacheKind::Custom))
+        {
+            const std::string folder = mandeye::fd::SelectFolder("Select the cache location");
+            if (!folder.empty())
+                params.session_cache_choice = CacheChoice{ CacheKind::Custom, fs::path(folder) };
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Cache location for intermediate files (gigabytes for long recordings). Set HD_MAPPING_CACHE_DIR to change the default.");
 }
 
 //! The detached run thread can't be joined and still uses the globals, so the process ends
@@ -2562,6 +2614,8 @@ void display()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
                     "Select folder from where to load data and start processing (" SHORTCUT_CTRL "+O), or drop the folder on the window");
+
+            cache_location_menu();
 
             ImGui::SameLine();
             ImGui::Dummy(ImVec2(20, 0));

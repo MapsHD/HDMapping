@@ -21,6 +21,8 @@
 
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 
+#include "output_folders.h"
+
 #include <Core/ndt.h>
 #include <Core/structures.h>
 #include <Core/transformations.h>
@@ -196,7 +198,9 @@ struct LidarOdometryParams
     // paths
     std::string current_output_dir = "";
     std::string working_directory_preview = "";
-    std::string working_directory_cache = "";
+    std::string working_directory_cache = ""; // the per-run cache folder, set by load_data
+    //! Cache location picked in the GUI; deliberately not a TOML parameter (HD_MAPPING_CACHE_DIR is the persistent one)
+    std::optional<CacheChoice> session_cache_choice;
 
     // other
     Eigen::Affine3d m_g = Eigen::Affine3d::Identity();

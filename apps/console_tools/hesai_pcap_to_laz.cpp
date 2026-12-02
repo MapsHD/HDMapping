@@ -1,5 +1,5 @@
 // hesai_pcap_to_laz: a recording -> mandeye session directory, read through the recording sources exactly as
-// lidar_odometry_step_1 reads it. Meant for Hesai captures (.pcap / .pcap.zst files or a lidar_recorder session
+// lidar_odometry_step_1 reads it. Meant for Hesai captures (.pcap / .pcap.zstd files or a lidar_recorder session
 // directory), but any registered recording kind converts the same way.
 //
 // Each chunk of the recording becomes one lidarNNNN.laz (all its points, nothing filtered); every IMU sample goes to the
@@ -28,7 +28,7 @@ namespace
     void print_usage(const char* argv0)
     {
         spdlog::error("Usage: {} <input> [<input> ...] <output_session_dir>", argv0);
-        spdlog::error("  input   a recording lidar_odometry_step_1 opens: Hesai .pcap / .pcap.zst files or a");
+        spdlog::error("  input   a recording lidar_odometry_step_1 opens: Hesai .pcap / .pcap.zstd files or a");
         spdlog::error("          lidar_recorder session directory (correction.dat next to them), ROS1 bags, MCAP files");
         spdlog::error("  output_session_dir  written as mandeye lidarNNNN.laz + imuNNNN.csv chunk pairs, one per");
         spdlog::error("                      chunk of the recording");

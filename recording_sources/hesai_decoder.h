@@ -59,8 +59,13 @@ private:
 };
 
 /**
- * @brief The lidarNNNN.pcap.zst chunks of a lidar_recorder session directory (a .pcap where there is no .zst of the
- * same chunk), in order; incomplete .part chunks are skipped.
+ * @brief True for a Hesai capture file name: .pcap, or zstd-compressed .pcap.zstd (as lidar_recorder writes) / .pcap.zst.
+ */
+bool is_hesai_capture(const std::filesystem::path& file);
+
+/**
+ * @brief The lidarNNNN.pcap.zstd / .pcap.zst chunks of a lidar_recorder session directory (a .pcap where there is no
+ * compressed copy of the same chunk), in order; incomplete .part chunks are skipped.
  * @param dir The session directory.
  * @return The chunk files; empty when the directory holds none.
  */

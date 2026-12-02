@@ -207,7 +207,7 @@ if (MSVC)
 endif()
 
 # hesai_pcap_to_laz: a recording -> mandeye session directory, read through the recording sources
-# (recording_sources/) exactly as lidar_odometry_step_1 reads it: Hesai .pcap / .pcap.zst captures or a lidar_recorder
+# (recording_sources/) exactly as lidar_odometry_step_1 reads it: Hesai .pcap / .pcap.zstd captures or a lidar_recorder
 # session, or any other registered kind. The kinds register themselves, so their files are compiled in here.
 include(${REPOSITORY_DIRECTORY}/recording_sources/recording_sources.cmake)
 add_executable(

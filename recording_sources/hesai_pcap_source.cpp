@@ -12,12 +12,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-    bool is_capture(const fs::path& file)
-    {
-        const std::string name = file.filename().string();
-        return name.ends_with(".pcap") || name.ends_with(".pcap.zst");
-    }
-
     //! The captures of paths in recording order: files as given, a folder's lidarNNNN chunks; empty when a path is neither.
     std::vector<fs::path> captures(const std::vector<fs::path>& paths)
     {
@@ -25,7 +19,7 @@ namespace
         for (const auto& path : paths)
         {
             std::error_code ec;
-            if (fs::is_regular_file(path, ec) && is_capture(path))
+            if (fs::is_regular_file(path, ec) && is_hesai_capture(path))
                 files.push_back(path);
             else if (fs::is_directory(path, ec))
             {
@@ -235,7 +229,7 @@ std::shared_ptr<RecordingSource> HesaiPcapSource::open(const std::vector<fs::pat
     auto files = captures(paths);
     if (files.empty())
     {
-        error = "no .pcap or .pcap.zst file";
+        error = "no .pcap, .pcap.zstd or .pcap.zst file";
         return nullptr;
     }
     std::error_code ec;
@@ -251,7 +245,7 @@ std::shared_ptr<RecordingSource> HesaiPcapSource::open(const std::vector<fs::pat
 
 std::vector<std::string> HesaiPcapSource::fileFilter()
 {
-    return { "Hesai capture (*.pcap *.pcap.zst)", "*.pcap *.zst" };
+    return { "Hesai capture (*.pcap *.pcap.zstd *.pcap.zst)", "*.pcap *.zstd *.zst" };
 }
 
 HDMAPPING_REGISTER_RECORDING_SOURCE(HesaiPcapSource)

@@ -12,8 +12,9 @@
 // rosbags/McapWriter.h), which a header included by GUI code cannot guarantee.
 
 /**
- * @brief Hesai pcap captures as a recording: a lidar_recorder session (its lidarNNNN.pcap.zst chunks) or a set of .pcap
- * / .pcap.zst files, each file one chunk, decoded with the lidar's angle correction (correction.dat next to the files).
+ * @brief Hesai pcap captures as a recording: a lidar_recorder session (its lidarNNNN.pcap.zstd chunks) or a set of
+ * .pcap / .pcap.zstd / .pcap.zst files, each file one chunk, decoded with the lidar's angle correction (correction.dat
+ * next to the files).
  *
  * Every read decodes its file with its own HesaiDecoder, so chunks load from several threads at once. Points keep the
  * lidar frame (lidar id 0, no calibration) on the lidar clock; the IMU samples carried in the point packets come out in
@@ -42,7 +43,8 @@ public:
     /** @return Above the Mandeye LAZ/CSV kind, which accepts any folder. */
     static int priority();
     /**
-     * @brief True when every path is a .pcap / .pcap.zst file or a folder holding lidarNNNN.pcap[.zst] chunks.
+     * @brief True when every path is a .pcap / .pcap.zstd / .pcap.zst file or a folder holding lidarNNNN.pcap[.zstd]
+     * chunks.
      * @param paths Files and folders as picked or dropped.
      * @return Whether this kind reads them.
      */

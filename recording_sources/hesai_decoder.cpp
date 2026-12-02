@@ -165,25 +165,42 @@ std::string HesaiDecoder::error() const
     return {};
 }
 
+static bool is_compressed_capture(const std::string& name)
+{
+    return name.ends_with(".pcap.zstd") || name.ends_with(".pcap.zst");
+}
+
+bool is_hesai_capture(const fs::path& file)
+{
+    const std::string name = file.filename().string();
+    return name.ends_with(".pcap") || is_compressed_capture(name);
+}
+
 std::vector<fs::path> hesai_recorder_chunks(const fs::path& dir)
 {
-    std::vector<fs::path> zst, plain;
+    std::vector<fs::path> compressed, plain;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(dir, ec))
     {
         const std::string n = e.path().filename().string();
         if (n.rfind("lidar", 0) != 0)
             continue;
-        if (n.ends_with(".pcap.zst"))
-            zst.push_back(e.path());
+        if (is_compressed_capture(n))
+            compressed.push_back(e.path());
         else if (n.ends_with(".pcap"))
             plain.push_back(e.path());
     }
     for (const auto& p : plain)
-        if (std::find(zst.begin(), zst.end(), fs::path(p.string() + ".zst")) == zst.end())
-            zst.push_back(p);
-    std::sort(zst.begin(), zst.end());
-    return zst;
+    {
+        const auto has_copy = [&](const char* suffix)
+        {
+            return std::find(compressed.begin(), compressed.end(), fs::path(p.string() + suffix)) != compressed.end();
+        };
+        if (!has_copy(".zstd") && !has_copy(".zst"))
+            compressed.push_back(p);
+    }
+    std::sort(compressed.begin(), compressed.end());
+    return compressed;
 }
 
 bool decode_hesai_capture(

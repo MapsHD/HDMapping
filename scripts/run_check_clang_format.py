@@ -13,6 +13,8 @@ FILE_LOCATIONS = [
     os.path.join(PROJECT_DIRECTORY, "pybind"),
     os.path.join(PROJECT_DIRECTORY, "shared"),
     os.path.join(PROJECT_DIRECTORY, "raylib_widgets"),
+    os.path.join(PROJECT_DIRECTORY, "rosbags"),
+    os.path.join(PROJECT_DIRECTORY, "recording_sources"),
 ]
 
 FILE_EXTENSIONS = [

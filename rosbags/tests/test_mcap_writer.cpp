@@ -2,8 +2,8 @@
 // header (including <doctest.h>, which pulls in plenty of its own) gets a
 // chance to lock in the project-wide _HAS_STD_BYTE=0 MSVC workaround.
 #if defined(_MSC_VER)
-#  undef _HAS_STD_BYTE
-#  define _HAS_STD_BYTE 1
+#undef _HAS_STD_BYTE
+#define _HAS_STD_BYTE 1
 #endif
 
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
@@ -26,53 +26,53 @@ namespace fs = std::filesystem;
 namespace
 {
 
-fs::path tempMcapPath(const char* name)
-{
-    return fs::temp_directory_path() / name;
-}
-
-std::vector<rosbags::McapPoint> makePoints(size_t n, double t0)
-{
-    std::mt19937 rng(42);
-    std::uniform_real_distribution<float> coord(-50.0f, 50.0f);
-
-    std::vector<rosbags::McapPoint> points;
-    points.reserve(n);
-    for (size_t i = 0; i < n; ++i)
+    fs::path tempMcapPath(const char* name)
     {
-        rosbags::McapPoint p{};
-        p.x = coord(rng);
-        p.y = coord(rng);
-        p.z = coord(rng);
-        p.intensity = static_cast<float>(i % 256);
-        p.ring = static_cast<uint16_t>(i % 16);
-        p.laser_id = static_cast<uint8_t>(i % 4);
-        p.timestamp = t0 + static_cast<double>(i) * 1e-6;
-        points.push_back(p);
+        return fs::temp_directory_path() / name;
     }
-    return points;
-}
 
-// Reads every message on `topic` back out of an mcap file and decodes it with `decode`.
-template<typename Decoded, typename Decode>
-std::vector<Decoded> readTopic(const fs::path& path, const std::string& topic, Decode decode)
-{
-    std::vector<Decoded> out;
-    mcap::McapReader reader;
-    auto status = reader.open(path.string());
-    REQUIRE(status.ok());
-
-    auto messages = reader.readMessages();
-    for (const auto& view : messages)
+    std::vector<rosbags::McapPoint> makePoints(size_t n, double t0)
     {
-        if (view.channel->topic != topic)
-            continue;
-        auto decoded = decode(reinterpret_cast<const uint8_t*>(view.message.data), view.message.dataSize);
-        out.push_back(std::move(decoded));
+        std::mt19937 rng(42);
+        std::uniform_real_distribution<float> coord(-50.0f, 50.0f);
+
+        std::vector<rosbags::McapPoint> points;
+        points.reserve(n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            rosbags::McapPoint p{};
+            p.x = coord(rng);
+            p.y = coord(rng);
+            p.z = coord(rng);
+            p.intensity = static_cast<float>(i % 256);
+            p.ring = static_cast<uint16_t>(i % 16);
+            p.laser_id = static_cast<uint8_t>(i % 4);
+            p.timestamp = t0 + static_cast<double>(i) * 1e-6;
+            points.push_back(p);
+        }
+        return points;
     }
-    reader.close();
-    return out;
-}
+
+    // Reads every message on `topic` back out of an mcap file and decodes it with `decode`.
+    template<typename Decoded, typename Decode>
+    std::vector<Decoded> readTopic(const fs::path& path, const std::string& topic, Decode decode)
+    {
+        std::vector<Decoded> out;
+        mcap::McapReader reader;
+        auto status = reader.open(path.string());
+        REQUIRE(status.ok());
+
+        auto messages = reader.readMessages();
+        for (const auto& view : messages)
+        {
+            if (view.channel->topic != topic)
+                continue;
+            auto decoded = decode(reinterpret_cast<const uint8_t*>(view.message.data), view.message.dataSize);
+            out.push_back(std::move(decoded));
+        }
+        reader.close();
+        return out;
+    }
 
 } // namespace
 
@@ -89,7 +89,9 @@ TEST_CASE("McapFileWriter: PointCloud2 round-trip (Generic layout)")
     }
 
     const auto clouds = readTopic<std::vector<rosbags::McapPoint>>(
-        path, "/lidar_points", [](const uint8_t* d, size_t n)
+        path,
+        "/lidar_points",
+        [](const uint8_t* d, size_t n)
         {
             return rosbags::decodePc2(d, n);
         });
@@ -126,7 +128,9 @@ TEST_CASE("McapFileWriter: PointCloud2 round-trip (Velodyne layout drops laser_i
     }
 
     const auto clouds = readTopic<std::vector<rosbags::McapPoint>>(
-        path, "/lidar_points", [](const uint8_t* d, size_t n)
+        path,
+        "/lidar_points",
+        [](const uint8_t* d, size_t n)
         {
             return rosbags::decodePc2(d, n);
         });
@@ -160,7 +164,9 @@ TEST_CASE("McapFileWriter: PointCloud2 round-trip (Ouster layout, relative uint3
     }
 
     const auto clouds = readTopic<std::vector<rosbags::McapPoint>>(
-        path, "/lidar_points", [](const uint8_t* d, size_t n)
+        path,
+        "/lidar_points",
+        [](const uint8_t* d, size_t n)
         {
             return rosbags::decodePc2(d, n);
         });
@@ -195,7 +201,9 @@ TEST_CASE("McapFileWriter: PointCloud2 round-trip (Hesai layout, absolute timest
     }
 
     const auto clouds = readTopic<std::vector<rosbags::McapPoint>>(
-        path, "/lidar_points", [](const uint8_t* d, size_t n)
+        path,
+        "/lidar_points",
+        [](const uint8_t* d, size_t n)
         {
             return rosbags::decodePc2(d, n);
         });
@@ -230,7 +238,9 @@ TEST_CASE("McapFileWriter: PointCloud2 round-trip (Canonical layout, float32 tim
     }
 
     const auto clouds = readTopic<std::vector<rosbags::McapPoint>>(
-        path, "/lidar_points", [](const uint8_t* d, size_t n)
+        path,
+        "/lidar_points",
+        [](const uint8_t* d, size_t n)
         {
             return rosbags::decodePc2(d, n);
         });
@@ -250,13 +260,15 @@ TEST_CASE("McapFileWriter: PointCloud2 round-trip (Canonical layout, float32 tim
     // The field table is the point of this layout: float32 `time` (what FAST-LIO/LIO-SAM
     // Velodyne point types match) and uint32 `t`, both relative to the first point.
     const auto raw = readTopic<std::vector<uint8_t>>(
-        path, "/lidar_points", [](const uint8_t* d, size_t n)
+        path,
+        "/lidar_points",
+        [](const uint8_t* d, size_t n)
         {
             return std::vector<uint8_t>(d, d + n);
         });
     REQUIRE(raw.size() == 1);
     const std::string bytes(raw.front().begin(), raw.front().end());
-    for (const char* name : {"intensity", "ring", "time", "t"})
+    for (const char* name : { "intensity", "ring", "time", "t" })
         CHECK(bytes.find(name) != std::string::npos);
 
     fs::remove(path);
@@ -287,7 +299,9 @@ TEST_CASE("McapFileWriter: IMU round-trip")
     }
 
     const auto decoded = readTopic<std::optional<rosbags::McapImuSample>>(
-        path, "/imu", [](const uint8_t* d, size_t n)
+        path,
+        "/imu",
+        [](const uint8_t* d, size_t n)
         {
             return rosbags::decodeImu(d, n);
         });
@@ -337,7 +351,9 @@ TEST_CASE("McapFileWriter: TF round-trip")
     }
 
     const auto decoded = readTopic<std::optional<rosbags::McapTransform>>(
-        path, "/tf", [](const uint8_t* d, size_t n)
+        path,
+        "/tf",
+        [](const uint8_t* d, size_t n)
         {
             return rosbags::decodeTf(d, n);
         });

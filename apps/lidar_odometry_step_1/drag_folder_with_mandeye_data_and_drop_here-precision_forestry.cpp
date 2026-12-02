@@ -1976,6 +1976,9 @@ void display()
                     ImGui::SetTooltip("Save calibrated points from first laz file in 'calibrationValidation.asc' file");
                 ImGui::SetNextItemWidth(ImGuiNumberWidth);
                 ImGui::InputInt("Number of calibration validation points", &params.calibration_validation_points);
+                ImGui::MenuItem("Save preview point clouds", nullptr, &params.save_preview_point_clouds);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Save the points of every 100th processing step to the 'preview' folder (temp_point_cloud_<n>.laz)");
 
                 ImGui::Separator();
                 if (ImGui::BeginMenu("Ablation study"))

@@ -152,10 +152,16 @@ struct AppState
     //! to see the sensor models, keeping the current viewing angle.
     void focusOnSensors();
     void loadImage(const char* path);
-    //! Loads the image in `dir` taken closest to the middle of the loaded
-    //! clouds' point times (calib::closestImage); leaves the image as it is,
-    //! saying why in statusMsg, when the clouds or images carry no times.
-    void loadImageClosestToCloudTime(const char* dir);
+    //! Which point time of the loaded clouds loadImageClosestToCloudTime matches.
+    enum class CloudTimeRef
+    {
+        First, //!< earliest point time (a dropped folder)
+        Middle //!< middle of the point times (--closest_to_laz)
+    };
+    //! Loads the image in `dir` taken closest to the clouds' `ref` point time
+    //! (calib::closestImage); leaves the image as it is, saying why in
+    //! statusMsg, when the clouds or images carry no times.
+    void loadImageClosestToCloudTime(const char* dir, CloudTimeRef ref = CloudTimeRef::Middle);
     void loadCloud(const char* path); // clear + load
     void addCloud(const char* path); // merge into existing cloud
     void loadIntrinsics(const char* path);

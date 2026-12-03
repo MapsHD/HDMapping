@@ -163,6 +163,8 @@ struct LidarOdometryParams
     // lidar odometry debug info
     bool save_calibration_validation = false;
     int calibration_validation_points = 1000000;
+    //! Save the points of every 100th worker as temp_point_cloud_<n>.laz in working_directory_preview
+    bool save_preview_point_clouds = false;
 
     // consistency
     int num_constistency_iter = 10;

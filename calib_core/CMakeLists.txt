@@ -21,6 +21,7 @@ add_library(calib_core STATIC
     src/CameraInfoYaml.cpp
     src/PointCloud.cpp
     src/Trajectory.cpp
+    src/Session.cpp
     src/CliArgs.cpp
     src/CameraCalibrationSolver.cpp
     src/CameraCalibrationSolverCeres.cpp

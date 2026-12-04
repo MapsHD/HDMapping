@@ -5,6 +5,7 @@
 #include <CalibCore/Camera.h>
 #include <CalibCore/CameraCalibrationSolver.h>
 #include <CalibCore/PointCloud.h>
+#include <Eigen/Geometry>
 #include <opencv2/core.hpp>
 #include <string>
 #include <vector>
@@ -163,7 +164,8 @@ struct AppState
     //! statusMsg, when the clouds or images carry no times.
     void loadImageClosestToCloudTime(const char* dir, CloudTimeRef ref = CloudTimeRef::Middle);
     void loadCloud(const char* path); // clear + load
-    void addCloud(const char* path); // merge into existing cloud
+    //! Merges `path` into the loaded cloud, its points moved by `T` when given.
+    void addCloud(const char* path, const Eigen::Affine3f* T = nullptr);
     void loadIntrinsics(const char* path);
     void loadCalibration(const char* path); // full JSON (intrinsics + extrinsics)
     void saveCalibration(const char* path);

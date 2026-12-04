@@ -936,6 +936,25 @@ void settings_gui()
                     "rotation from the IMU frame to the lidar frame applied to the IMU readings during load,\n"
                     "e.g. 0.7071 0 0 0.7071 for an IMU turned +90 deg about z; 1 0 0 0: unchanged. Applies on Load data.");
 
+            ImGui::Checkbox("Merge stationary segments", &params.merge_stationary_segments);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "find the stretches in which the accelerometer shows rest; each one that lasts at least the minimum\n"
+                    "duration becomes one node with one fixed pose (not optimized, kept by consistency) and one scan_lio_N.\n"
+                    "For handheld use: rest cannot be told from constant velocity or a steady turn about the vertical.\n"
+                    "Applies on the next run.");
+            if (params.merge_stationary_segments)
+            {
+                ImGui::SetNextItemWidth(ImGuiNumberWidth);
+                ImGui::InputDouble("Minimum stationary duration [s]", &params.stationary_min_duration, 0.0, 0.0, "%.1f");
+                ImGui::SetNextItemWidth(ImGuiNumberWidth);
+                ImGui::InputDouble("Rest min time [s]", &params.stationary_rest_min_t, 0.0, 0.0, "%.2f");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("time the accelerometer must stay below its threshold before rest is detected");
+                ImGui::SetNextItemWidth(ImGuiNumberWidth);
+                ImGui::InputDouble("Rest acc threshold [m/s^2]", &params.stationary_rest_th_acc, 0.0, 0.0, "%.2f");
+            }
+
             ImGui::NewLine();
         }
 
@@ -2734,6 +2753,13 @@ void display()
                     "Remove IMU bias from first stationary scan", nullptr, &params.use_removie_imu_bias_from_first_stationary_scan);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("IMU bias will be removed given there's a stationary period at the start of the recording");
+
+                ImGui::MenuItem("Merge stationary segments", nullptr, &params.merge_stationary_segments);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "Each stretch at rest (from the accelerometer) of at least %.1f s becomes one node with one fixed pose\n"
+                        "and one scan_lio_N. For handheld use. Durations and thresholds are in the parameter panel.",
+                        params.stationary_min_duration);
 
                 ImGui::MenuItem("Multithread", nullptr, &params.useMultithread);
                 ImGui::SetNextItemWidth(ImGuiNumberWidth / 2);

@@ -2491,44 +2491,54 @@ static bool compute_step_2_impl(
                     params.run_report->pause(false);
             }
 
-            spdlog::stopwatch stopwatch_worker_process_worker_step_1;
-            process_worker_step_1(
-                worker_data[i],
-                i > 0 ? worker_data[i - 1] : worker_data[0],
-                i > 1 ? worker_data[i - 2] : worker_data[0],
-                params,
-                pause,
-                i,
-                debug,
-                lookup_stats,
-                debugMsg,
-                total_iterations,
-                total_optimization_time_seconds,
-                acc_distance,
-                worker_data.size(),
-                loProgress,
-                ts_failure);
-            const double elapsed_seconds_process_worker_step_1 = stopwatch_worker_process_worker_step_1.elapsed().count();
+            // a merged stretch at rest keeps its pose: no prediction and no optimization
+            const bool optimize = !worker_data[i].stationary;
+            if (!optimize)
+                spdlog::info("node {} / {} is at rest: pose kept", i + 1, worker_data.size());
+            double elapsed_seconds_process_worker_step_1 = 0.0;
+            double elapsed_seconds_process_worker_step_2 = 0.0;
+            double elapsed_seconds_process_worker_step_lidar_odometry_core = 0.0;
+            if (optimize)
+            {
+                spdlog::stopwatch stopwatch_worker_process_worker_step_1;
+                process_worker_step_1(
+                    worker_data[i],
+                    i > 0 ? worker_data[i - 1] : worker_data[0],
+                    i > 1 ? worker_data[i - 2] : worker_data[0],
+                    params,
+                    pause,
+                    i,
+                    debug,
+                    lookup_stats,
+                    debugMsg,
+                    total_iterations,
+                    total_optimization_time_seconds,
+                    acc_distance,
+                    worker_data.size(),
+                    loProgress,
+                    ts_failure);
+                elapsed_seconds_process_worker_step_1 = stopwatch_worker_process_worker_step_1.elapsed().count();
 
-            spdlog::stopwatch stopwatch_worker_process_worker_step_2;
-            process_worker_step_2(
-                worker_data[i],
-                i > 0 ? worker_data[i - 1] : worker_data[0],
-                i > 1 ? worker_data[i - 2] : worker_data[0],
-                params,
-                pause,
-                i,
-                debug,
-                lookup_stats,
-                debugMsg,
-                total_iterations,
-                total_optimization_time_seconds,
-                acc_distance,
-                worker_data.size(),
-                loProgress,
-                ts_failure,
-                intermediate_points);
-            const double elapsed_seconds_process_worker_step_2 = stopwatch_worker_process_worker_step_2.elapsed().count();
+                spdlog::stopwatch stopwatch_worker_process_worker_step_2;
+                process_worker_step_2(
+                    worker_data[i],
+                    i > 0 ? worker_data[i - 1] : worker_data[0],
+                    i > 1 ? worker_data[i - 2] : worker_data[0],
+                    params,
+                    pause,
+                    i,
+                    debug,
+                    lookup_stats,
+                    debugMsg,
+                    total_iterations,
+                    total_optimization_time_seconds,
+                    acc_distance,
+                    worker_data.size(),
+                    loProgress,
+                    ts_failure,
+                    intermediate_points);
+                elapsed_seconds_process_worker_step_2 = stopwatch_worker_process_worker_step_2.elapsed().count();
+            }
 
             if (params.publish_trajectory)
                 params.publish_trajectory(worker_data, false);
@@ -2543,29 +2553,32 @@ static bool compute_step_2_impl(
 
             HDMAP_ZONE_END(before_iter);
 
-            spdlog::stopwatch stopwatch_worker_process_worker_step_lidar_odometry_core;
-            process_worker_step_lidar_odometry_core(
-                worker_data[i],
-                i > 0 ? worker_data[i - 1] : worker_data[0],
-                i > 1 ? worker_data[i - 2] : worker_data[0],
-                params,
-                pause,
-                i,
-                debug,
-                lookup_stats,
-                debugMsg,
-                total_iterations,
-                total_optimization_time_seconds,
-                acc_distance,
-                worker_data.size(),
-                loProgress,
-                ts_failure,
-                intermediate_points,
-                iter_end,
-                delta,
-                lm_factor);
-            const double elapsed_seconds_process_worker_step_lidar_odometry_core =
-                stopwatch_worker_process_worker_step_lidar_odometry_core.elapsed().count();
+            if (optimize)
+            {
+                spdlog::stopwatch stopwatch_worker_process_worker_step_lidar_odometry_core;
+                process_worker_step_lidar_odometry_core(
+                    worker_data[i],
+                    i > 0 ? worker_data[i - 1] : worker_data[0],
+                    i > 1 ? worker_data[i - 2] : worker_data[0],
+                    params,
+                    pause,
+                    i,
+                    debug,
+                    lookup_stats,
+                    debugMsg,
+                    total_iterations,
+                    total_optimization_time_seconds,
+                    acc_distance,
+                    worker_data.size(),
+                    loProgress,
+                    ts_failure,
+                    intermediate_points,
+                    iter_end,
+                    delta,
+                    lm_factor);
+                elapsed_seconds_process_worker_step_lidar_odometry_core =
+                    stopwatch_worker_process_worker_step_lidar_odometry_core.elapsed().count();
+            }
 
             HDMAP_ZONE_BEGIN(after_iter, "after_iterations");
 
@@ -2725,6 +2738,24 @@ static bool compute_step_2_impl(
     }
 
     return true;
+}
+
+//! Holds the poses of the stretches at rest in place: a strong prior that each of their updates is zero, added to the
+//! normal equations of the consistency adjustment (poses in worker_data order, 6 parameters each).
+static void fix_stationary_poses(const std::vector<WorkerData>& worker_data, Eigen::SparseMatrix<double>& AtPA)
+{
+    constexpr double weight = 1e12;
+    int pose_index = 0;
+    for (const WorkerData& wd : worker_data)
+    {
+        for (size_t j = 0; j < wd.intermediate_trajectory.size(); j++, pose_index++)
+        {
+            if (!wd.stationary)
+                continue;
+            for (int k = 0; k < 6; k++)
+                AtPA.coeffRef(pose_index * 6 + k, pose_index * 6 + k) += weight;
+        }
+    }
 }
 
 void Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params)
@@ -3071,6 +3102,7 @@ void Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams
     }
     spdlog::info("NDT observations FINISHED");
 
+    fix_stationary_poses(worker_data, AtPA);
     Eigen::SimplicialCholesky<Eigen::SparseMatrix<double>> solver(AtPA);
     Eigen::SparseMatrix<double> x = solver.solve(AtPB);
     std::vector<double> h_x;
@@ -3096,7 +3128,8 @@ void Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams
     }
 
     for (int i = 0; i < indexes.size(); i++)
-        worker_data[indexes[i].first].intermediate_trajectory[indexes[i].second] = trajectory[i];
+        if (!worker_data[indexes[i].first].stationary) // a stretch at rest keeps its pose
+            worker_data[indexes[i].first].intermediate_trajectory[indexes[i].second] = trajectory[i];
 }
 
 void Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params)
@@ -3602,6 +3635,7 @@ void Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParam
 
     spdlog::info("NDT observations start FINISHED");
 
+    fix_stationary_poses(worker_data, AtPA);
     Eigen::SimplicialCholesky<Eigen::SparseMatrix<double>> solver(AtPA);
     Eigen::SparseMatrix<double> x = solver.solve(AtPB);
     std::vector<double> h_x;
@@ -3627,5 +3661,6 @@ void Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParam
     }
 
     for (int i = 0; i < indexes.size(); i++)
-        worker_data[indexes[i].first].intermediate_trajectory[indexes[i].second] = trajectory[i];
+        if (!worker_data[indexes[i].first].stationary) // a stretch at rest keeps its pose
+            worker_data[indexes[i].first].intermediate_trajectory[indexes[i].second] = trajectory[i];
 }

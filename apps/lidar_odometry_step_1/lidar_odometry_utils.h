@@ -54,6 +54,14 @@ struct LoadProgress; // recording_source.h: progress of load_data
 class RunReport;
 class PointsGlobalSpill; // points_global_spill.h: step 2's map buffer kept in a file
 
+//! A stretch at rest found by the IMU rest detection in compute_step_1.
+struct StationarySegment
+{
+    double t_start = 0.0; //!< LiDAR-clock time [s]
+    double t_end = 0.0; //!< LiDAR-clock time [s]
+    int worker_index = -1; //!< the merged node in worker_data, -1 when the stretch was not merged
+};
+
 struct LidarOdometryParams
 {
     // version information - automatically generated from CMake build system
@@ -128,6 +136,14 @@ struct LidarOdometryParams
     double vqf_restFilterTau = 0.5; // LP filter time constant for rest detection [s]
     double vqf_restThGyr = 2.0; // gyro threshold for rest detection [°/s]
     double vqf_restThAcc = 0.5; // acc threshold for rest detection [m/s²]
+
+    // Stationary segments: rest detection from the accelerometer (its own VQF, independent of the AHRS above). The chunks of a
+    // stretch at rest of at least stationary_min_duration become one node with one fixed pose.
+    bool merge_stationary_segments = false;
+    double stationary_rest_min_t = 1.5; // time the IMU must be still before rest is detected [s]
+    double stationary_rest_th_acc = 0.5; // acc threshold for rest detection [m/s²]
+    double stationary_min_duration = 10.0; // shortest stretch at rest that is merged [s]
+    std::vector<StationarySegment> stationary_segments; // detected by the last compute_step_1
 
     // VQF magnetometer (only used when vqf_useMagnetometer is true)
     bool vqf_useMagnetometer = false; // use 9D mode (with magnetometer) instead of 6D
@@ -415,6 +431,25 @@ struct LidarGap
 //! @param min_gap_s - smallest gap to report, in seconds
 //! @return gaps longer than min_gap_s between consecutive points, in time order
 std::vector<LidarGap> find_lidar_gaps(const std::vector<Point3Di>& points, double min_gap_s);
+
+//! A node of compute_step_1: the poses [begin, end) of the trajectory.
+struct NodeRange
+{
+    size_t begin = 0;
+    size_t end = 0;
+    int segment = -1; //!< index of the stretch at rest merged into this node, -1 for an ordinary chunk
+};
+
+//! Splits a trajectory into nodes of chunk_size poses (a remainder shorter than chunk_size is dropped). The chunks
+//! that lie entirely inside one stretch at rest become one node, if that stretch lasts at least min_duration_s after
+//! the first pose and covers at least two chunks.
+//! @param pose_times - pose timestamps [s], ascending
+//! @param rest_segments - [start, end] times [s] at rest, ascending and not overlapping
+std::vector<NodeRange> plan_nodes(
+    const std::vector<double>& pose_times,
+    size_t chunk_size,
+    const std::vector<std::pair<double, double>>& rest_segments,
+    double min_duration_s);
 
 bool save_poses(const std::string& file_name, const std::vector<Eigen::Affine3d>& m_poses, const std::vector<std::string>& filenames);
 

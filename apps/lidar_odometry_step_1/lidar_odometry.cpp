@@ -634,20 +634,25 @@ bool compute_step_1(
 
     int threshold = params.threshold_nr_poses;
 
-    // the nodes: chunks of `threshold` poses, and one node per long enough stretch at rest
+    // the nodes: chunks of `threshold` poses; a long enough stretch at rest is one node ("merge") or chunks kept out of
+    // the map ("skip_map_update")
+    const StationaryMode stationary_mode = parse_stationary_mode(params.stationary_mode);
+    if (stationary_mode == StationaryMode::Off && params.stationary_mode != "off")
+        spdlog::warn("unknown stationary_mode '{}', using 'off'", params.stationary_mode);
     std::vector<std::pair<double, double>> rest_segments;
     params.stationary_segments.clear();
-    if (params.merge_stationary_segments)
+    if (stationary_mode != StationaryMode::Off)
     {
         rest_segments = detect_stationary_segments(trajectory, params);
         for (const auto& [t_start, t_end] : rest_segments)
-            params.stationary_segments.push_back({ t_start, t_end, -1 });
+            params.stationary_segments.push_back({ t_start, t_end, {} });
     }
     std::vector<double> pose_times;
     pose_times.reserve(timestamps.size());
     for (const auto& t : timestamps)
         pose_times.push_back(t.first);
-    const std::vector<NodeRange> nodes = plan_nodes(pose_times, threshold, rest_segments, params.stationary_min_duration);
+    const std::vector<NodeRange> nodes =
+        plan_nodes(pose_times, threshold, rest_segments, params.stationary_min_duration, stationary_mode == StationaryMode::Merge);
     pose_times = {};
 
     const size_t n_iter = nodes.size();
@@ -677,8 +682,9 @@ bool compute_step_1(
         wd.intermediate_trajectory_timestamps.reserve(node_size);
         wd.imu_om_fi_ka.reserve(node_size);
         wd.raw_imu_data.reserve(node_size);
-        // a stretch at rest: every pose is the first one, so the node stays rigid when the trajectory is propagated
-        wd.stationary = nodes[i].segment >= 0;
+        // a merged stretch at rest: every pose is the first one, so the node stays rigid when the trajectory is propagated
+        wd.stationary = nodes[i].segment >= 0 && stationary_mode == StationaryMode::Merge;
+        wd.skip_map_update = nodes[i].segment >= 0 && stationary_mode == StationaryMode::SkipMapUpdate;
 
         for (size_t idx = start_idx; idx < end_idx; idx++)
         {
@@ -785,8 +791,8 @@ bool compute_step_1(
             worker_data.pop_back();
         else
         {
-            if (wd.stationary)
-                params.stationary_segments[nodes[i].segment].worker_index = static_cast<int>(worker_data.size()) - 1;
+            if (nodes[i].segment >= 0)
+                params.stationary_segments[nodes[i].segment].worker_indices.push_back(static_cast<int>(worker_data.size()) - 1);
 
             std::vector<Point3Di> intermediate_points;
 
@@ -834,23 +840,25 @@ bool compute_step_1(
 
     for (const StationarySegment& segment : params.stationary_segments)
     {
-        if (segment.worker_index >= 0)
-        {
-            const WorkerData& wd = worker_data[segment.worker_index];
+        const double duration = segment.t_end - segment.t_start;
+        if (segment.worker_indices.empty())
+            spdlog::info("stationary segment {:.3f} - {:.3f} ({:.1f} s): not handled", segment.t_start, segment.t_end, duration);
+        else if (stationary_mode == StationaryMode::Merge)
             spdlog::info(
                 "stationary segment {:.3f} - {:.3f} ({:.1f} s): merged into node {} ({} poses)",
                 segment.t_start,
                 segment.t_end,
-                segment.t_end - segment.t_start,
-                segment.worker_index,
-                wd.intermediate_trajectory.size());
-        }
+                duration,
+                segment.worker_indices.front(),
+                worker_data[segment.worker_indices.front()].intermediate_trajectory.size());
         else
             spdlog::info(
-                "stationary segment {:.3f} - {:.3f} ({:.1f} s): not merged",
+                "stationary segment {:.3f} - {:.3f} ({:.1f} s): nodes {} - {} kept out of the map",
                 segment.t_start,
                 segment.t_end,
-                segment.t_end - segment.t_start);
+                duration,
+                segment.worker_indices.front(),
+                segment.worker_indices.back());
     }
 
     if (params.run_report)
@@ -1010,9 +1018,10 @@ static bool write_result_files(
         success = static_cast<bool>(out_point_sizes) && success;
     }
 
-    if (params.merge_stationary_segments)
+    if (parse_stationary_mode(params.stationary_mode) != StationaryMode::Off)
     {
         nlohmann::json j_stationary;
+        j_stationary["stationary_mode"] = params.stationary_mode;
         j_stationary["stationary_rest_min_t"] = params.stationary_rest_min_t;
         j_stationary["stationary_rest_th_acc"] = params.stationary_rest_th_acc;
         j_stationary["stationary_min_duration"] = params.stationary_min_duration;
@@ -1023,10 +1032,16 @@ static bool write_result_files(
             j_segment["t_start"] = segment.t_start;
             j_segment["t_end"] = segment.t_end;
             j_segment["duration"] = segment.t_end - segment.t_start;
-            const bool merged = segment.worker_index >= 0 && segment.worker_index < static_cast<int>(scan_of_worker.size());
-            j_segment["merged"] = merged;
-            if (merged)
-                j_segment["scan_index"] = scan_of_worker[segment.worker_index];
+            j_segment["handled"] = !segment.worker_indices.empty();
+            std::vector<int> scan_indices; // the scan_lio_N its nodes went into, ascending
+            for (const int w : segment.worker_indices)
+            {
+                const int scan = w < static_cast<int>(scan_of_worker.size()) ? scan_of_worker[w] : -1;
+                if (scan >= 0 && scan < static_cast<int>(worker_data_concatenated.size()) &&
+                    (scan_indices.empty() || scan_indices.back() != scan))
+                    scan_indices.push_back(scan);
+            }
+            j_segment["scan_indices"] = scan_indices;
             j_segments.push_back(j_segment);
         }
         j_stationary["segments"] = j_segments;

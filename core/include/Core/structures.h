@@ -403,6 +403,8 @@ struct WorkerData
     bool show = false;
     //! All poses are one fixed pose: the IMU was at rest. Odometry and consistency leave it unchanged.
     bool stationary = false;
+    //! The IMU was at rest: the points are kept out of the odometry map (stationary_mode "skip_map_update").
+    bool skip_map_update = false;
     std::vector<Eigen::Affine3d> intermediate_trajectory_prediction;
     // Eigen::Vector3d mean_shift = Eigen::Vector3d::Zero();
 };

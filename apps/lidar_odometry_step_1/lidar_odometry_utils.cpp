@@ -722,11 +722,21 @@ std::vector<LidarGap> find_lidar_gaps(const std::vector<Point3Di>& points, doubl
     return gaps;
 }
 
+StationaryMode parse_stationary_mode(const std::string& mode)
+{
+    if (mode == "merge")
+        return StationaryMode::Merge;
+    if (mode == "skip_map_update")
+        return StationaryMode::SkipMapUpdate;
+    return StationaryMode::Off;
+}
+
 std::vector<NodeRange> plan_nodes(
     const std::vector<double>& pose_times,
     size_t chunk_size,
     const std::vector<std::pair<double, double>>& rest_segments,
-    double min_duration_s)
+    double min_duration_s,
+    bool merge)
 {
     std::vector<NodeRange> nodes;
     if (chunk_size == 0)
@@ -769,7 +779,11 @@ std::vector<NodeRange> plan_nodes(
         if (next_merge < merges.size() && merges[next_merge].first == c)
         {
             const Merge& m = merges[next_merge++];
-            nodes.push_back({ m.first * chunk_size, (m.last + 1) * chunk_size, m.segment });
+            if (merge)
+                nodes.push_back({ m.first * chunk_size, (m.last + 1) * chunk_size, m.segment });
+            else
+                for (size_t k = m.first; k <= m.last; k++)
+                    nodes.push_back({ k * chunk_size, (k + 1) * chunk_size, m.segment });
             c = m.last + 1;
         }
         else

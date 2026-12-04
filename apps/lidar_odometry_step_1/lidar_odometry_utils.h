@@ -59,8 +59,19 @@ struct StationarySegment
 {
     double t_start = 0.0; //!< LiDAR-clock time [s]
     double t_end = 0.0; //!< LiDAR-clock time [s]
-    int worker_index = -1; //!< the merged node in worker_data, -1 when the stretch was not merged
+    std::vector<int> worker_indices; //!< its nodes in worker_data; empty when the stretch was too short to handle
 };
+
+//! What compute_step_1 does with a long enough stretch at rest (LidarOdometryParams::stationary_mode).
+enum class StationaryMode
+{
+    Off, //!< "off": no rest detection
+    Merge, //!< "merge": one node with one fixed pose, no odometry, added to the map once
+    SkipMapUpdate, //!< "skip_map_update": ordinary chunks with odometry, kept out of the map
+};
+
+//! Parses "off", "merge" or "skip_map_update"; anything else is Off.
+StationaryMode parse_stationary_mode(const std::string& mode);
 
 struct LidarOdometryParams
 {
@@ -137,12 +148,13 @@ struct LidarOdometryParams
     double vqf_restThGyr = 2.0; // gyro threshold for rest detection [°/s]
     double vqf_restThAcc = 0.5; // acc threshold for rest detection [m/s²]
 
-    // Stationary segments: rest detection from the accelerometer (its own VQF, independent of the AHRS above). The chunks of a
-    // stretch at rest of at least stationary_min_duration become one node with one fixed pose.
-    bool merge_stationary_segments = false;
+    // Stationary segments: rest detection from the accelerometer (its own VQF, independent of the AHRS above). A stretch at
+    // rest of at least stationary_min_duration is handled as stationary_mode says: "off", "merge" or "skip_map_update"
+    // (see StationaryMode).
+    std::string stationary_mode = "off";
     double stationary_rest_min_t = 1.5; // time the IMU must be still before rest is detected [s]
     double stationary_rest_th_acc = 0.5; // acc threshold for rest detection [m/s²]
-    double stationary_min_duration = 10.0; // shortest stretch at rest that is merged [s]
+    double stationary_min_duration = 10.0; // shortest stretch at rest that is handled [s]
     std::vector<StationarySegment> stationary_segments; // detected by the last compute_step_1
 
     // VQF magnetometer (only used when vqf_useMagnetometer is true)
@@ -437,19 +449,20 @@ struct NodeRange
 {
     size_t begin = 0;
     size_t end = 0;
-    int segment = -1; //!< index of the stretch at rest merged into this node, -1 for an ordinary chunk
+    int segment = -1; //!< index of the stretch at rest this node belongs to, -1 for an ordinary chunk
 };
 
-//! Splits a trajectory into nodes of chunk_size poses (a remainder shorter than chunk_size is dropped). The chunks
-//! that lie entirely inside one stretch at rest become one node, if that stretch lasts at least min_duration_s after
-//! the first pose and covers at least two chunks.
+//! Splits a trajectory into nodes of chunk_size poses (a remainder shorter than chunk_size is dropped). A stretch at
+//! rest is handled if it lasts at least min_duration_s after the first pose and at least two chunks lie entirely
+//! inside it: those chunks become one node when merge is set, and stay chunks marked with the stretch otherwise.
 //! @param pose_times - pose timestamps [s], ascending
 //! @param rest_segments - [start, end] times [s] at rest, ascending and not overlapping
 std::vector<NodeRange> plan_nodes(
     const std::vector<double>& pose_times,
     size_t chunk_size,
     const std::vector<std::pair<double, double>>& rest_segments,
-    double min_duration_s);
+    double min_duration_s,
+    bool merge);
 
 bool save_poses(const std::string& file_name, const std::vector<Eigen::Affine3d>& m_poses, const std::vector<std::string>& filenames);
 

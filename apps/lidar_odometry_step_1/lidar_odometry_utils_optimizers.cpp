@@ -2680,24 +2680,29 @@ static bool compute_step_2_impl(
             if (params.publish_trajectory)
                 params.publish_trajectory(worker_data, false);
 
-            HDMAP_ZONE_BEGIN(transform_pts, "transform_points_global");
-            for (int j = 0; j < intermediate_points.size(); j++)
+            // a chunk at rest (stationary_mode "skip_map_update") is kept out of the map and of the buffer it is rebuilt from
+            if (!worker_data[i].skip_map_update)
             {
-                Point3Di pp = intermediate_points[j];
-                pp.point = worker_data[i].intermediate_trajectory[intermediate_points[j].index_pose] * pp.point;
-                if (PointsGlobalSpill* sp = params.points_global_spill)
-                    sp->append(pp);
-                else
-                    points_global.push_back(pp);
+                HDMAP_ZONE_BEGIN(transform_pts, "transform_points_global");
+                for (int j = 0; j < intermediate_points.size(); j++)
+                {
+                    Point3Di pp = intermediate_points[j];
+                    pp.point = worker_data[i].intermediate_trajectory[intermediate_points[j].index_pose] * pp.point;
+                    if (PointsGlobalSpill* sp = params.points_global_spill)
+                        sp->append(pp);
+                    else
+                        points_global.push_back(pp);
+                }
+                HDMAP_ZONE_END(transform_pts);
+
+                // if(reference_points.size() == 0){
+                HDMAP_ZONE_BEGIN(update_rgd_after, "update_rgd");
+
+                process_worker_step_update_rgd_after(
+                    acc_distance, params, points_global, worker_data[i], lookup_stats, intermediate_points);
+
+                HDMAP_ZONE_END(update_rgd_after);
             }
-            HDMAP_ZONE_END(transform_pts);
-
-            // if(reference_points.size() == 0){
-            HDMAP_ZONE_BEGIN(update_rgd_after, "update_rgd");
-
-            process_worker_step_update_rgd_after(acc_distance, params, points_global, worker_data[i], lookup_stats, intermediate_points);
-
-            HDMAP_ZONE_END(update_rgd_after);
 
             if (params.publish_processing_head && !worker_data[i].intermediate_trajectory.empty())
                 params.publish_processing_head(worker_data[i].intermediate_trajectory.back().translation());

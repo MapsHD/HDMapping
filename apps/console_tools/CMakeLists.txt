@@ -85,7 +85,7 @@ target_link_libraries(
 # mcap_to_laz: the inverse of laz_to_mcap -- MCAP/ROS2 bag -> mandeye session
 # directory. Needs neither lidar_odometry_utils.cpp nor core: reading is
 # rosbags/McapReader and writing is rosbags/MandeyeSessionWriter, so laszip +
-# mcap + spdlog is the whole dependency set.
+# mcap + spdlog (+ header-only Eigen) is the whole dependency set.
 #
 # McapWriter.cpp is compiled in even though nothing here writes bags: it holds
 # the single MCAP_IMPLEMENTATION definition, which McapReader.cpp deliberately
@@ -101,6 +101,7 @@ add_executable(
 target_include_directories(
         mcap_to_laz
         PRIVATE ${REPOSITORY_DIRECTORY}/rosbags
+        ${EIGEN3_INCLUDE_DIR}
         ${LASZIP_INCLUDE_DIR}/LASzip/include)
 
 target_link_libraries(
@@ -118,8 +119,7 @@ endif()
 # bag_to_laz / laz_to_bag: the ROS1 bag twins of mcap_to_laz / laz_to_mcap,
 # built from the same sources with a define that swaps the reader (writer) for
 # rosbags/Ros1Bag -- no ROS installation needed. Reading compressed chunks needs
-# ros1bag_compression and mcap (see cmake/dependencies.cmake); on Windows only
-# uncompressed bags are read.
+# ros1bag_compression and mcap (see cmake/dependencies.cmake).
 add_executable(
         bag_to_laz mcap_to_laz.cpp
         ${REPOSITORY_DIRECTORY}/rosbags/Ros1Bag.h ${REPOSITORY_DIRECTORY}/rosbags/Ros1Bag.cpp
@@ -130,6 +130,7 @@ target_compile_definitions(bag_to_laz PRIVATE HDMAPPING_IMPORT_ROS1_BAG)
 target_include_directories(
         bag_to_laz
         PRIVATE ${REPOSITORY_DIRECTORY}/rosbags
+        ${EIGEN3_INCLUDE_DIR}
         ${LASZIP_INCLUDE_DIR}/LASzip/include)
 target_link_libraries(
         bag_to_laz
@@ -183,6 +184,7 @@ endif()
 add_executable(
         ouster_pcap_to_laz ouster_pcap_to_laz.cpp
         ${REPOSITORY_DIRECTORY}/rosbags/OusterPcapReader.h ${REPOSITORY_DIRECTORY}/rosbags/OusterPcapReader.cpp
+        ${REPOSITORY_DIRECTORY}/rosbags/PcapUdpReader.h ${REPOSITORY_DIRECTORY}/rosbags/PcapUdpReader.cpp
         ${REPOSITORY_DIRECTORY}/rosbags/MandeyeSessionWriter.h ${REPOSITORY_DIRECTORY}/rosbags/MandeyeSessionWriter.cpp
 )
 
@@ -196,12 +198,51 @@ target_link_libraries(
         ouster_pcap_to_laz
         PRIVATE
         spdlog::spdlog
+        hdmapping_zstd
         ${PLATFORM_LASZIP_LIB}
         ${PLATFORM_MISCELLANEOUS_LIBS})
 
 if (MSVC)
     target_compile_options(laz_to_mcap PRIVATE /bigobj)
 endif()
+
+# hesai_pcap_to_laz: a recording -> mandeye session directory, read through the recording sources
+# (recording_sources/) exactly as lidar_odometry_step_1 reads it: Hesai .pcap / .pcap.zstd captures or a lidar_recorder
+# session, or any other registered kind. The kinds register themselves, so their files are compiled in here.
+include(${REPOSITORY_DIRECTORY}/recording_sources/recording_sources.cmake)
+add_executable(
+        hesai_pcap_to_laz hesai_pcap_to_laz.cpp
+        ${RECORDING_SOURCE_FILES}
+        ${REPOSITORY_DIRECTORY}/apps/lidar_odometry_step_1/lidar_odometry_utils.h
+        ${REPOSITORY_DIRECTORY}/apps/lidar_odometry_step_1/lidar_odometry_utils.cpp
+        ${REPOSITORY_DIRECTORY}/rosbags/MandeyeSessionWriter.h ${REPOSITORY_DIRECTORY}/rosbags/MandeyeSessionWriter.cpp
+)
+
+target_include_directories(
+        hesai_pcap_to_laz
+        PRIVATE ${REPOSITORY_DIRECTORY}/apps/lidar_odometry_step_1
+        ${REPOSITORY_DIRECTORY}/recording_sources
+        ${REPOSITORY_DIRECTORY}/rosbags
+        ${REPOSITORY_DIRECTORY}/core/include
+        ${THIRDPARTY_DIRECTORY}
+        ${THIRDPARTY_DIRECTORY}/glm
+        ${EIGEN3_INCLUDE_DIR}
+        ${THIRDPARTY_DIRECTORY}/tomlplusplus/include
+        ${THIRDPARTY_DIRECTORY}/json/include
+        ${LASZIP_INCLUDE_DIR}/LASzip/include
+        ${THIRDPARTY_DIRECTORY}/observation_equations/codes
+        ${THIRDPARTY_DIRECTORY}/vqf/vqf/cpp)
+
+target_link_libraries(
+        hesai_pcap_to_laz
+        PRIVATE
+        ${RECORDING_SOURCE_LIBRARIES}
+        unordered_dense::unordered_dense
+        spdlog::spdlog
+        ${PLATFORM_LASZIP_LIB}
+        ${PLATFORM_MISCELLANEOUS_LIBS}
+        ${CORE_LIBRARIES}
+        imgui_raylib) # the bag kinds' option forms (bag_source_ui.cpp)
 
 # bow_loop_closure_detect: headless verification tool for the automatic
 # image-based (fbow) loop closure detector shared with step 2's GUI --
@@ -335,5 +376,6 @@ hdmapping_install_app(
   laz_to_mcap
   mcap_to_laz
   ouster_pcap_to_laz
+  hesai_pcap_to_laz
   session_intensity_panoramas
   session_to_mcap)

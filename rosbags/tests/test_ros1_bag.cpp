@@ -1,8 +1,8 @@
 // See rosbags/McapWriter.h for why this needs to come before any standard
 // header (including <doctest.h>) on MSVC.
 #if defined(_MSC_VER)
-#  undef _HAS_STD_BYTE
-#  define _HAS_STD_BYTE 1
+#undef _HAS_STD_BYTE
+#define _HAS_STD_BYTE 1
 #endif
 
 #include <doctest.h>
@@ -20,33 +20,33 @@ namespace fs = std::filesystem;
 namespace
 {
 
-rosbags::Ros1PointCloud2 makeCloud(uint32_t seq, uint64_t stamp_ns, uint32_t n)
-{
-    rosbags::Ros1PointCloud2 c;
-    c.seq = seq;
-    c.stamp_ns = stamp_ns;
-    c.frame_id = "lidar";
-    c.width = n;
-    c.fields = {{"x", 0, 7, 1}, {"y", 4, 7, 1}, {"z", 8, 7, 1}, {"ring", 12, 4, 1}};
-    c.point_step = 16;
-    c.row_step = n * c.point_step;
-    c.data.resize(c.row_step);
-    for (size_t i = 0; i < c.data.size(); ++i)
-        c.data[i] = static_cast<uint8_t>((i * 7 + seq) & 0xff);
-    return c;
-}
+    rosbags::Ros1PointCloud2 makeCloud(uint32_t seq, uint64_t stamp_ns, uint32_t n)
+    {
+        rosbags::Ros1PointCloud2 c;
+        c.seq = seq;
+        c.stamp_ns = stamp_ns;
+        c.frame_id = "lidar";
+        c.width = n;
+        c.fields = { { "x", 0, 7, 1 }, { "y", 4, 7, 1 }, { "z", 8, 7, 1 }, { "ring", 12, 4, 1 } };
+        c.point_step = 16;
+        c.row_step = n * c.point_step;
+        c.data.resize(c.row_step);
+        for (size_t i = 0; i < c.data.size(); ++i)
+            c.data[i] = static_cast<uint8_t>((i * 7 + seq) & 0xff);
+        return c;
+    }
 
-rosbags::Ros1Imu makeImu(uint32_t seq, uint64_t stamp_ns)
-{
-    rosbags::Ros1Imu m;
-    m.seq = seq;
-    m.stamp_ns = stamp_ns;
-    m.frame_id = "lidar";
-    m.angular_velocity[0] = 0.1 * seq;
-    m.angular_velocity[2] = -0.5;
-    m.linear_acceleration[2] = 9.81;
-    return m;
-}
+    rosbags::Ros1Imu makeImu(uint32_t seq, uint64_t stamp_ns)
+    {
+        rosbags::Ros1Imu m;
+        m.seq = seq;
+        m.stamp_ns = stamp_ns;
+        m.frame_id = "lidar";
+        m.angular_velocity[0] = 0.1 * seq;
+        m.angular_velocity[2] = -0.5;
+        m.linear_acceleration[2] = 9.81;
+        return m;
+    }
 
 } // namespace
 
@@ -98,12 +98,8 @@ TEST_CASE("Ros1Bag: writer output reads back message for message across chunks")
         rosbags::Ros1BagWriter writer(path, 4096);
         REQUIRE(writer.isOpen());
         const auto lidar = writer.addConnection(
-            "/lidar/pointcloud",
-            rosbags::kRos1PointCloud2Type,
-            rosbags::kRos1PointCloud2Md5,
-            rosbags::kRos1PointCloud2Definition);
-        const auto imu = writer.addConnection(
-            "/lidar/imu", rosbags::kRos1ImuType, rosbags::kRos1ImuMd5, rosbags::kRos1ImuDefinition);
+            "/lidar/pointcloud", rosbags::kRos1PointCloud2Type, rosbags::kRos1PointCloud2Md5, rosbags::kRos1PointCloud2Definition);
+        const auto imu = writer.addConnection("/lidar/imu", rosbags::kRos1ImuType, rosbags::kRos1ImuMd5, rosbags::kRos1ImuDefinition);
         for (uint32_t i = 0; i < 20; ++i)
         {
             const uint64_t t = t0 + i * 100'000'000ULL;
@@ -207,7 +203,7 @@ TEST_CASE("Ros1BagFileWriter -> Ros1BagFileReader: canonical layout and IMU roun
     }
     std::vector<rosbags::McapImuSample> imu;
     for (int k = 0; k < 120; ++k)
-        imu.push_back({t0 + 0.0025 * k, 0.01f * k, -0.02f, 0.3f, 0.1f, -0.2f, 9.81f});
+        imu.push_back({ t0 + 0.0025 * k, 0.01f * k, -0.02f, 0.3f, 0.1f, -0.2f, 9.81f });
 
     {
         rosbags::McapWriterOptions options;
@@ -292,7 +288,7 @@ TEST_CASE("Ros1BagFileReader: livox_ros_driver CustomMsg becomes points with rin
         put(&nsec, 4);
         put(&frame_len, 4);
         const uint32_t point_num = 3, n_points = 3;
-        const uint8_t lidar_id = 192, rsvd[3] = {0, 0, 0};
+        const uint8_t lidar_id = 192, rsvd[3] = { 0, 0, 0 };
         put(&timebase, 8);
         put(&point_num, 4);
         put(&lidar_id, 1);
@@ -301,7 +297,7 @@ TEST_CASE("Ros1BagFileReader: livox_ros_driver CustomMsg becomes points with rin
         for (uint32_t i = 0; i < 3; ++i)
         {
             const uint32_t offset_time = i * 1000;
-            const float xyz[3] = {1.0f + i, 2.0f, 3.0f};
+            const float xyz[3] = { 1.0f + i, 2.0f, 3.0f };
             const uint8_t reflectivity = static_cast<uint8_t>(10 * i), tag = 0x10, line = static_cast<uint8_t>(i);
             put(&offset_time, 4);
             put(xyz, 12);

@@ -326,17 +326,80 @@ add_subdirectory(${EXTERNAL_LIBRARIES_DIRECTORY}/WGS84toCartesian)
 message(STATUS "Using external library: WGS84toCartesian")
 
 
+# Compression libraries of the bag readers: LZ4 and Zstandard for mcap (MCAP chunks), bzip2 and LZ4 for
+# rosbags/Ros1Bag (ROS1 bag chunks). Linux and macOS use the system packages (apt, Homebrew). Windows has no package
+# manager for them, so they are built here as static libraries from the 3rdparty submodules.
+if(WIN32)
+    add_library(lz4_static STATIC
+        ${THIRDPARTY_DIRECTORY}/lz4/lib/lz4.c
+        ${THIRDPARTY_DIRECTORY}/lz4/lib/lz4hc.c
+        ${THIRDPARTY_DIRECTORY}/lz4/lib/lz4frame.c
+        ${THIRDPARTY_DIRECTORY}/lz4/lib/xxhash.c)
+    target_include_directories(lz4_static PUBLIC ${THIRDPARTY_DIRECTORY}/lz4/lib)
+
+    file(GLOB ZSTD_SOURCES
+        ${THIRDPARTY_DIRECTORY}/zstd/lib/common/*.c
+        ${THIRDPARTY_DIRECTORY}/zstd/lib/compress/*.c
+        ${THIRDPARTY_DIRECTORY}/zstd/lib/decompress/*.c)
+    add_library(zstd_static STATIC ${ZSTD_SOURCES})
+    target_include_directories(zstd_static PUBLIC ${THIRDPARTY_DIRECTORY}/zstd/lib)
+    target_compile_definitions(zstd_static PRIVATE ZSTD_DISABLE_ASM)
+
+    add_library(bz2_static STATIC
+        ${THIRDPARTY_DIRECTORY}/bzip2/blocksort.c
+        ${THIRDPARTY_DIRECTORY}/bzip2/huffman.c
+        ${THIRDPARTY_DIRECTORY}/bzip2/crctable.c
+        ${THIRDPARTY_DIRECTORY}/bzip2/randtable.c
+        ${THIRDPARTY_DIRECTORY}/bzip2/compress.c
+        ${THIRDPARTY_DIRECTORY}/bzip2/decompress.c
+        ${THIRDPARTY_DIRECTORY}/bzip2/bzlib.c)
+    target_include_directories(bz2_static PUBLIC ${THIRDPARTY_DIRECTORY}/bzip2)
+    # bzlib.h includes windows.h: keep its min/max macros out of the C++ that includes it.
+    target_compile_definitions(bz2_static PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
 # mcap - support for ROS 2 bag export
 add_subdirectory(${THIRDPARTY_DIRECTORY}/mcap)
 
-# rosbags/Ros1Bag reads bz2 chunks through libbz2. Like mcap's LZ4/ZSTD, this is
-# skipped on Windows: no package manager provides it there, so Ros1Bag.cpp compiles out
-# all chunk compression on MCAP_COMPRESSION_NO_LZ4 and reads uncompressed bags only.
+# rosbags/PcapUdpReader reads zstd-compressed captures (.pcap.zst): the same libzstd as mcap.
+add_library(hdmapping_zstd INTERFACE)
+if(WIN32)
+    target_link_libraries(hdmapping_zstd INTERFACE zstd_static)
+else()
+    target_link_libraries(hdmapping_zstd INTERFACE ${MCAP_ZSTD_LIBRARY})
+    target_include_directories(hdmapping_zstd INTERFACE ${MCAP_ZSTD_INCLUDE_DIR})
+endif()
+
+# rosbags/Ros1Bag reads bz2 and lz4 chunks (lz4 comes with the mcap target).
 add_library(ros1bag_compression INTERFACE)
-if(NOT WIN32)
+if(WIN32)
+    target_link_libraries(ros1bag_compression INTERFACE bz2_static)
+else()
     find_package(BZip2 REQUIRED)
     target_link_libraries(ros1bag_compression INTERFACE BZip2::BZip2)
 endif()
+
+# Hesai LiDAR SDK 2.0: decodes Hesai point and IMU packets with the lidar's angle correction (the Hesai pcap recording
+# source, hesai_pcap_to_laz). Built without PTCS (TLS to a live sensor, which needs OpenSSL): reading captures needs no
+# connection. The SDK supports Linux and Windows; on macOS cmake/hesai_macos_compat supplies <endian.h> and the Linux
+# serial ioctls it names. HESAI_MACOS_FLAGS force-includes them; files that include SDK headers get it as a source
+# property (it must not reach whole targets).
+set(WITH_PTCS_USE OFF CACHE BOOL "Hesai SDK: TLS connection to a live sensor (needs OpenSSL)" FORCE)
+set(DISENABLE_TEST_CC ON CACHE BOOL "Hesai SDK: skip its sample programs" FORCE)
+set(HESAI_SDK_DIRECTORY ${THIRDPARTY_DIRECTORY}/HesaiLidar_SDK_2.0)
+set(HESAI_MACOS_FLAGS "")
+if(APPLE)
+    set(HESAI_MACOS_COMPAT ${CMAKE_SOURCE_DIR}/cmake/hesai_macos_compat)
+    set(HESAI_MACOS_FLAGS -I${HESAI_MACOS_COMPAT} -include ${HESAI_MACOS_COMPAT}/hesai_macos_compat.h)
+endif()
+get_directory_property(_hesai_saved_compile_options COMPILE_OPTIONS)
+add_compile_options(${HESAI_MACOS_FLAGS})
+add_subdirectory(${HESAI_SDK_DIRECTORY} ${CMAKE_BINARY_DIR}/3rdparty/HesaiLidar_SDK_2.0 EXCLUDE_FROM_ALL)
+set_directory_properties(PROPERTIES COMPILE_OPTIONS "${_hesai_saved_compile_options}")
+
+add_library(hesai_sdk INTERFACE)
+target_link_libraries(hesai_sdk INTERFACE hesai_sdk_lib)
+target_include_directories(hesai_sdk INTERFACE ${HESAI_SDK_DIRECTORY}/driver ${HESAI_SDK_DIRECTORY}/libhesai ${HESAI_SDK_DIRECTORY})
 
 message(STATUS "==== Dependencies Configuration Complete ====")
 

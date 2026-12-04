@@ -2,8 +2,8 @@
 // header (including <doctest.h>, which pulls in plenty of its own) gets a
 // chance to lock in the project-wide _HAS_STD_BYTE=0 MSVC workaround.
 #if defined(_MSC_VER)
-#  undef _HAS_STD_BYTE
-#  define _HAS_STD_BYTE 1
+#undef _HAS_STD_BYTE
+#define _HAS_STD_BYTE 1
 #endif
 
 // No DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN here: test_mcap_writer.cpp (linked into
@@ -11,6 +11,7 @@
 #include <doctest.h>
 
 #include "OusterPcapReader.h"
+#include "pcap_test_frames.h"
 
 #include <array>
 #include <cmath>
@@ -27,232 +28,175 @@ namespace fs = std::filesystem;
 namespace
 {
 
-constexpr uint64_t kInitId = 12345;
-constexpr uint64_t kSerial = 992612000030;
+    using pcap_test::putBe16;
+    using pcap_test::putLe;
+    using pcap_test::udpFrames;
+    using pcap_test::writePcap;
 
-// A 4-beam sensor, 4 columns per frame, 2 columns per packet. Beams look
-// straight out at 0, 0, +30 and -30 degrees with no beam offset, so the SDK's
-// XYZ model reduces to plain spherical coordinates: measurement id 0 points
-// along +X, id 1 along -Y. The lidar sits 10 mm above the sensor origin; the
-// IMU is turned 90 degrees about Z.
-std::string metadataJson(const std::string& profile, const std::string& pixel_data_format = "")
-{
-    std::string json = R"({
+    constexpr uint64_t kInitId = 12345;
+    constexpr uint64_t kSerial = 992612000030;
+
+    // A 4-beam sensor, 4 columns per frame, 2 columns per packet. Beams look
+    // straight out at 0, 0, +30 and -30 degrees with no beam offset, so the SDK's
+    // XYZ model reduces to plain spherical coordinates: measurement id 0 points
+    // along +X, id 1 along -Y. The lidar sits 10 mm above the sensor origin; the
+    // IMU is turned 90 degrees about Z.
+    std::string metadataJson(const std::string& profile, const std::string& pixel_data_format = "")
+    {
+        std::string json = R"({
         "sensor_info": {"prod_line": "OS-TEST", "prod_sn": ")" +
-        std::to_string(kSerial) + R"(", "image_rev": "test", "initialization_id": )" + std::to_string(kInitId) + R"(},
+            std::to_string(kSerial) + R"(", "image_rev": "test", "initialization_id": )" + std::to_string(kInitId) + R"(},
         "config_params": {"udp_port_lidar": 7502, "udp_port_imu": 7503, "udp_profile_lidar": ")" +
-        profile + R"(", "udp_profile_imu": "LEGACY"},
+            profile + R"(", "udp_profile_imu": "LEGACY"},
         "lidar_data_format": {"pixels_per_column": 4, "columns_per_packet": 2, "columns_per_frame": 4,
                               "udp_profile_lidar": ")" +
-        profile + R"(", "header_type": "STANDARD"},
+            profile + R"(", "header_type": "STANDARD"},
         "beam_intrinsics": {"beam_altitude_angles": [0, 0, 30, -30], "beam_azimuth_angles": [0, 0, 0, 0],
                             "beam_to_lidar_transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
                             "lidar_origin_to_beam_origin_mm": 0},
         "lidar_intrinsics": {"lidar_to_sensor_transform": [1,0,0,0, 0,1,0,0, 0,0,1,10, 0,0,0,1]},
         "imu_intrinsics": {"imu_to_sensor_transform": [0,-1,0,0, 1,0,0,0, 0,0,1,0, 0,0,0,1]})";
-    if (!pixel_data_format.empty())
-        json += R"(, "pixel_data_format": )" + pixel_data_format;
-    return json + "}";
-}
+        if (!pixel_data_format.empty())
+            json += R"(, "pixel_data_format": )" + pixel_data_format;
+        return json + "}";
+    }
 
-rosbags::OusterMetadata parseOrFail(const std::string& json)
-{
-    rosbags::OusterMetadata m;
-    std::string error;
-    const bool ok = rosbags::parseOusterMetadata(json, m, error);
-    INFO(error);
-    REQUIRE(ok);
-    return m;
-}
-
-void putLe(std::vector<uint8_t>& out, size_t offset, uint64_t value, int bytes)
-{
-    for (int i = 0; i < bytes; ++i)
-        out[offset + i] = static_cast<uint8_t>(value >> (8 * i));
-}
-
-void putBe16(std::vector<uint8_t>& out, size_t offset, uint16_t value)
-{
-    out[offset] = static_cast<uint8_t>(value >> 8);
-    out[offset + 1] = static_cast<uint8_t>(value);
-}
-
-struct Column
-{
-    uint64_t timestamp_ns;
-    uint16_t measurement_id;
-    bool valid;
-    uint32_t range_mm[4];
-    uint8_t reflectivity[4];
-    uint16_t rgb[4][3]; // only written into 16-byte (RGB16) pixels
-};
-
-// One lidar packet for the sensor above: RNG19_RFL8_SIG16_NIR16 (12-byte pixels)
-// or, with pixel_bytes = 16, RNG19_RFL8_SIG16_NIR16_RGB16.
-std::vector<uint8_t> lidarPacket(const Column (&columns)[2], uint64_t init_id = kInitId, size_t pixel_bytes = 12)
-{
-    const size_t kPixel = pixel_bytes;
-    const size_t kColumn = 12 + 4 * kPixel;
-    std::vector<uint8_t> p(32 + 2 * kColumn + 32, 0);
-    putLe(p, 0, 1, 2); // packet type
-    putLe(p, 4, init_id, 3);
-    putLe(p, 7, kSerial, 5);
-    for (size_t c = 0; c < 2; ++c)
+    rosbags::OusterMetadata parseOrFail(const std::string& json)
     {
-        const size_t col = 32 + c * kColumn;
-        putLe(p, col, columns[c].timestamp_ns, 8);
-        putLe(p, col + 8, columns[c].measurement_id, 2);
-        putLe(p, col + 10, columns[c].valid ? 1 : 0, 2);
-        for (size_t u = 0; u < 4; ++u)
+        rosbags::OusterMetadata m;
+        std::string error;
+        const bool ok = rosbags::parseOusterMetadata(json, m, error);
+        INFO(error);
+        REQUIRE(ok);
+        return m;
+    }
+
+    struct Column
+    {
+        uint64_t timestamp_ns;
+        uint16_t measurement_id;
+        bool valid;
+        uint32_t range_mm[4];
+        uint8_t reflectivity[4];
+        uint16_t rgb[4][3]; // only written into 16-byte (RGB16) pixels
+    };
+
+    // One lidar packet for the sensor above: RNG19_RFL8_SIG16_NIR16 (12-byte pixels)
+    // or, with pixel_bytes = 16, RNG19_RFL8_SIG16_NIR16_RGB16.
+    std::vector<uint8_t> lidarPacket(const Column (&columns)[2], uint64_t init_id = kInitId, size_t pixel_bytes = 12)
+    {
+        const size_t kPixel = pixel_bytes;
+        const size_t kColumn = 12 + 4 * kPixel;
+        std::vector<uint8_t> p(32 + 2 * kColumn + 32, 0);
+        putLe(p, 0, 1, 2); // packet type
+        putLe(p, 4, init_id, 3);
+        putLe(p, 7, kSerial, 5);
+        for (size_t c = 0; c < 2; ++c)
         {
-            const size_t px = col + 12 + u * kPixel;
-            // Bit 19 set on purpose: reserved/bloom bits must not leak into the range.
-            putLe(p, px, columns[c].range_mm[u] | (1u << 19) | (uint32_t{columns[c].reflectivity[u]} << 24), 4);
-            putLe(p, px + 4, 0xBEEF, 2); // signal
-            if (pixel_bytes >= 14)
+            const size_t col = 32 + c * kColumn;
+            putLe(p, col, columns[c].timestamp_ns, 8);
+            putLe(p, col + 8, columns[c].measurement_id, 2);
+            putLe(p, col + 10, columns[c].valid ? 1 : 0, 2);
+            for (size_t u = 0; u < 4; ++u)
             {
-                for (size_t k = 0; k < 3; ++k)
-                    putLe(p, px + 8 + 2 * k, columns[c].rgb[u][k], 2);
+                const size_t px = col + 12 + u * kPixel;
+                // Bit 19 set on purpose: reserved/bloom bits must not leak into the range.
+                putLe(p, px, columns[c].range_mm[u] | (1u << 19) | (uint32_t{ columns[c].reflectivity[u] } << 24), 4);
+                putLe(p, px + 4, 0xBEEF, 2); // signal
+                if (pixel_bytes >= 14)
+                {
+                    for (size_t k = 0; k < 3; ++k)
+                        putLe(p, px + 8 + 2 * k, columns[c].rgb[u][k], 2);
+                }
             }
         }
+        return p;
     }
-    return p;
-}
 
-std::vector<uint8_t> legacyImuPacket(uint64_t gyro_ts_ns, const float (&acc_g)[3], const float (&gyro_dps)[3])
-{
-    std::vector<uint8_t> p(48, 0);
-    putLe(p, 0, 1, 8); // system timestamp: a different clock, must be ignored
-    putLe(p, 8, gyro_ts_ns - 1000, 8);
-    putLe(p, 16, gyro_ts_ns, 8);
-    for (int i = 0; i < 3; ++i)
+    std::vector<uint8_t> legacyImuPacket(uint64_t gyro_ts_ns, const float (&acc_g)[3], const float (&gyro_dps)[3])
     {
-        std::memcpy(&p[24 + 4 * i], &acc_g[i], 4);
-        std::memcpy(&p[36 + 4 * i], &gyro_dps[i], 4);
-    }
-    return p;
-}
-
-struct ImuMeasurement
-{
-    uint64_t timestamp_ns;
-    bool valid;
-    float acc_ms2[3];
-    float gyro_rads[3];
-};
-
-// ACCEL32_GYRO32_NMEA with two measurements per packet.
-std::vector<uint8_t> accel32Gyro32NmeaImuPacket(const ImuMeasurement (&measurements)[2], uint64_t init_id = kInitId)
-{
-    std::vector<uint8_t> p(32 + 100 + 2 * 36 + 32, 0);
-    putLe(p, 0, 2, 2); // packet type
-    putLe(p, 4, init_id, 3);
-    putLe(p, 7, kSerial, 5);
-    for (size_t i = 0; i < 2; ++i)
-    {
-        const size_t m = 32 + 100 + i * 36;
-        putLe(p, m, measurements[i].timestamp_ns, 8);
-        putLe(p, m + 8, 31 + 32 * i, 2);
-        putLe(p, m + 10, measurements[i].valid ? 1 : 0, 2);
-        for (int k = 0; k < 3; ++k)
+        std::vector<uint8_t> p(48, 0);
+        putLe(p, 0, 1, 8); // system timestamp: a different clock, must be ignored
+        putLe(p, 8, gyro_ts_ns - 1000, 8);
+        putLe(p, 16, gyro_ts_ns, 8);
+        for (int i = 0; i < 3; ++i)
         {
-            std::memcpy(&p[m + 12 + 4 * k], &measurements[i].acc_ms2[k], 4);
-            std::memcpy(&p[m + 24 + 4 * k], &measurements[i].gyro_rads[k], 4);
+            std::memcpy(&p[24 + 4 * i], &acc_g[i], 4);
+            std::memcpy(&p[36 + 4 * i], &gyro_dps[i], 4);
         }
+        return p;
     }
-    return p;
-}
 
-// Wraps a UDP payload in Ethernet/IPv4/UDP, split into IPv4 fragments carrying at
-// most `fragment_bytes` (a multiple of 8) of IP payload each; 0 = unfragmented.
-std::vector<std::vector<uint8_t>> udpFrames(const std::vector<uint8_t>& payload, uint16_t dport, uint16_t ip_id, size_t fragment_bytes = 0)
-{
-    std::vector<uint8_t> datagram(8 + payload.size());
-    putBe16(datagram, 0, 7502);
-    putBe16(datagram, 2, dport);
-    putBe16(datagram, 4, static_cast<uint16_t>(datagram.size()));
-    std::copy(payload.begin(), payload.end(), datagram.begin() + 8);
-
-    if (fragment_bytes == 0)
-        fragment_bytes = datagram.size();
-    std::vector<std::vector<uint8_t>> frames;
-    for (size_t offset = 0; offset < datagram.size(); offset += fragment_bytes)
+    struct ImuMeasurement
     {
-        const size_t n = std::min(fragment_bytes, datagram.size() - offset);
-        const bool more = offset + n < datagram.size();
-        std::vector<uint8_t> f(14 + 20 + n, 0);
-        putBe16(f, 12, 0x0800);
-        f[14] = 0x45;
-        putBe16(f, 16, static_cast<uint16_t>(20 + n));
-        putBe16(f, 18, ip_id);
-        putBe16(f, 20, static_cast<uint16_t>((more ? 0x2000 : 0) | (offset / 8)));
-        f[22] = 64;
-        f[23] = 17;
-        const uint8_t src[4] = {169, 254, 0, 2};
-        const uint8_t dst[4] = {169, 254, 0, 1};
-        std::memcpy(&f[26], src, 4);
-        std::memcpy(&f[30], dst, 4);
-        std::copy(datagram.begin() + offset, datagram.begin() + offset + n, f.begin() + 34);
-        frames.push_back(std::move(f));
-    }
-    return frames;
-}
-
-void writePcap(const fs::path& path, const std::vector<std::vector<uint8_t>>& frames)
-{
-    std::vector<uint8_t> out(24, 0);
-    putLe(out, 0, 0xA1B2C3D4, 4);
-    putLe(out, 4, 2, 2);
-    putLe(out, 6, 4, 2);
-    putLe(out, 16, 65535, 4);
-    putLe(out, 20, 1, 4); // Ethernet
-    for (size_t i = 0; i < frames.size(); ++i)
-    {
-        std::vector<uint8_t> record(16, 0);
-        putLe(record, 0, 1000 + i, 4);
-        putLe(record, 8, frames[i].size(), 4);
-        putLe(record, 12, frames[i].size(), 4);
-        out.insert(out.end(), record.begin(), record.end());
-        out.insert(out.end(), frames[i].begin(), frames[i].end());
-    }
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
-}
-
-struct ReadResult
-{
-    std::vector<rosbags::McapPoint> points;
-    std::vector<std::array<uint16_t, 3>> rgb;
-    std::vector<rosbags::McapImuSample> imu;
-    rosbags::OusterPcapStats stats;
-};
-
-ReadResult readAll(const fs::path& path, const rosbags::OusterMetadata& meta, const rosbags::OusterPcapReaderOptions& options = {})
-{
-    rosbags::OusterPcapReader reader(path, meta, options);
-    INFO(reader.error());
-    REQUIRE(reader.isOpen());
-    ReadResult r;
-    rosbags::OusterPcapReader::Callbacks callbacks;
-    callbacks.onPoints = [&](std::vector<rosbags::McapPoint>&& points, std::vector<std::array<uint16_t, 3>>&& rgb)
-    {
-        if (!rgb.empty())
-            REQUIRE(rgb.size() == points.size());
-        r.points.insert(r.points.end(), points.begin(), points.end());
-        r.rgb.insert(r.rgb.end(), rgb.begin(), rgb.end());
+        uint64_t timestamp_ns;
+        bool valid;
+        float acc_ms2[3];
+        float gyro_rads[3];
     };
-    callbacks.onImu = [&](const rosbags::McapImuSample& s)
-    {
-        r.imu.push_back(s);
-    };
-    REQUIRE(reader.read(callbacks));
-    r.stats = reader.stats();
-    return r;
-}
 
-const Column kColumns[2] = {
-    {5'000'000'000, 0, true, {1000, 0, 2000, 3000}, {10, 0, 30, 40}, {{100, 200, 300}, {1, 2, 3}, {400, 500, 600}, {0xFFFF, 0xFFFF, 0xFFFF}}},
-    {5'000'100'000, 1, true, {0, 2000, 0, 0}, {0, 20, 0, 0}, {{0, 0, 0}, {7, 8, 9}, {0, 0, 0}, {0, 0, 0}}},
-};
+    // ACCEL32_GYRO32_NMEA with two measurements per packet.
+    std::vector<uint8_t> accel32Gyro32NmeaImuPacket(const ImuMeasurement (&measurements)[2], uint64_t init_id = kInitId)
+    {
+        std::vector<uint8_t> p(32 + 100 + 2 * 36 + 32, 0);
+        putLe(p, 0, 2, 2); // packet type
+        putLe(p, 4, init_id, 3);
+        putLe(p, 7, kSerial, 5);
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const size_t m = 32 + 100 + i * 36;
+            putLe(p, m, measurements[i].timestamp_ns, 8);
+            putLe(p, m + 8, 31 + 32 * i, 2);
+            putLe(p, m + 10, measurements[i].valid ? 1 : 0, 2);
+            for (int k = 0; k < 3; ++k)
+            {
+                std::memcpy(&p[m + 12 + 4 * k], &measurements[i].acc_ms2[k], 4);
+                std::memcpy(&p[m + 24 + 4 * k], &measurements[i].gyro_rads[k], 4);
+            }
+        }
+        return p;
+    }
+
+    struct ReadResult
+    {
+        std::vector<rosbags::McapPoint> points;
+        std::vector<std::array<uint16_t, 3>> rgb;
+        std::vector<rosbags::McapImuSample> imu;
+        rosbags::OusterPcapStats stats;
+    };
+
+    ReadResult readAll(const fs::path& path, const rosbags::OusterMetadata& meta, const rosbags::OusterPcapReaderOptions& options = {})
+    {
+        rosbags::OusterPcapReader reader(path, meta, options);
+        INFO(reader.error());
+        REQUIRE(reader.isOpen());
+        ReadResult r;
+        rosbags::OusterPcapReader::Callbacks callbacks;
+        callbacks.onPoints = [&](std::vector<rosbags::McapPoint>&& points, std::vector<std::array<uint16_t, 3>>&& rgb)
+        {
+            if (!rgb.empty())
+                REQUIRE(rgb.size() == points.size());
+            r.points.insert(r.points.end(), points.begin(), points.end());
+            r.rgb.insert(r.rgb.end(), rgb.begin(), rgb.end());
+        };
+        callbacks.onImu = [&](const rosbags::McapImuSample& s)
+        {
+            r.imu.push_back(s);
+        };
+        REQUIRE(reader.read(callbacks));
+        r.stats = reader.stats();
+        return r;
+    }
+
+    const Column kColumns[2] = {
+        { 5'000'000'000,
+          0,
+          true,
+          { 1000, 0, 2000, 3000 },
+          { 10, 0, 30, 40 },
+          { { 100, 200, 300 }, { 1, 2, 3 }, { 400, 500, 600 }, { 0xFFFF, 0xFFFF, 0xFFFF } } },
+        { 5'000'100'000, 1, true, { 0, 2000, 0, 0 }, { 0, 20, 0, 0 }, { { 0, 0, 0 }, { 7, 8, 9 }, { 0, 0, 0 }, { 0, 0, 0 } } },
+    };
 
 } // namespace
 
@@ -277,7 +221,7 @@ TEST_CASE("parseOusterMetadata: profile table, pixel_data_format, and refusals")
         CHECK(m.pixel_bytes == 16);
         CHECK(m.rgb_width == 16);
         CHECK(m.rgb_float16);
-        CHECK(m.rgb_start_bit == std::array<int, 3>{64, 80, 96});
+        CHECK(m.rgb_start_bit == std::array<int, 3>{ 64, 80, 96 });
     }
     SUBCASE("pixel_data_format describes a profile no table knows")
     {
@@ -297,7 +241,7 @@ TEST_CASE("parseOusterMetadata: profile table, pixel_data_format, and refusals")
         CHECK(m.reflectivity_start_bit == 24);
         CHECK(m.rgb_width == 16);
         CHECK(m.rgb_float16);
-        CHECK(m.rgb_start_bit == std::array<int, 3>{112, 128, 144}); // rgb_r, not rgb_r1
+        CHECK(m.rgb_start_bit == std::array<int, 3>{ 112, 128, 144 }); // rgb_r, not rgb_r1
     }
     SUBCASE("an unknown profile without pixel_data_format is refused by name")
     {
@@ -340,10 +284,10 @@ TEST_CASE("OusterPcapReader: points follow the SDK XYZ model, from fragmented da
         double t;
     };
     const Expected expected[4] = {
-        {1.0, 0.0, 0.010, 10, 0, 5.0}, // id 0, level beam: +X, lifted by lidar_to_sensor
-        {2.0 * c30, 0.0, 2.0 * s30 + 0.010, 30, 2, 5.0},
-        {3.0 * c30, 0.0, -3.0 * s30 + 0.010, 40, 3, 5.0},
-        {0.0, -2.0, 0.010, 20, 1, 5.0001}, // id 1 of 4: a quarter turn clockwise, -Y
+        { 1.0, 0.0, 0.010, 10, 0, 5.0 }, // id 0, level beam: +X, lifted by lidar_to_sensor
+        { 2.0 * c30, 0.0, 2.0 * s30 + 0.010, 30, 2, 5.0 },
+        { 3.0 * c30, 0.0, -3.0 * s30 + 0.010, 40, 3, 5.0 },
+        { 0.0, -2.0, 0.010, 20, 1, 5.0001 }, // id 1 of 4: a quarter turn clockwise, -Y
     };
     for (size_t i = 0; i < 4; ++i)
     {
@@ -378,7 +322,7 @@ TEST_CASE("OusterPcapReader: an RGB profile hands each point's colour words alon
     REQUIRE(r.points.size() == 4);
     REQUIRE(r.rgb.size() == 4);
     // Same point order as the 12-byte profile; zero-range pixels drop their colour too.
-    const std::array<uint16_t, 3> expected[4] = {{100, 200, 300}, {400, 500, 600}, {0xFFFF, 0xFFFF, 0xFFFF}, {7, 8, 9}};
+    const std::array<uint16_t, 3> expected[4] = { { 100, 200, 300 }, { 400, 500, 600 }, { 0xFFFF, 0xFFFF, 0xFFFF }, { 7, 8, 9 } };
     for (size_t i = 0; i < 4; ++i)
     {
         CAPTURE(i);
@@ -391,7 +335,7 @@ TEST_CASE("OusterPcapReader: LEGACY IMU is rotated into the sensor frame, deg/s 
 {
     const auto meta = parseOrFail(metadataJson("RNG19_RFL8_SIG16_NIR16"));
     const fs::path path = fs::temp_directory_path() / "hdmapping_ouster_reader_imu.pcap";
-    writePcap(path, udpFrames(legacyImuPacket(7'000'000'000, {1.0f, 0.0f, 0.0f}, {90.0f, 0.0f, 0.0f}), 7503, 2));
+    writePcap(path, udpFrames(legacyImuPacket(7'000'000'000, { 1.0f, 0.0f, 0.0f }, { 90.0f, 0.0f, 0.0f }), 7503, 2));
 
     const auto r = readAll(path, meta);
     REQUIRE(r.imu.size() == 1);
@@ -417,8 +361,8 @@ TEST_CASE("OusterPcapReader: ACCEL32_GYRO32_NMEA IMU is rotated into the sensor 
 
     const fs::path path = fs::temp_directory_path() / "hdmapping_ouster_reader_imu_nmea.pcap";
     const ImuMeasurement measurements[2] = {
-        {7'000'000'000, true, {9.80665f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}},
-        {7'001'562'500, false, {1.0f, 2.0f, 3.0f}, {1.0f, 2.0f, 3.0f}},
+        { 7'000'000'000, true, { 9.80665f, 0.0f, 0.0f }, { 0.5f, 0.0f, 0.0f } },
+        { 7'001'562'500, false, { 1.0f, 2.0f, 3.0f }, { 1.0f, 2.0f, 3.0f } },
     };
     std::vector<std::vector<uint8_t>> frames = udpFrames(accel32Gyro32NmeaImuPacket(measurements), 7503, 1);
     const auto foreign = udpFrames(accel32Gyro32NmeaImuPacket(measurements, kInitId + 1), 7503, 2);
@@ -455,7 +399,7 @@ TEST_CASE("OusterPcapReader: foreign, mis-sized and unrelated packets are counte
     truncated.resize(truncated.size() - 4);
     add(udpFrames(truncated, 7502, 2));
     add(udpFrames(std::vector<uint8_t>(16, 0), 9999, 3));
-    add({udpFrames(lidarPacket(kColumns), 7502, 4, 64).front()}); // a fragment whose siblings never arrive
+    add({ udpFrames(lidarPacket(kColumns), 7502, 4, 64).front() }); // a fragment whose siblings never arrive
     writePcap(path, frames);
 
     const auto r = readAll(path, meta);

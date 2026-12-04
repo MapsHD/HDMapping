@@ -2,8 +2,8 @@
 // header (including <doctest.h>, which pulls in plenty of its own) gets a
 // chance to lock in the project-wide _HAS_STD_BYTE=0 MSVC workaround.
 #if defined(_MSC_VER)
-#  undef _HAS_STD_BYTE
-#  define _HAS_STD_BYTE 1
+#undef _HAS_STD_BYTE
+#define _HAS_STD_BYTE 1
 #endif
 
 // No DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN here: test_mcap_writer.cpp (linked into
@@ -15,12 +15,15 @@
 #include "McapWriter.h"
 
 #include <laszip/laszip_api.h>
+#include <mcap/reader.hpp>
+#include <mcap/writer.hpp>
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 #include <sstream>
 #include <string>
@@ -31,117 +34,117 @@ namespace fs = std::filesystem;
 namespace
 {
 
-fs::path tempPath(const char* name)
-{
-    return fs::temp_directory_path() / name;
-}
-
-std::vector<rosbags::McapPoint> makeReaderPoints(size_t n, double t0)
-{
-    std::mt19937 rng(7);
-    std::uniform_real_distribution<float> coord(-50.0f, 50.0f);
-
-    std::vector<rosbags::McapPoint> points;
-    points.reserve(n);
-    for (size_t i = 0; i < n; ++i)
+    fs::path tempPath(const char* name)
     {
-        rosbags::McapPoint p{};
-        p.x = coord(rng);
-        p.y = coord(rng);
-        p.z = coord(rng);
-        p.intensity = static_cast<float>(i % 256);
-        p.ring = static_cast<uint16_t>(i % 16);
-        p.laser_id = static_cast<uint8_t>(1 + i % 3); // non-zero, so the round trip can be checked
-        p.timestamp = t0 + static_cast<double>(i) * 1e-6;
-        points.push_back(p);
-    }
-    return points;
-}
-
-std::vector<rosbags::McapImuSample> makeImuSamples(size_t n, double t0)
-{
-    std::vector<rosbags::McapImuSample> samples;
-    samples.reserve(n);
-    for (size_t i = 0; i < n; ++i)
-    {
-        rosbags::McapImuSample s{};
-        s.timestamp = t0 + static_cast<double>(i) * 0.005;
-        s.gyro_x = 0.01f * static_cast<float>(i);
-        s.gyro_y = -0.02f * static_cast<float>(i);
-        s.gyro_z = 0.03f * static_cast<float>(i);
-        s.acc_x = 0.1f;
-        s.acc_y = 0.2f;
-        s.acc_z = 9.81f;
-        samples.push_back(s);
-    }
-    return samples;
-}
-
-// One point as stored in a LAZ file, decoded exactly the way
-// load_point_cloud() (apps/lidar_odometry_step_1/lidar_odometry_utils.cpp) does:
-// coordinates from the header scale/offset, timestamp straight out of gps_time,
-// lidar id out of user_data. point_format and rgb are not read by
-// load_point_cloud(); they are here to check what the writer stores.
-struct LazPoint
-{
-    double x, y, z;
-    double gps_time;
-    uint16_t intensity;
-    uint8_t user_data;
-    uint8_t point_format;
-    uint16_t rgb[3];
-};
-
-std::vector<LazPoint> readLaz(const fs::path& path)
-{
-    std::vector<LazPoint> out;
-
-    laszip_POINTER reader = nullptr;
-    REQUIRE(laszip_create(&reader) == 0);
-
-    laszip_BOOL is_compressed = 0;
-    REQUIRE(laszip_open_reader(reader, path.string().c_str(), &is_compressed) == 0);
-
-    laszip_header* header = nullptr;
-    REQUIRE(laszip_get_header_pointer(reader, &header) == 0);
-
-    laszip_point* point = nullptr;
-    REQUIRE(laszip_get_point_pointer(reader, &point) == 0);
-
-    out.reserve(header->number_of_point_records);
-    for (laszip_U32 i = 0; i < header->number_of_point_records; ++i)
-    {
-        REQUIRE(laszip_read_point(reader) == 0);
-        LazPoint p{};
-        p.x = header->x_offset + header->x_scale_factor * static_cast<double>(point->X);
-        p.y = header->y_offset + header->y_scale_factor * static_cast<double>(point->Y);
-        p.z = header->z_offset + header->z_scale_factor * static_cast<double>(point->Z);
-        p.gps_time = point->gps_time;
-        p.intensity = point->intensity;
-        p.user_data = point->user_data;
-        p.point_format = header->point_data_format;
-        for (int k = 0; k < 3; ++k)
-            p.rgb[k] = point->rgb[k];
-        out.push_back(p);
+        return fs::temp_directory_path() / name;
     }
 
-    laszip_close_reader(reader);
-    laszip_destroy(reader);
-    return out;
-}
-
-std::vector<std::string> readLines(const fs::path& path)
-{
-    std::vector<std::string> lines;
-    std::ifstream in(path);
-    std::string line;
-    while (std::getline(in, line))
+    std::vector<rosbags::McapPoint> makeReaderPoints(size_t n, double t0)
     {
-        if (!line.empty())
-            lines.push_back(line);
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<float> coord(-50.0f, 50.0f);
+
+        std::vector<rosbags::McapPoint> points;
+        points.reserve(n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            rosbags::McapPoint p{};
+            p.x = coord(rng);
+            p.y = coord(rng);
+            p.z = coord(rng);
+            p.intensity = static_cast<float>(i % 256);
+            p.ring = static_cast<uint16_t>(i % 16);
+            p.laser_id = static_cast<uint8_t>(1 + i % 3); // non-zero, so the round trip can be checked
+            p.timestamp = t0 + static_cast<double>(i) * 1e-6;
+            points.push_back(p);
+        }
+        return points;
     }
-    return lines;
-}
+
+    std::vector<rosbags::McapImuSample> makeImuSamples(size_t n, double t0)
+    {
+        std::vector<rosbags::McapImuSample> samples;
+        samples.reserve(n);
+        for (size_t i = 0; i < n; ++i)
+        {
+            rosbags::McapImuSample s{};
+            s.timestamp = t0 + static_cast<double>(i) * 0.005;
+            s.gyro_x = 0.01f * static_cast<float>(i);
+            s.gyro_y = -0.02f * static_cast<float>(i);
+            s.gyro_z = 0.03f * static_cast<float>(i);
+            s.acc_x = 0.1f;
+            s.acc_y = 0.2f;
+            s.acc_z = 9.81f;
+            samples.push_back(s);
+        }
+        return samples;
+    }
+
+    // One point as stored in a LAZ file, decoded exactly the way
+    // load_point_cloud() (apps/lidar_odometry_step_1/lidar_odometry_utils.cpp) does:
+    // coordinates from the header scale/offset, timestamp straight out of gps_time,
+    // lidar id out of user_data. point_format and rgb are not read by
+    // load_point_cloud(); they are here to check what the writer stores.
+    struct LazPoint
+    {
+        double x, y, z;
+        double gps_time;
+        uint16_t intensity;
+        uint8_t user_data;
+        uint8_t point_format;
+        uint16_t rgb[3];
+    };
+
+    std::vector<LazPoint> readLaz(const fs::path& path)
+    {
+        std::vector<LazPoint> out;
+
+        laszip_POINTER reader = nullptr;
+        REQUIRE(laszip_create(&reader) == 0);
+
+        laszip_BOOL is_compressed = 0;
+        REQUIRE(laszip_open_reader(reader, path.string().c_str(), &is_compressed) == 0);
+
+        laszip_header* header = nullptr;
+        REQUIRE(laszip_get_header_pointer(reader, &header) == 0);
+
+        laszip_point* point = nullptr;
+        REQUIRE(laszip_get_point_pointer(reader, &point) == 0);
+
+        out.reserve(header->number_of_point_records);
+        for (laszip_U32 i = 0; i < header->number_of_point_records; ++i)
+        {
+            REQUIRE(laszip_read_point(reader) == 0);
+            LazPoint p{};
+            p.x = header->x_offset + header->x_scale_factor * static_cast<double>(point->X);
+            p.y = header->y_offset + header->y_scale_factor * static_cast<double>(point->Y);
+            p.z = header->z_offset + header->z_scale_factor * static_cast<double>(point->Z);
+            p.gps_time = point->gps_time;
+            p.intensity = point->intensity;
+            p.user_data = point->user_data;
+            p.point_format = header->point_data_format;
+            for (int k = 0; k < 3; ++k)
+                p.rgb[k] = point->rgb[k];
+            out.push_back(p);
+        }
+
+        laszip_close_reader(reader);
+        laszip_destroy(reader);
+        return out;
+    }
+
+    std::vector<std::string> readLines(const fs::path& path)
+    {
+        std::vector<std::string> lines;
+        std::ifstream in(path);
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (!line.empty())
+                lines.push_back(line);
+        }
+        return lines;
+    }
 
 } // namespace
 
@@ -154,10 +157,10 @@ TEST_CASE("McapFileReader: PointCloud2 round-trip through every layout")
         bool carries_laser_id;
     };
     const Case cases[] = {
-        {"hdmapping_reader_generic.mcap", rosbags::PointCloudLayout::Generic, true},
-        {"hdmapping_reader_velodyne.mcap", rosbags::PointCloudLayout::Velodyne, false},
-        {"hdmapping_reader_ouster.mcap", rosbags::PointCloudLayout::Ouster, false},
-        {"hdmapping_reader_hesai.mcap", rosbags::PointCloudLayout::Hesai, false},
+        { "hdmapping_reader_generic.mcap", rosbags::PointCloudLayout::Generic, true },
+        { "hdmapping_reader_velodyne.mcap", rosbags::PointCloudLayout::Velodyne, false },
+        { "hdmapping_reader_ouster.mcap", rosbags::PointCloudLayout::Ouster, false },
+        { "hdmapping_reader_hesai.mcap", rosbags::PointCloudLayout::Hesai, false },
     };
 
     for (const auto& c : cases)
@@ -228,8 +231,14 @@ TEST_CASE("McapFileReader: IMU round-trip and serial number")
         REQUIRE_MESSAGE(reader.isOpen(), reader.error());
 
         rosbags::McapFileReader::Callbacks callbacks;
-        callbacks.onImu = [&](const rosbags::McapImuSample& s) { decoded.push_back(s); };
-        callbacks.onSn = [&](uint64_t, const std::string& sn) { serial = sn; };
+        callbacks.onImu = [&](const rosbags::McapImuSample& s)
+        {
+            decoded.push_back(s);
+        };
+        callbacks.onSn = [&](uint64_t, const std::string& sn)
+        {
+            serial = sn;
+        };
         REQUIRE(reader.read(callbacks));
     }
 
@@ -316,11 +325,17 @@ TEST_CASE("McapFileReader: the same reader can be read twice")
         REQUIRE_MESSAGE(reader.isOpen(), reader.error());
 
         rosbags::McapFileReader::Callbacks imu_pass;
-        imu_pass.onImu = [&](const rosbags::McapImuSample&) { ++imu_count; };
+        imu_pass.onImu = [&](const rosbags::McapImuSample&)
+        {
+            ++imu_count;
+        };
         REQUIRE(reader.read(imu_pass));
 
         rosbags::McapFileReader::Callbacks lidar_pass;
-        lidar_pass.onPointCloud = [&](uint64_t, std::vector<rosbags::McapPoint>&& pts) { point_count += pts.size(); };
+        lidar_pass.onPointCloud = [&](uint64_t, std::vector<rosbags::McapPoint>&& pts)
+        {
+            point_count += pts.size();
+        };
         REQUIRE(reader.read(lidar_pass));
     }
 
@@ -445,14 +460,15 @@ TEST_CASE("MandeyeSessionWriter: with_rgb writes point format 3 with 16-bit colo
     const auto points = makeReaderPoints(50, 1234.5);
     std::vector<rosbags::MandeyeSessionWriter::Rgb> rgb;
     for (size_t i = 0; i < points.size(); ++i)
-        rgb.push_back({static_cast<uint16_t>(i * 1000), static_cast<uint16_t>(65535 - i), static_cast<uint16_t>(i)});
+        rgb.push_back({ static_cast<uint16_t>(i * 1000), static_cast<uint16_t>(65535 - i), static_cast<uint16_t>(i) });
     {
         rosbags::MandeyeSessionWriter writer(dir, /*with_rgb=*/true);
         REQUIRE_MESSAGE(writer.isOpen(), writer.error());
         REQUIRE(writer.beginChunk(0));
         REQUIRE(writer.addPoints(points, rgb));
         REQUIRE(writer.addPoints(points)); // no colours given: black
-        CHECK_FALSE(writer.addPoints(points, std::vector<rosbags::MandeyeSessionWriter::Rgb>(rgb.begin(), rgb.begin() + 3))); // not one colour per point
+        CHECK_FALSE(writer.addPoints(
+            points, std::vector<rosbags::MandeyeSessionWriter::Rgb>(rgb.begin(), rgb.begin() + 3))); // not one colour per point
         REQUIRE(writer.endChunk());
     }
 
@@ -574,88 +590,87 @@ TEST_CASE("MandeyeSessionWriter: bag -> session round trip preserves points per 
 namespace
 {
 
-struct Pc2TestField
-{
-    std::string name;
-    uint32_t offset;
-    uint8_t datatype;
-};
-
-// Builds a sensor_msgs/msg/PointCloud2 CDR payload with an arbitrary field
-// description and raw record blob, so a test can present layouts McapWriter
-// itself never emits (foreign datatypes, padding gaps, malformed offsets).
-std::vector<uint8_t> buildPc2Message(
-    double stamp_s, const std::vector<Pc2TestField>& fields, uint32_t point_step, const std::vector<uint8_t>& raw,
-    bool is_bigendian = false)
-{
-    CdrWriter w;
-    const auto ns = static_cast<uint64_t>(stamp_s * 1e9);
-    w.write_i32(static_cast<int32_t>(ns / 1000000000ULL));
-    w.write_u32(static_cast<uint32_t>(ns % 1000000000ULL));
-    w.write_string("test_frame");
-
-    w.write_u32(1); // height
-    w.write_u32(point_step ? static_cast<uint32_t>(raw.size() / point_step) : 0); // width
-
-    w.write_u32(static_cast<uint32_t>(fields.size()));
-    for (const auto& f : fields)
+    struct Pc2TestField
     {
-        w.write_string(f.name);
-        w.write_u32(f.offset);
-        w.write_u8(f.datatype);
-        w.write_u32(1); // count
-    }
-
-    w.write_bool(is_bigendian);
-    w.write_u32(point_step);
-    w.write_u32(static_cast<uint32_t>(raw.size())); // row_step
-    w.write_u32(static_cast<uint32_t>(raw.size())); // data length
-    w.write_raw(raw.data(), raw.size());
-    w.write_bool(true); // is_dense
-    return w.data();
-}
-
-template<typename T>
-void poke(std::vector<uint8_t>& buffer, size_t offset, T value)
-{
-    REQUIRE(offset + sizeof(T) <= buffer.size());
-    std::memcpy(buffer.data() + offset, &value, sizeof(T));
-}
-
-constexpr uint8_t PF_UINT8 = 2;
-constexpr uint8_t PF_UINT16 = 4;
-constexpr uint8_t PF_UINT32 = 6;
-constexpr uint8_t PF_FLOAT32 = 7;
-constexpr uint8_t PF_FLOAT64 = 8;
-
-// The record layout of a real HesaiLidar_ROS_2.0 /hesai/pandar message, as
-// measured from a recording: a 4-byte pad after z, so intensity sits at 16 and
-// point_step is 48 -- not the packing PointCloudLayout::Hesai writes.
-std::vector<uint8_t> buildRealHesaiMessage(double stamp_s, size_t n)
-{
-    constexpr uint32_t kStep = 48;
-    std::vector<uint8_t> raw(kStep * n, 0);
-    for (size_t i = 0; i < n; ++i)
-    {
-        const size_t base = i * kStep;
-        poke<float>(raw, base + 0, 1.0f + static_cast<float>(i));
-        poke<float>(raw, base + 4, 2.0f + static_cast<float>(i));
-        poke<float>(raw, base + 8, 3.0f + static_cast<float>(i));
-        poke<float>(raw, base + 16, static_cast<float>(100 + i));
-        poke<double>(raw, base + 24, stamp_s + static_cast<double>(i) * 1e-6);
-        poke<uint16_t>(raw, base + 32, static_cast<uint16_t>(i % 32));
-    }
-
-    const std::vector<Pc2TestField> fields = {
-        {"x", 0, PF_FLOAT32},
-        {"y", 4, PF_FLOAT32},
-        {"z", 8, PF_FLOAT32},
-        {"intensity", 16, PF_FLOAT32},
-        {"timestamp", 24, PF_FLOAT64},
-        {"ring", 32, PF_UINT16},
+        std::string name;
+        uint32_t offset;
+        uint8_t datatype;
     };
-    return buildPc2Message(stamp_s, fields, kStep, raw);
-}
+
+    // Builds a sensor_msgs/msg/PointCloud2 CDR payload with an arbitrary field
+    // description and raw record blob, so a test can present layouts McapWriter
+    // itself never emits (foreign datatypes, padding gaps, malformed offsets).
+    std::vector<uint8_t> buildPc2Message(
+        double stamp_s,
+        const std::vector<Pc2TestField>& fields,
+        uint32_t point_step,
+        const std::vector<uint8_t>& raw,
+        bool is_bigendian = false)
+    {
+        CdrWriter w;
+        const auto ns = static_cast<uint64_t>(stamp_s * 1e9);
+        w.write_i32(static_cast<int32_t>(ns / 1000000000ULL));
+        w.write_u32(static_cast<uint32_t>(ns % 1000000000ULL));
+        w.write_string("test_frame");
+
+        w.write_u32(1); // height
+        w.write_u32(point_step ? static_cast<uint32_t>(raw.size() / point_step) : 0); // width
+
+        w.write_u32(static_cast<uint32_t>(fields.size()));
+        for (const auto& f : fields)
+        {
+            w.write_string(f.name);
+            w.write_u32(f.offset);
+            w.write_u8(f.datatype);
+            w.write_u32(1); // count
+        }
+
+        w.write_bool(is_bigendian);
+        w.write_u32(point_step);
+        w.write_u32(static_cast<uint32_t>(raw.size())); // row_step
+        w.write_u32(static_cast<uint32_t>(raw.size())); // data length
+        w.write_raw(raw.data(), raw.size());
+        w.write_bool(true); // is_dense
+        return w.data();
+    }
+
+    template<typename T>
+    void poke(std::vector<uint8_t>& buffer, size_t offset, T value)
+    {
+        REQUIRE(offset + sizeof(T) <= buffer.size());
+        std::memcpy(buffer.data() + offset, &value, sizeof(T));
+    }
+
+    constexpr uint8_t PF_UINT8 = 2;
+    constexpr uint8_t PF_UINT16 = 4;
+    constexpr uint8_t PF_UINT32 = 6;
+    constexpr uint8_t PF_FLOAT32 = 7;
+    constexpr uint8_t PF_FLOAT64 = 8;
+
+    // The record layout of a real HesaiLidar_ROS_2.0 /hesai/pandar message, as
+    // measured from a recording: a 4-byte pad after z, so intensity sits at 16 and
+    // point_step is 48 -- not the packing PointCloudLayout::Hesai writes.
+    std::vector<uint8_t> buildRealHesaiMessage(double stamp_s, size_t n)
+    {
+        constexpr uint32_t kStep = 48;
+        std::vector<uint8_t> raw(kStep * n, 0);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const size_t base = i * kStep;
+            poke<float>(raw, base + 0, 1.0f + static_cast<float>(i));
+            poke<float>(raw, base + 4, 2.0f + static_cast<float>(i));
+            poke<float>(raw, base + 8, 3.0f + static_cast<float>(i));
+            poke<float>(raw, base + 16, static_cast<float>(100 + i));
+            poke<double>(raw, base + 24, stamp_s + static_cast<double>(i) * 1e-6);
+            poke<uint16_t>(raw, base + 32, static_cast<uint16_t>(i % 32));
+        }
+
+        const std::vector<Pc2TestField> fields = {
+            { "x", 0, PF_FLOAT32 },          { "y", 4, PF_FLOAT32 },          { "z", 8, PF_FLOAT32 },
+            { "intensity", 16, PF_FLOAT32 }, { "timestamp", 24, PF_FLOAT64 }, { "ring", 32, PF_UINT16 },
+        };
+        return buildPc2Message(stamp_s, fields, kStep, raw);
+    }
 
 } // namespace
 
@@ -725,11 +740,7 @@ TEST_CASE("decodePc2: honors each field's datatype rather than assuming float32"
     }
 
     const std::vector<Pc2TestField> fields = {
-        {"x", 0, PF_FLOAT64},
-        {"y", 8, PF_FLOAT64},
-        {"z", 16, PF_FLOAT64},
-        {"intensity", 24, PF_UINT8},
-        {"ring", 25, PF_UINT16},
+        { "x", 0, PF_FLOAT64 }, { "y", 8, PF_FLOAT64 }, { "z", 16, PF_FLOAT64 }, { "intensity", 24, PF_UINT8 }, { "ring", 25, PF_UINT16 },
     };
     const auto msg = buildPc2Message(1000.0, fields, kStep, raw);
 
@@ -761,7 +772,7 @@ TEST_CASE("decodePc2: integer 't' is nanoseconds, float 't' is seconds, both rel
         poke<float>(raw, 8, 3.0f);
         poke<uint32_t>(raw, 12, 250000000u); // 0.25 s in ns
         const auto msg = buildPc2Message(
-            500.0, {{"x", 0, PF_FLOAT32}, {"y", 4, PF_FLOAT32}, {"z", 8, PF_FLOAT32}, {"t", 12, PF_UINT32}}, kStep, raw);
+            500.0, { { "x", 0, PF_FLOAT32 }, { "y", 4, PF_FLOAT32 }, { "z", 8, PF_FLOAT32 }, { "t", 12, PF_UINT32 } }, kStep, raw);
 
         const auto points = rosbags::decodePc2(msg.data(), msg.size());
         REQUIRE(points.size() == 1);
@@ -776,7 +787,7 @@ TEST_CASE("decodePc2: integer 't' is nanoseconds, float 't' is seconds, both rel
         poke<float>(raw, 8, 3.0f);
         poke<float>(raw, 12, 0.25f);
         const auto msg = buildPc2Message(
-            500.0, {{"x", 0, PF_FLOAT32}, {"y", 4, PF_FLOAT32}, {"z", 8, PF_FLOAT32}, {"t", 12, PF_FLOAT32}}, kStep, raw);
+            500.0, { { "x", 0, PF_FLOAT32 }, { "y", 4, PF_FLOAT32 }, { "z", 8, PF_FLOAT32 }, { "t", 12, PF_FLOAT32 } }, kStep, raw);
 
         const auto points = rosbags::decodePc2(msg.data(), msg.size());
         REQUIRE(points.size() == 1);
@@ -793,7 +804,7 @@ TEST_CASE("decodePc2: intensity is optional")
     poke<float>(raw, 4, 8.0f);
     poke<float>(raw, 8, 9.0f);
 
-    const auto msg = buildPc2Message(42.0, {{"x", 0, PF_FLOAT32}, {"y", 4, PF_FLOAT32}, {"z", 8, PF_FLOAT32}}, kStep, raw);
+    const auto msg = buildPc2Message(42.0, { { "x", 0, PF_FLOAT32 }, { "y", 4, PF_FLOAT32 }, { "z", 8, PF_FLOAT32 } }, kStep, raw);
 
     std::string warning;
     const auto points = rosbags::decodePc2(msg.data(), msg.size(), rosbags::Pc2Preset::Auto, &warning);
@@ -807,7 +818,7 @@ TEST_CASE("decodePc2: intensity is optional")
 
 TEST_CASE("decodePc2: malformed clouds are refused with a reason")
 {
-    const std::vector<Pc2TestField> xyz = {{"x", 0, PF_FLOAT32}, {"y", 4, PF_FLOAT32}, {"z", 8, PF_FLOAT32}};
+    const std::vector<Pc2TestField> xyz = { { "x", 0, PF_FLOAT32 }, { "y", 4, PF_FLOAT32 }, { "z", 8, PF_FLOAT32 } };
 
     SUBCASE("big-endian is refused rather than misread")
     {
@@ -827,7 +838,7 @@ TEST_CASE("decodePc2: malformed clouds are refused with a reason")
 
     SUBCASE("no x/y/z")
     {
-        const auto msg = buildPc2Message(1.0, {{"intensity", 0, PF_FLOAT32}}, 4, std::vector<uint8_t>(4, 0));
+        const auto msg = buildPc2Message(1.0, { { "intensity", 0, PF_FLOAT32 } }, 4, std::vector<uint8_t>(4, 0));
         std::string warning;
         CHECK(rosbags::decodePc2(msg.data(), msg.size(), rosbags::Pc2Preset::Auto, &warning).empty());
         CHECK(warning.find("x/y/z") != std::string::npos);
@@ -862,10 +873,7 @@ TEST_CASE("decodePc2: point timestamps come from the payload header stamp")
         poke<double>(raw, base + 12, static_cast<double>(i) * 0.01); // "time", relative seconds
     }
     const auto msg = buildPc2Message(
-        kSensorTime,
-        {{"x", 0, PF_FLOAT32}, {"y", 4, PF_FLOAT32}, {"z", 8, PF_FLOAT32}, {"time", 12, PF_FLOAT64}},
-        kStep,
-        raw);
+        kSensorTime, { { "x", 0, PF_FLOAT32 }, { "y", 4, PF_FLOAT32 }, { "z", 8, PF_FLOAT32 }, { "time", 12, PF_FLOAT64 } }, kStep, raw);
 
     const auto points = rosbags::decodePc2(msg.data(), msg.size());
     REQUIRE(points.size() == 3);
@@ -890,11 +898,129 @@ TEST_CASE("decodePc2: an absolute per-point timestamp ignores the header stamp e
 
     const auto msg = buildPc2Message(
         kHeaderStamp,
-        {{"x", 0, PF_FLOAT32}, {"y", 4, PF_FLOAT32}, {"z", 8, PF_FLOAT32}, {"timestamp", 12, PF_FLOAT64}},
+        { { "x", 0, PF_FLOAT32 }, { "y", 4, PF_FLOAT32 }, { "z", 8, PF_FLOAT32 }, { "timestamp", 12, PF_FLOAT64 } },
         kStep,
         raw);
 
     const auto points = rosbags::decodePc2(msg.data(), msg.size());
     REQUIRE(points.size() == 1);
     CHECK(points[0].timestamp == kPointTime);
+}
+
+namespace
+{
+
+    // Copies every message of `in` into `out` with chunks of `compression`, small enough to give several chunks.
+    void recompressMcap(const fs::path& in, const fs::path& out, mcap::Compression compression)
+    {
+        mcap::McapReader reader;
+        REQUIRE(reader.open(in.string()).ok());
+        mcap::McapWriter writer;
+        mcap::McapWriterOptions options("ros2");
+        options.compression = compression;
+        options.chunkSize = 16 * 1024;
+        REQUIRE(writer.open(out.string(), options).ok());
+
+        std::map<mcap::ChannelId, mcap::ChannelId> channels;
+        const auto onProblem = [](const mcap::Status& status)
+        {
+            FAIL(status.message);
+        };
+        for (const auto& view : reader.readMessages(onProblem))
+        {
+            auto it = channels.find(view.channel->id);
+            if (it == channels.end())
+            {
+                mcap::Schema schema(view.schema->name, view.schema->encoding, view.schema->data);
+                writer.addSchema(schema);
+                mcap::Channel channel(view.channel->topic, view.channel->messageEncoding, schema.id, view.channel->metadata);
+                writer.addChannel(channel);
+                it = channels.emplace(view.channel->id, channel.id).first;
+            }
+            mcap::Message message = view.message;
+            message.channelId = it->second;
+            REQUIRE(writer.write(message).ok());
+        }
+        writer.close();
+        reader.close();
+    }
+
+    std::vector<std::string> chunkCompressions(const fs::path& path)
+    {
+        mcap::McapReader reader;
+        REQUIRE(reader.open(path.string()).ok());
+        REQUIRE(reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan).ok());
+        std::vector<std::string> compressions;
+        for (const auto& index : reader.chunkIndexes())
+            compressions.push_back(index.compression);
+        reader.close();
+        return compressions;
+    }
+
+    struct McapContent
+    {
+        std::vector<rosbags::McapPoint> points;
+        std::vector<double> imu_timestamps;
+    };
+
+    McapContent readMcapContent(const fs::path& path)
+    {
+        McapContent content;
+        rosbags::McapFileReader reader(path);
+        REQUIRE_MESSAGE(reader.isOpen(), reader.error());
+        rosbags::McapFileReader::Callbacks callbacks;
+        callbacks.onPointCloud = [&](uint64_t, std::vector<rosbags::McapPoint>&& cloud)
+        {
+            content.points.insert(content.points.end(), cloud.begin(), cloud.end());
+        };
+        callbacks.onImu = [&](const rosbags::McapImuSample& s)
+        {
+            content.imu_timestamps.push_back(s.timestamp);
+        };
+        REQUIRE_MESSAGE(reader.read(callbacks), reader.error());
+        return content;
+    }
+
+} // namespace
+
+TEST_CASE("McapFileReader: LZ4 and Zstd compressed chunks read the same as uncompressed ones")
+{
+    const auto plain = tempPath("hdmapping_reader_plain.mcap");
+    const double t0 = 3000.0;
+    {
+        rosbags::McapFileWriter writer(plain);
+        REQUIRE(writer.isOpen());
+        for (int i = 0; i < 5; ++i)
+            writer.writePointCloud(static_cast<uint64_t>((t0 + i) * 1e9), makeReaderPoints(500, t0 + i));
+        writer.writeImu(makeImuSamples(1000, t0));
+    }
+    const McapContent expected = readMcapContent(plain);
+    REQUIRE(expected.points.size() == 5 * 500);
+    REQUIRE(expected.imu_timestamps.size() == 1000);
+
+    for (const auto& [compression, name] :
+         { std::pair{ mcap::Compression::Lz4, std::string("lz4") }, std::pair{ mcap::Compression::Zstd, std::string("zstd") } })
+    {
+        CAPTURE(name);
+        const auto packed = tempPath(("hdmapping_reader_" + name + ".mcap").c_str());
+        recompressMcap(plain, packed, compression);
+
+        const auto compressions = chunkCompressions(packed);
+        REQUIRE(compressions.size() > 1);
+        for (const auto& c : compressions)
+            CHECK(c == name);
+
+        const McapContent got = readMcapContent(packed);
+        REQUIRE(got.points.size() == expected.points.size());
+        for (size_t i = 0; i < got.points.size(); ++i)
+        {
+            CHECK(got.points[i].x == expected.points[i].x);
+            CHECK(got.points[i].y == expected.points[i].y);
+            CHECK(got.points[i].z == expected.points[i].z);
+            CHECK(got.points[i].timestamp == expected.points[i].timestamp);
+        }
+        CHECK(got.imu_timestamps == expected.imu_timestamps);
+        fs::remove(packed);
+    }
+    fs::remove(plain);
 }

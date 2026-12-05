@@ -722,6 +722,79 @@ std::vector<LidarGap> find_lidar_gaps(const std::vector<Point3Di>& points, doubl
     return gaps;
 }
 
+StationaryMode parse_stationary_mode(const std::string& mode)
+{
+    if (mode == "merge")
+        return StationaryMode::Merge;
+    if (mode == "skip_map_update")
+        return StationaryMode::SkipMapUpdate;
+    return StationaryMode::Off;
+}
+
+std::vector<NodeRange> plan_nodes(
+    const std::vector<double>& pose_times,
+    size_t chunk_size,
+    const std::vector<std::pair<double, double>>& rest_segments,
+    double min_duration_s,
+    bool merge)
+{
+    std::vector<NodeRange> nodes;
+    if (chunk_size == 0)
+        return nodes;
+    const size_t n_chunks = pose_times.size() / chunk_size;
+    if (n_chunks == 0)
+        return nodes;
+
+    // [first, last] chunk of each merged stretch, ascending
+    struct Merge
+    {
+        size_t first;
+        size_t last;
+        int segment;
+    };
+    std::vector<Merge> merges;
+    for (size_t s = 0; s < rest_segments.size(); s++)
+    {
+        const double t_start = std::max(rest_segments[s].first, pose_times.front());
+        const double t_end = rest_segments[s].second;
+        if (t_end - t_start < min_duration_s)
+            continue;
+
+        size_t first = 0;
+        while (first < n_chunks && pose_times[first * chunk_size] < t_start)
+            first++;
+        size_t end = first; // one past the last chunk inside the stretch
+        while (end < n_chunks && pose_times[(end + 1) * chunk_size - 1] <= t_end)
+            end++;
+        if (end < first + 2)
+            continue;
+        if (!merges.empty() && first <= merges.back().last)
+            continue;
+        merges.push_back({ first, end - 1, static_cast<int>(s) });
+    }
+
+    size_t next_merge = 0;
+    for (size_t c = 0; c < n_chunks;)
+    {
+        if (next_merge < merges.size() && merges[next_merge].first == c)
+        {
+            const Merge& m = merges[next_merge++];
+            if (merge)
+                nodes.push_back({ m.first * chunk_size, (m.last + 1) * chunk_size, m.segment });
+            else
+                for (size_t k = m.first; k <= m.last; k++)
+                    nodes.push_back({ k * chunk_size, (k + 1) * chunk_size, m.segment });
+            c = m.last + 1;
+        }
+        else
+        {
+            nodes.push_back({ c * chunk_size, (c + 1) * chunk_size, -1 });
+            c++;
+        }
+    }
+    return nodes;
+}
+
 std::unordered_map<int, std::string> MLvxCalib::GetIdToSnMapping(const std::string& filename)
 {
     if (!std::filesystem::exists(filename))

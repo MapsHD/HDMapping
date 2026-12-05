@@ -16,6 +16,7 @@
 
 #include <Core/export_laz.h>
 #include <Core/hash_utils.h>
+#include <Core/imu_rest_detection.h>
 #include <Core/pfd_wrapper.hpp>
 #include <Core/raylib_utils.hpp>
 #include <Core/transformations.h>
@@ -1192,30 +1193,21 @@ void loadFiles(std::vector<std::string> input_file_names, const std::shared_ptr<
             }
         }
 
-        VQFParams vqf_params;
-        vqf_params.tauAcc = vqf_tauAcc > 0.0 ? vqf_tauAcc : 3.0;
+        ImuRestDetector::Params rest_params;
+        rest_params.tau_acc = vqf_tauAcc > 0.0 ? vqf_tauAcc : 3.0;
+        rest_params.averaging_period = SAMPLE_PERIOD;
         // produce warning
         if (std::fabs(avg_dt - SAMPLE_PERIOD) > 0.01)
         {
             spdlog::warn("The dt found is strange : {}", avg_dt);
         }
         spdlog::info("avg_dt: {}", avg_dt);
-        VQF vqf(vqf_params, avg_dt);
+        // VQF orientation and the motionless segments: runs of samples VQF flags as rest
+        ImuRestDetector rest_detector(rest_params, avg_dt);
+        if (rest_detector.window() > 1)
+            spdlog::info("VQF input averaged over {} samples", rest_detector.window());
 
         std::map<double, std::pair<Eigen::Matrix4d, double>> trajectory;
-
-        // Motionless segments: runs of samples VQF flags as rest. It flags rest once the
-        // IMU has been still for restMinT, so each run is moved that much earlier.
-        motionless_segments.clear();
-        bool resting = false;
-        double rest_start = 0.0, previous_t = 0.0;
-
-        // VQF resets rest detection on any single sample deviating more than restThGyr / restThAcc, so
-        // the per-sample noise of an IMU much faster than SAMPLE_PERIOD (e.g. a 1451 Hz Murata) never lets
-        // it detect rest. Feed VQF a moving average over SAMPLE_PERIOD; at 200 Hz that is a single sample.
-        const size_t vqf_window = std::max<size_t>(1, static_cast<size_t>(std::lround(SAMPLE_PERIOD / avg_dt)));
-        if (vqf_window > 1)
-            spdlog::info("VQF input averaged over {} samples", vqf_window);
 
         int counter = 1;
 
@@ -1223,38 +1215,9 @@ void loadFiles(std::vector<std::string> input_file_names, const std::shared_ptr<
         {
             const auto& [timestamp_pair, gyr, acc] = imu_data[i];
 
-            const size_t window_begin = i + 1 >= vqf_window ? i + 1 - vqf_window : 0;
-            Eigen::Vector3d gyr_avg = Eigen::Vector3d::Zero();
-            Eigen::Vector3d acc_avg = Eigen::Vector3d::Zero();
-            for (size_t k = window_begin; k <= i; k++)
-            {
-                gyr_avg += std::get<1>(imu_data[k]).cast<double>();
-                acc_avg += std::get<2>(imu_data[k]).cast<double>();
-            }
-            gyr_avg /= static_cast<double>(i + 1 - window_begin);
-            acc_avg /= static_cast<double>(i + 1 - window_begin);
+            rest_detector.update(timestamp_pair.first, gyr.cast<double>(), acc.cast<double>());
 
-            const double g = 9.81;
-            vqf_real_t gyr_vqf[3] = { gyr_avg.x(), gyr_avg.y(), gyr_avg.z() };
-            vqf_real_t acc_vqf[3] = { acc_avg.x() * g, acc_avg.y() * g, acc_avg.z() * g };
-
-            vqf.update(gyr_vqf, acc_vqf);
-
-            const bool rest = vqf.getRestDetected();
-            if (rest && !resting)
-            {
-                rest_start = timestamp_pair.first - vqf_params.restMinT;
-                if (!motionless_segments.empty())
-                    rest_start = std::max(rest_start, motionless_segments.back().second);
-            }
-            else if (!rest && resting)
-                motionless_segments.emplace_back(rest_start, previous_t);
-            resting = rest;
-            previous_t = timestamp_pair.first;
-
-            vqf_real_t quat[4];
-            vqf.getQuat6D(quat);
-            Eigen::Quaterniond d(quat[0], quat[1], quat[2], quat[3]);
+            const Eigen::Quaterniond d = rest_detector.orientation();
             Eigen::Affine3d t{ Eigen::Matrix4d::Identity() };
             t.rotate(d);
 
@@ -1280,8 +1243,7 @@ void loadFiles(std::vector<std::string> input_file_names, const std::shared_ptr<
             imu_data_plot.roll.push_back(euler.x());
         }
 
-        if (resting)
-            motionless_segments.emplace_back(rest_start, previous_t);
+        motionless_segments = rest_detector.finish();
         spdlog::info("{} motionless segment(s) detected", motionless_segments.size());
 
         // timeline x-axis is shown relative to the first IMU sample so it starts at 0 [s];

@@ -111,6 +111,15 @@ bool show_covs_indoor = false;
 bool show_covs_outdoor = false;
 int dec_covs = 10;
 bool simple_gui = true;
+
+//! stationary_mode values, in StationaryMode order
+const char* const kStationaryModeNames[] = { "off", "merge", "skip_map_update" };
+const char* const kStationaryModeTooltip =
+    "What to do with a stretch at rest (from the accelerometer) of at least the minimum duration:\n"
+    "merge: one node with one fixed pose (no odometry, kept by consistency), added to the map once, one scan_lio_N;\n"
+    "skip map update: odometry runs as usual, but the points stay out of the map.\n"
+    "For handheld use: rest cannot be told from constant velocity or a steady turn about the vertical.\n"
+    "Applies on the next run.";
 bool step_1_done = false;
 bool step_2_done = false;
 bool step_3_done = false;
@@ -935,6 +944,26 @@ void settings_gui()
                 ImGui::SetTooltip(
                     "rotation from the IMU frame to the lidar frame applied to the IMU readings during load,\n"
                     "e.g. 0.7071 0 0 0.7071 for an IMU turned +90 deg about z; 1 0 0 0: unchanged. Applies on Load data.");
+
+            {
+                int mode = static_cast<int>(parse_stationary_mode(params.stationary_mode));
+                ImGui::SetNextItemWidth(ImGuiNumberWidth * 2);
+                if (ImGui::Combo("Stationary segments", &mode, "off\0merge\0skip map update\0"))
+                    params.stationary_mode = kStationaryModeNames[mode];
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", kStationaryModeTooltip);
+            }
+            if (parse_stationary_mode(params.stationary_mode) != StationaryMode::Off)
+            {
+                ImGui::SetNextItemWidth(ImGuiNumberWidth);
+                ImGui::InputDouble("Minimum stationary duration [s]", &params.stationary_min_duration, 0.0, 0.0, "%.1f");
+                ImGui::SetNextItemWidth(ImGuiNumberWidth);
+                ImGui::InputDouble("Rest min time [s]", &params.stationary_rest_min_t, 0.0, 0.0, "%.2f");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("time the accelerometer must stay below its threshold before rest is detected");
+                ImGui::SetNextItemWidth(ImGuiNumberWidth);
+                ImGui::InputDouble("Rest acc threshold [m/s^2]", &params.stationary_rest_th_acc, 0.0, 0.0, "%.2f");
+            }
 
             ImGui::NewLine();
         }
@@ -2734,6 +2763,18 @@ void display()
                     "Remove IMU bias from first stationary scan", nullptr, &params.use_removie_imu_bias_from_first_stationary_scan);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("IMU bias will be removed given there's a stationary period at the start of the recording");
+
+                if (ImGui::BeginMenu("Stationary segments"))
+                {
+                    const StationaryMode current = parse_stationary_mode(params.stationary_mode);
+                    const char* labels[] = { "Off", "Merge (one fixed node, no odometry)", "Skip map update (odometry runs)" };
+                    for (int m = 0; m < 3; m++)
+                        if (ImGui::MenuItem(labels[m], nullptr, static_cast<int>(current) == m))
+                            params.stationary_mode = kStationaryModeNames[m];
+                    ImGui::EndMenu();
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", kStationaryModeTooltip);
 
                 ImGui::MenuItem("Multithread", nullptr, &params.useMultithread);
                 ImGui::SetNextItemWidth(ImGuiNumberWidth / 2);

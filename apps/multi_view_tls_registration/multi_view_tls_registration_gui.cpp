@@ -2411,7 +2411,7 @@ void loop_closure_gui()
         ImGui::Text(" after: ");
         ImGui::SameLine();
 
-        ImGui::SliderInt("##ts", &num_edge_extended_after, index_loop_closure_target, static_cast<int>(point_cloud_upper));
+        ImGui::SliderInt("##ts", &num_edge_extended_after, 0, static_cast<int>(point_cloud_upper));
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("min 0; max %zu", point_cloud_upper);
         ImGui::SameLine();

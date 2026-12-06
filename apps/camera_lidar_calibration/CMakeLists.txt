@@ -45,16 +45,7 @@ else()
     target_compile_definitions(camera_lidar_calibration PRIVATE LASZIP_API_VERSION)
 endif()
 
-if(WIN32)
-    add_custom_command(
-        TARGET camera_lidar_calibration
-        POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E copy
-            $<TARGET_RUNTIME_DLLS:camera_lidar_calibration>
-            $<TARGET_FILE_DIR:camera_lidar_calibration>
-        COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(camera_lidar_calibration)
 
 if(MSVC)
     target_compile_options(camera_lidar_calibration PRIVATE /bigobj)

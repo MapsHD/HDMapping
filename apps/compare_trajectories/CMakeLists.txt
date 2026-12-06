@@ -40,15 +40,7 @@ target_link_libraries(
   ${GUI_LIBRARIES}
   ${PLATFORM_MISCELLANEOUS_LIBS})
 
-if(WIN32)
-  add_custom_command(
-    TARGET mandeye_compare_trajectories
-    POST_BUILD
-    COMMAND
-    ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:mandeye_raw_data_viewer>
-    $<TARGET_FILE_DIR:mandeye_raw_data_viewer>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(mandeye_compare_trajectories mandeye_raw_data_viewer)
 
 if (MSVC)
     target_compile_options(mandeye_compare_trajectories PRIVATE /bigobj)

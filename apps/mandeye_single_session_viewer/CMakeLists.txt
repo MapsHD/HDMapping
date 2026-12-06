@@ -51,15 +51,7 @@ target_link_libraries(
   ${PLATFORM_MISCELLANEOUS_LIBS}
   ${GLEW_LIBRARY})
 
-if(WIN32)
-  add_custom_command(
-    TARGET mandeye_single_session_viewer
-    POST_BUILD
-    COMMAND
-    ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:mandeye_single_session_viewer>
-    $<TARGET_FILE_DIR:mandeye_single_session_viewer>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(mandeye_single_session_viewer)
 
 if (MSVC)
     target_compile_options(mandeye_single_session_viewer PRIVATE /bigobj)

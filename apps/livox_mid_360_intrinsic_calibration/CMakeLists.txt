@@ -43,15 +43,7 @@ target_link_libraries(
   ${GUI_LIBRARIES}
   ${PLATFORM_MISCELLANEOUS_LIBS})
 
-if(WIN32)
-  add_custom_command(
-    TARGET livox_mid_360_intrinsic_calibration
-    POST_BUILD
-    COMMAND
-    ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:livox_mid_360_intrinsic_calibration>
-    $<TARGET_FILE_DIR:livox_mid_360_intrinsic_calibration>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(livox_mid_360_intrinsic_calibration)
 
 if (MSVC)
     target_compile_options(livox_mid_360_intrinsic_calibration PRIVATE /bigobj)

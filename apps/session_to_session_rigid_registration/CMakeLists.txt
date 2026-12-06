@@ -45,16 +45,7 @@ target_link_libraries(
   ${PLATFORM_MISCELLANEOUS_LIBS}
   spdlog::spdlog)
 
-if(WIN32)
-  add_custom_command(
-    TARGET session_to_session_rigid_registration
-    POST_BUILD
-    COMMAND
-      ${CMAKE_COMMAND} -E copy
-      $<TARGET_RUNTIME_DLLS:session_to_session_rigid_registration>
-      $<TARGET_FILE_DIR:session_to_session_rigid_registration>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(session_to_session_rigid_registration)
 
 if (MSVC)
     target_compile_options(session_to_session_rigid_registration PRIVATE /bigobj)

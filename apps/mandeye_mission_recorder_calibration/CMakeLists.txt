@@ -53,15 +53,7 @@ target_link_libraries(
   ${GUI_LIBRARIES}
   ${PLATFORM_MISCELLANEOUS_LIBS})
 
-if(WIN32)
-  add_custom_command(
-    TARGET mandeye_mission_recorder_calibration
-    POST_BUILD
-    COMMAND
-    ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:mandeye_mission_recorder_calibration>
-    $<TARGET_FILE_DIR:mandeye_mission_recorder_calibration>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(mandeye_mission_recorder_calibration)
 
 if (MSVC)
     target_compile_options(mandeye_mission_recorder_calibration PRIVATE /bigobj)

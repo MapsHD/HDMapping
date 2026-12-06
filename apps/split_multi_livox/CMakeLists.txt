@@ -25,14 +25,7 @@ target_include_directories(
 target_link_libraries(split_multi_livox PRIVATE core ${PLATFORM_LASZIP_LIB}
                                                 ${PLATFORM_MISCELLANEOUS_LIBS} spdlog::spdlog)
 
-if(WIN32)
-  add_custom_command(
-    TARGET split_multi_livox
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:split_multi_livox>
-            $<TARGET_FILE_DIR:split_multi_livox>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(split_multi_livox)
 
 if (MSVC)
     target_compile_options(split_multi_livox PRIVATE /bigobj)

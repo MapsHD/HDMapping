@@ -49,7 +49,7 @@ jobs:
             -DBUILD_WITH_PYBIND=ON
 
       - name: Build Python bindings
-        run: cmake --build ${{github.workspace}}/build_pybind --target pybind_all --config ${{env.BUILD_TYPE}}
+        run: cmake --build ${{github.workspace}}/build_pybind --target pybind_all --config ${{env.BUILD_TYPE}} --parallel 2
 
       - name: Test Python imports
         working-directory: ${{github.workspace}}/build_pybind/bin/${{env.BUILD_TYPE}}

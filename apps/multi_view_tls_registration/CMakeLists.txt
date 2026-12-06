@@ -91,16 +91,7 @@ target_include_directories(
           fbow
           ${OpenCV_LIBS})
 
-if(WIN32)
-  add_custom_command(
-    TARGET multi_view_tls_registration_step_2
-    POST_BUILD
-    COMMAND
-      ${CMAKE_COMMAND} -E copy
-      $<TARGET_RUNTIME_DLLS:multi_view_tls_registration_step_2>
-      $<TARGET_FILE_DIR:multi_view_tls_registration_step_2>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(multi_view_tls_registration_step_2)
 
 if (MSVC)
     target_compile_options(multi_view_tls_registration_step_2 PRIVATE /bigobj)

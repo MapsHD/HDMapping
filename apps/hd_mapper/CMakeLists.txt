@@ -39,13 +39,6 @@ target_include_directories(
           ${LASZIP_INCLUDE_DIR}/LASzip/include
           ${THIRDPARTY_DIRECTORY}/observation_equations/codes)
 
-if(WIN32)
-  add_custom_command(
-    TARGET hd_mapper
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:hd_mapper>
-            $<TARGET_FILE_DIR:hd_mapper>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(hd_mapper)
 
 hdmapping_install_app(hd_mapper)

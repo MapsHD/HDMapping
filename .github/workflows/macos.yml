@@ -22,17 +22,22 @@ jobs:
       - name: Set version
         run: echo "VERSION=$(git describe --tags --always)" >> "$GITHUB_ENV"
 
+      - name: Test macOS dependency relocation
+        run: bash macos_bundle_toolkit/test_dir_bundle.sh
+
       - name: Install dependencies via Homebrew
         run: |
-          brew install cmake opencv dylibbundler create-dmg
+          brew install cmake opencv tbb create-dmg
 
       - name: Verify CMake version
         run: cmake --version
 
       - name: Configure CMake
+        # Use the same oneTBB as the Homebrew dependencies in the DMG.
         run: |
           cmake -B ${{github.workspace}}/build \
             -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
+            -DBUILD_WITH_BUNDLED_ONETBB=OFF \
             -DBUILD_WITH_UTILITY_APPLICATION=ON \
             -DFREEGLUT_COCOA=ON \
             -DHD_CPU_OPTIMIZATION=AUTO \
@@ -60,14 +65,11 @@ jobs:
 
       - name: Create App Bundle
         run: |
-          chmod +x ${{github.workspace}}/macos_bundle_toolkit/create_dir_bundle.sh
-          cd ${{github.workspace}}
           ./macos_bundle_toolkit/create_dir_bundle.sh
+          test -x build/HDMapping/bin/mandeye_mission_recorder_calibration
 
       - name: Create DMG Package
         run: |
-          chmod +x ${{github.workspace}}/macos_bundle_toolkit/create_dir_bundle_dmg.sh
-          cd ${{github.workspace}}
           ./macos_bundle_toolkit/create_dir_bundle_dmg.sh
           mv build/HDMapping.dmg "build/HDMapping-${VERSION}.dmg"
 

@@ -4,7 +4,7 @@
 # This script packages the HDMapping directory (not .app bundle) into a distributable .dmg
 # Prerequisites: build/HDMapping directory must already exist (created by create_dir_bundle.sh)
 
-set -e  # Exit on error
+set -euo pipefail
 
 # Colors for output
 RED='\033[0;31m'
@@ -46,9 +46,6 @@ echo ""
 # Create DMG
 echo -e "${YELLOW}Creating DMG package...${NC}"
 
-# Remove old DMG if exists
-rm -f "$DMG_NAME"
-
 # Check if create-dmg is available
 if ! command -v create-dmg &> /dev/null; then
     echo -e "${RED}Error: create-dmg not found. Install it with: brew install create-dmg${NC}"
@@ -56,7 +53,11 @@ if ! command -v create-dmg &> /dev/null; then
 fi
 
 # Create temporary directory for DMG source
-TEMP_DMG_DIR=$(mktemp -d)
+WORK_DIR=$(mktemp -d "$BUILD_DIR/.hdmapping-dmg.XXXXXX")
+trap 'rm -rf "$WORK_DIR"' EXIT
+STAGED_DMG="$WORK_DIR/HDMapping.dmg"
+TEMP_DMG_DIR="$WORK_DIR/source"
+mkdir "$TEMP_DMG_DIR"
 echo "  Creating temporary directory: $TEMP_DMG_DIR"
 
 # Copy the bundle to temp directory to create proper structure
@@ -66,33 +67,16 @@ cp -R "$DIR_BUNDLE" "$TEMP_DMG_DIR/${BUNDLE_NAME}"
 # Create DMG with directory bundle
 # Note: For a directory (not .app), we don't use --volicon or --hide-extension
 # Try with icon positioning first, if that fails, create without icon positioning
-create-dmg \
-  --volname "HDMapping" \
-  --window-pos 200 120 \
-  --window-size 800 400 \
-  --icon-size 100 \
-  --icon "${BUNDLE_NAME}" 200 190 \
-  --app-drop-link 600 185 \
-  "$DMG_NAME" \
-  "$TEMP_DMG_DIR" 2>&1 || \
-create-dmg \
-  --volname "HDMapping" \
-  --window-pos 200 120 \
-  --window-size 800 400 \
-  --icon-size 100 \
-  --app-drop-link 600 185 \
-  "$DMG_NAME" \
-  "$TEMP_DMG_DIR"
-
-# Clean up temporary directory
-rm -rf "$TEMP_DMG_DIR"
-echo "  ✓ Cleaned up temporary directory"
-
-# Verify DMG was created
-if [ ! -f "$DMG_NAME" ]; then
-    echo -e "${RED}Error: DMG file was not created${NC}"
-    exit 1
+create_image() {
+    create-dmg --volname "$BUNDLE_NAME" --window-pos 200 120 --window-size 800 400 \
+        --icon-size 100 --app-drop-link 600 185 "$@" "$STAGED_DMG" "$TEMP_DMG_DIR"
+}
+if ! create_image --icon "$BUNDLE_NAME" 200 190; then
+    rm -f "$STAGED_DMG"
+    create_image
 fi
+hdiutil verify "$STAGED_DMG"
+mv -f "$STAGED_DMG" "$DMG_NAME"
 
 echo -e "${GREEN}✓ DMG created successfully${NC}"
 echo ""
@@ -113,7 +97,3 @@ echo "To install:"
 echo "  1. Mount the DMG by double-clicking"
 echo "  2. Drag ${BUNDLE_NAME} folder to Applications"
 echo "  3. Run tools from /Applications/${BUNDLE_NAME}/bin/"
-echo ""
-echo "Example usage after installation:"
-echo "  /Applications/${BUNDLE_NAME}/bin/hd_mapping_launcher_gui"
-echo ""

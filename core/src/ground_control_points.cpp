@@ -9,14 +9,6 @@
 #include <algorithm>
 #include <cstring>
 
-bool is_linked(const GroundControlPoint& gcp, const PointClouds& point_clouds_container)
-{
-    if (gcp.index_to_node_inner < 0 || static_cast<size_t>(gcp.index_to_node_inner) >= point_clouds_container.point_clouds.size())
-        return false;
-    const auto& trajectory = point_clouds_container.point_clouds[gcp.index_to_node_inner].local_trajectory;
-    return gcp.index_to_node_outer >= 0 && static_cast<size_t>(gcp.index_to_node_outer) < trajectory.size();
-}
-
 int GroundControlPoints::add_unlinked(
     const std::vector<std::string>& names, const std::vector<Eigen::Vector2d>& positions_xy, double sigma_xy)
 {

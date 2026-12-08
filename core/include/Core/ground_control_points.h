@@ -21,7 +21,15 @@ struct GroundControlPoint
 
 //! True if the GCP is linked to an existing trajectory node of point_clouds_container. Unlinked GCPs only hold
 //! coordinates and are left out of registration and optimization.
-bool is_linked(const GroundControlPoint& gcp, const PointClouds& point_clouds_container);
+//! Inline because core_math (pose_graph_loop_closure.cpp) calls it and links after the library defining this file's
+//! other functions.
+inline bool is_linked(const GroundControlPoint& gcp, const PointClouds& point_clouds_container)
+{
+    if (gcp.index_to_node_inner < 0 || static_cast<size_t>(gcp.index_to_node_inner) >= point_clouds_container.point_clouds.size())
+        return false;
+    const auto& trajectory = point_clouds_container.point_clouds[gcp.index_to_node_inner].local_trajectory;
+    return gcp.index_to_node_outer >= 0 && static_cast<size_t>(gcp.index_to_node_outer) < trajectory.size();
+}
 
 class GroundControlPoints
 {

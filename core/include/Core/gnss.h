@@ -73,6 +73,13 @@ public:
     //! \see https://proj.org/en/stable/operations/conversions/topocentric.html
     bool project_using_proj();
 
+    //! Project WGS84 points (latitude [deg], longitude [deg], ellipsoid height [m]) to the topocentric frame of
+    //! project_using_proj(), with the same reference point. Returns an empty vector if PROJ fails.
+    std::vector<Eigen::Vector3d> project_lla_using_proj(const std::vector<Eigen::Vector3d>& lla_points) const;
+
+    //! Ellipsoid height of the topocentric origin that project_using_proj() uses.
+    double topocentric_reference_height() const;
+
     //! Unproject the loaded data from topocentric coordinates to WGS84 using the WGS84 reference point
     std::vector<Eigen::Vector3d> unproject_using_proj(const std::vector<Eigen::Vector3d>& pointcloud);
 

@@ -4431,17 +4431,8 @@ void renderGroundControlPoints(const GroundControlPoints& ground_control_points,
 {
     for (const auto& gcp : ground_control_points.gpcs)
     {
-        if (gcp.index_to_node_inner < 0 || static_cast<size_t>(gcp.index_to_node_inner) >= point_clouds_container.point_clouds.size())
-        {
-            continue;
-        }
-        const auto& pc = point_clouds_container.point_clouds[gcp.index_to_node_inner];
-        if (gcp.index_to_node_outer < 0 || static_cast<size_t>(gcp.index_to_node_outer) >= pc.local_trajectory.size())
-        {
-            continue;
-        }
-
-        Eigen::Vector3d c = pc.m_pose * pc.local_trajectory[gcp.index_to_node_outer].m_pose.translation();
+        // An unlinked GCP is drawn without the connector to its trajectory node.
+        const bool linked = is_linked(gcp, point_clouds_container);
         float h = static_cast<float>(gcp.lidar_height_above_ground);
         Vector3 g{ static_cast<float>(gcp.x), static_cast<float>(gcp.y), static_cast<float>(gcp.z) };
 
@@ -4455,11 +4446,16 @@ void renderGroundControlPoints(const GroundControlPoints& ground_control_points,
 
         DrawLine3D(g, Vector3{ g.x, g.y, g.z + h }, markColor);
 
-        const Color connectorColor{ 0, 77, 153, 255 }; // was glColor3f(0.0f, 0.3f, 0.6f)
-        DrawLine3D(
-            Vector3{ static_cast<float>(c.x()), static_cast<float>(c.y()), static_cast<float>(c.z()) },
-            Vector3{ g.x, g.y, g.z + h },
-            connectorColor);
+        if (linked)
+        {
+            const auto& pc = point_clouds_container.point_clouds[gcp.index_to_node_inner];
+            const Eigen::Vector3d c = pc.m_pose * pc.local_trajectory[gcp.index_to_node_outer].m_pose.translation();
+            const Color connectorColor{ 0, 77, 153, 255 }; // was glColor3f(0.0f, 0.3f, 0.6f)
+            DrawLine3D(
+                Vector3{ static_cast<float>(c.x()), static_cast<float>(c.y()), static_cast<float>(c.z()) },
+                Vector3{ g.x, g.y, g.z + h },
+                connectorColor);
+        }
 
         if (ground_control_points.draw_uncertainty)
         {

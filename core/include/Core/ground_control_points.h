@@ -15,9 +15,13 @@ struct GroundControlPoint
     double sigma_y;
     double sigma_z;
     double lidar_height_above_ground;
-    int index_to_node_inner;
-    int index_to_node_outer;
+    int index_to_node_inner; //!< Session (point cloud) index of the linked trajectory node; -1 if unlinked.
+    int index_to_node_outer; //!< Pose index within that session's trajectory; -1 if unlinked.
 };
+
+//! True if the GCP is linked to an existing trajectory node of point_clouds_container. Unlinked GCPs only hold
+//! coordinates and are left out of registration and optimization.
+bool is_linked(const GroundControlPoint& gcp, const PointClouds& point_clouds_container);
 
 class GroundControlPoints
 {

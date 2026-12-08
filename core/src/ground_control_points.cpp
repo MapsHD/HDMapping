@@ -4,6 +4,14 @@
 
 #include <python-scripts/point-to-point-metrics/point_to_point_source_to_target_tait_bryan_wc_jacobian.h>
 
+bool is_linked(const GroundControlPoint& gcp, const PointClouds& point_clouds_container)
+{
+    if (gcp.index_to_node_inner < 0 || static_cast<size_t>(gcp.index_to_node_inner) >= point_clouds_container.point_clouds.size())
+        return false;
+    const auto& trajectory = point_clouds_container.point_clouds[gcp.index_to_node_inner].local_trajectory;
+    return gcp.index_to_node_outer >= 0 && static_cast<size_t>(gcp.index_to_node_outer) < trajectory.size();
+}
+
 #if WITH_GUI == 1
 #include <GL/freeglut.h>
 
@@ -27,10 +35,28 @@ void GroundControlPoints::imgui(PointClouds& point_clouds_container)
 
         // ImGui::Text("To show Ground Control Point (GCP) candidate please press 'CTRL'");
         ImGui::Text("To pick trajectory node please press 'CTRL + left/middle mouse'");
-        ImGui::Text("At least 3 GCPs needed!");
+        ImGui::Text("At least 3 linked GCPs needed!");
 
-        if (picking_mode_index_to_node_inner != -1 && picking_mode_index_to_node_outer != -1)
+        const bool node_picked = picking_mode_index_to_node_inner != -1 && picking_mode_index_to_node_outer != -1;
+
+        if (ImGui::Button("Add unlinked GCP"))
         {
+            GroundControlPoint gcp{};
+            gcp.index_to_node_inner = -1;
+            gcp.index_to_node_outer = -1;
+            gcp.lidar_height_above_ground = default_lidar_height_above_ground;
+            gcp.sigma_x = 0.1;
+            gcp.sigma_y = 0.1;
+            gcp.sigma_z = 0.1;
+            strcpy(gcp.name, "default_name");
+            gpcs.push_back(gcp);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("GCP with coordinates only. Type its coordinates, then link it with 'Link to picked node'");
+
+        if (node_picked)
+        {
+            ImGui::SameLine();
             if (ImGui::Button("Add GCP"))
             {
                 GroundControlPoint gcp;
@@ -68,6 +94,25 @@ void GroundControlPoints::imgui(PointClouds& point_clouds_container)
             if (ImGui::Button(("Remove##" + std::to_string(i)).c_str()))
             {
                 remove_gcp_index = i;
+            }
+
+            if (is_linked(gpcs[i], point_clouds_container))
+                ImGui::Text("linked to node [%d][%d]", gpcs[i].index_to_node_inner, gpcs[i].index_to_node_outer);
+            else
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.0f, 1.0f), "unlinked");
+            if (node_picked)
+            {
+                ImGui::SameLine();
+                if (ImGui::Button(("Link to picked node##" + std::to_string(i)).c_str()))
+                {
+                    gpcs[i].index_to_node_inner = picking_mode_index_to_node_inner;
+                    gpcs[i].index_to_node_outer = picking_mode_index_to_node_outer;
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "Link this GCP to the trajectory node picked with CTRL + click (node [%d][%d]). Coordinates are kept",
+                        picking_mode_index_to_node_inner,
+                        picking_mode_index_to_node_outer);
             }
 
             ImGui::PushItemWidth(ImGuiNumberWidth);
@@ -118,7 +163,14 @@ void GroundControlPoints::imgui(PointClouds& point_clouds_container)
             gpcs = new_gcps;
         }
 
-        if (gpcs.size() >= 3)
+        const auto linked_count = std::count_if(
+            gpcs.begin(),
+            gpcs.end(),
+            [&](const GroundControlPoint& gcp)
+            {
+                return is_linked(gcp, point_clouds_container);
+            });
+        if (linked_count >= 3)
         {
             if (ImGui::Button("Register session to GCPs"))
             {
@@ -138,6 +190,8 @@ void GroundControlPoints::imgui(PointClouds& point_clouds_container)
                 // GCPs
                 for (int i = 0; i < gpcs.size(); i++)
                 {
+                    if (!is_linked(gpcs[i], point_clouds_container))
+                        continue;
                     Eigen::Vector3d p_s = point_clouds_container.point_clouds[gpcs[i].index_to_node_inner].m_pose *
                         point_clouds_container.point_clouds[gpcs[i].index_to_node_inner]
                             .local_trajectory[gpcs[i].index_to_node_outer]
@@ -281,6 +335,8 @@ void GroundControlPoints::render(const PointClouds& point_clouds_container)
 {
     for (int i = 0; i < gpcs.size(); i++)
     {
+        if (!is_linked(gpcs[i], point_clouds_container))
+            continue;
         const auto& p = point_clouds_container.point_clouds[gpcs[i].index_to_node_inner]
                             .local_trajectory[gpcs[i].index_to_node_outer]
                             .m_pose.translation();

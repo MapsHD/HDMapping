@@ -359,6 +359,8 @@ void PoseGraphLoopClosure::graph_slam(PointClouds& point_clouds_container, GNSS&
         // GCPs
         for (int i = 0; i < gcps.gpcs.size(); i++)
         {
+            if (!is_linked(gcps.gpcs[i], point_clouds_container))
+                continue;
             Eigen::Vector3d p_s = point_clouds_container.point_clouds[gcps.gpcs[i].index_to_node_inner]
                                       .local_trajectory[gcps.gpcs[i].index_to_node_outer]
                                       .m_pose.translation();
@@ -913,6 +915,11 @@ void PoseGraphLoopClosure::graph_slam(PointClouds& point_clouds_container, GNSS&
     std::cout << "Ground control points report" << std::endl;
     for (int i = 0; i < gcps.gpcs.size(); i++)
     {
+        if (!is_linked(gcps.gpcs[i], point_clouds_container))
+        {
+            std::cout << "--" << std::endl << "GCP[" << i << "] name: '" << gcps.gpcs[i].name << "' unlinked, skipped" << std::endl;
+            continue;
+        }
         std::cout << "--" << std::endl;
 
         Eigen::Vector3d p_s = point_clouds_container.point_clouds[gcps.gpcs[i].index_to_node_inner]

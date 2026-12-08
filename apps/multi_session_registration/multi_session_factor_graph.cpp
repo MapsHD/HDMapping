@@ -419,6 +419,8 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
         {
             for (size_t jj = 0; jj < sessions[j].ground_control_points.gpcs.size(); jj++)
             {
+                if (!is_linked(sessions[j].ground_control_points.gpcs[jj], sessions[j].point_clouds_container))
+                    continue;
                 Eigen::Vector3d p_s =
                     sessions[j]
                         .point_clouds_container.point_clouds[sessions[j].ground_control_points.gpcs[jj].index_to_node_inner]

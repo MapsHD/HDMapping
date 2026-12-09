@@ -144,8 +144,9 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "Shift + scroll", "" },
                                                          { "", "Shift + drag", "" },
                                                          { "", SHORTCUT_CTRL " + left click", "" },
-                                                         { "", SHORTCUT_CTRL " + right click", "change center of rotation" },
-                                                         { "", SHORTCUT_CTRL " + middle click", "change center of rotation" } };
+                                                         { "", SHORTCUT_CTRL " + right click", "rotation center / loop closure target" },
+                                                         { "", SHORTCUT_CTRL " + middle click", "rotation center / loop closure target" },
+                                                         { "", "Shift + middle/right click", "loop closure source" } };
 
 float m_gizmo[] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
@@ -4303,8 +4304,8 @@ void mouse(int glut_button, int state, int x, int y)
         if ((glut_button == GLUT_MIDDLE_BUTTON || glut_button == GLUT_RIGHT_BUTTON) && state == GLUT_DOWN && (io.KeyCtrl || io.KeyShift) &&
             !manipulate_active_edge)
         {
-            // if (s_loop_closure_gui)
-            if ((sessions.size() > 0) && (number_visible_sessions > 0) && update_rotation_center)
+            // Loop closure picking, keys as in step 2: Shift picks the source scan, Ctrl the target
+            if ((sessions.size() > 0) && (number_visible_sessions > 0) && is_loop_closure_gui)
             {
                 getClosestTrajectoriesPoint(
                     sessions,
@@ -4315,7 +4316,7 @@ void mouse(int glut_button, int state, int x, int y)
                     number_visible_sessions,
                     index_loop_closure_source,
                     index_loop_closure_target,
-                    io.KeyShift,
+                    io.KeyCtrl,
                     time_stamp_offset);
             }
             else if (io.KeyCtrl)

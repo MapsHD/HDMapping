@@ -91,16 +91,7 @@ else()
     message(STATUS "camera_lidar_trajectory_viewer ROS 2 bag export: disabled (set -DCALIB_ENABLE_ROS_EXPORT=ON to enable)")
 endif()
 
-if(WIN32)
-    add_custom_command(
-        TARGET camera_lidar_trajectory_viewer
-        POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E copy
-            $<TARGET_RUNTIME_DLLS:camera_lidar_trajectory_viewer>
-            $<TARGET_FILE_DIR:camera_lidar_trajectory_viewer>
-        COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(camera_lidar_trajectory_viewer)
 
 if(MSVC)
     target_compile_options(camera_lidar_trajectory_viewer PRIVATE /bigobj)

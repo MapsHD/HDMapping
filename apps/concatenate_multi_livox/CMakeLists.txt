@@ -29,14 +29,7 @@ target_link_libraries(concatenate_multi_livox PRIVATE core
                                                 ${PLATFORM_LASZIP_LIB}
                                                 ${PLATFORM_MISCELLANEOUS_LIBS})
 
-if(WIN32)
-  add_custom_command(
-    TARGET concatenate_multi_livox
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:concatenate_multi_livox>
-            $<TARGET_FILE_DIR:concatenate_multi_livox>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(concatenate_multi_livox)
 
 if (MSVC)
     target_compile_options(concatenate_multi_livox PRIVATE /bigobj)

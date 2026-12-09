@@ -26,15 +26,6 @@ else()
     target_compile_options(camera_lidar_depth_images PRIVATE -Wall -Wextra)
 endif()
 
-if(WIN32)
-    add_custom_command(
-        TARGET camera_lidar_depth_images
-        POST_BUILD
-        COMMAND
-            ${CMAKE_COMMAND} -E copy
-            $<TARGET_RUNTIME_DLLS:camera_lidar_depth_images>
-            $<TARGET_FILE_DIR:camera_lidar_depth_images>
-        COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(camera_lidar_depth_images)
 
 hdmapping_install_app(camera_lidar_depth_images)

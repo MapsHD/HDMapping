@@ -79,15 +79,7 @@ target_link_libraries(
           ${PLATFORM_LASZIP_LIB}
           ${PLATFORM_MISCELLANEOUS_LIBS})
 
-if(WIN32)
-  add_custom_command(
-    TARGET lidar_odometry_step_1
-    POST_BUILD
-    COMMAND
-      ${CMAKE_COMMAND} -E copy $<TARGET_RUNTIME_DLLS:lidar_odometry_step_1>
-      $<TARGET_FILE_DIR:lidar_odometry_step_1>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(lidar_odometry_step_1)
 
 if (MSVC)
     target_compile_options(lidar_odometry_step_1 PRIVATE /bigobj)

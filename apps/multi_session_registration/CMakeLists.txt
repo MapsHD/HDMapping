@@ -53,16 +53,7 @@ target_link_libraries(
   ${PLATFORM_MISCELLANEOUS_LIBS}
   spdlog::spdlog)
 
-if(WIN32)
-  add_custom_command(
-    TARGET multi_session_registration_step_3
-    POST_BUILD
-    COMMAND
-      ${CMAKE_COMMAND} -E copy
-      $<TARGET_RUNTIME_DLLS:multi_session_registration_step_3>
-      $<TARGET_FILE_DIR:multi_session_registration_step_3>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(multi_session_registration_step_3)
 
 if (MSVC)
     target_compile_options(multi_session_registration_step_3 PRIVATE /bigobj)

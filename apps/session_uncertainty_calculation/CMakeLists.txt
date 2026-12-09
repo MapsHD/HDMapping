@@ -44,16 +44,7 @@ target_link_libraries(
   ${PLATFORM_MISCELLANEOUS_LIBS}
   spdlog::spdlog)
 
-if(WIN32)
-  add_custom_command(
-    TARGET session_uncertainty_calculation
-    POST_BUILD
-    COMMAND
-      ${CMAKE_COMMAND} -E copy
-      $<TARGET_RUNTIME_DLLS:session_uncertainty_calculation>
-      $<TARGET_FILE_DIR:session_uncertainty_calculation>
-    COMMAND_EXPAND_LISTS)
-endif()
+hdmapping_copy_runtime_dlls(session_uncertainty_calculation)
 
 if (MSVC)
     target_compile_options(session_uncertainty_calculation PRIVATE /bigobj)

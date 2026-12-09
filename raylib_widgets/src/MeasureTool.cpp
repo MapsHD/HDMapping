@@ -115,7 +115,11 @@ namespace raylib_widgets
                 ImGui::PushID(i);
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
-                if (ImGui::Selectable(std::to_string(i + 1).c_str(), selected_ == i, ImGuiSelectableFlags_SpanAllColumns))
+                // AllowOverlap: the row-wide selectable would otherwise take the click meant for the "X" button.
+                if (ImGui::Selectable(
+                        std::to_string(i + 1).c_str(),
+                        selected_ == i,
+                        ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap))
                     selected_ = (selected_ == i) ? -1 : i;
                 ImGui::TableSetColumnIndex(1);
                 ImGui::Text("%.3f", d.norm());

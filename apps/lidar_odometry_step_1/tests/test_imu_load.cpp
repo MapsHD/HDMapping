@@ -2,6 +2,9 @@
 
 #include "../lidar_odometry_utils.h"
 
+#include <filesystem>
+#include <fstream>
+
 namespace
 {
     using ImuSamples = std::vector<std::tuple<std::pair<double, double>, Eigen::Vector3f, Eigen::Vector3f>>;
@@ -69,6 +72,33 @@ TEST_CASE("average_imu_to_rate: samples on either side of a gap stay apart")
     CHECK(std::get<1>(averaged[0]).x() == doctest::Approx(2.0));
     CHECK(std::get<0>(averaged[1]).first == doctest::Approx(10.1012));
     CHECK(std::get<1>(averaged[1]).x() == doctest::Approx(6.0));
+}
+
+TEST_CASE("load_imu: in a file without a header every row is read once and a row that cannot be read is skipped")
+{
+    const auto path = std::filesystem::temp_directory_path() / "hdmapping_test_load_imu_legacy.csv";
+    {
+        // time [ns], gyro xyz, acc xyz, imuId; the file ends with a newline
+        std::ofstream f(path);
+        f << "1000000000 0.1 0.2 0.3 0.4 0.5 0.6 0\n"
+             "2000000000 0.1 0.2 0.3 0.4\n"
+             "3000000000 0.7 0.2 0.3 0.4 0.5 0.6 0\n"
+             "\n"
+             "4000000000 nan 0.2 0.3 0.4 0.5 0.6 0\n"
+             "5000000000 0.1 0.2 0.3 0.4 0.5 0.6 1\n"
+             "6000000000 0.8 0.2 0.3 0.4 0.5 0.6 0\n";
+    }
+
+    const auto imu = load_imu(path.string(), 0);
+    std::filesystem::remove(path);
+
+    REQUIRE(imu.size() == 3);
+    CHECK(std::get<0>(imu[0]).first == doctest::Approx(1.0));
+    CHECK(std::get<0>(imu[1]).first == doctest::Approx(3.0));
+    CHECK(std::get<1>(imu[1]).x() == doctest::Approx(0.7));
+    CHECK(std::get<0>(imu[2]).first == doctest::Approx(6.0));
+    CHECK(std::get<1>(imu[2]).x() == doctest::Approx(0.8));
+    CHECK(std::get<2>(imu[2]).z() == doctest::Approx(0.6));
 }
 
 TEST_CASE("rotate_imu: +90 deg about z maps the IMU x axis to lidar y and y to -x")

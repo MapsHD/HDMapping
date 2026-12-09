@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace raylib_widgets
@@ -47,15 +48,15 @@ namespace raylib_widgets
 
         struct Measurement
         {
-            Eigen::Vector3d a;
-            Eigen::Vector3d b;
+            Eigen::Vector3d a; //!< First picked point, world coordinates.
+            Eigen::Vector3d b; //!< Second picked point, world coordinates.
         };
 
         struct Label
         {
-            Eigen::Vector3d position;
-            std::string text;
-            Color color;
+            Eigen::Vector3d position; //!< Anchor in world coordinates (the measurement's midpoint).
+            std::string text; //!< Measurement number and 3D distance, e.g. "#1: 2.345 m".
+            Color color; //!< Yellow for the selected measurement, magenta otherwise.
         };
 
         //! Window visibility; bind it to a menu item or shortcut.
@@ -63,8 +64,8 @@ namespace raylib_widgets
         //! Max distance between the click ray and the picked point.
         float pick_radius_m = 0.05f;
 
-        //! Draws the window while `open`; once closed, turns picking off. `note`, if given, is shown in orange.
-        void gui(const char* note = nullptr);
+        //! Draws the window while `open`; once closed, turns picking off. A non-empty `note` is shown in orange.
+        void gui(std::string_view note = {});
         //! True while left clicks in the 3D view should place points.
         bool isPicking() const
         {

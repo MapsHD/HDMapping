@@ -51,7 +51,7 @@ namespace raylib_widgets
         press_pending_ = false;
     }
 
-    void MeasureTool::gui(const char* note)
+    void MeasureTool::gui(std::string_view note)
     {
         if (!open)
         {
@@ -82,8 +82,12 @@ namespace raylib_widgets
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Max distance between the click ray and the snapped point");
 
-        if (note)
-            ImGui::TextColored(kNoteColor, "%s", note);
+        if (!note.empty())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, kNoteColor);
+            ImGui::TextUnformatted(note.data(), note.data() + note.size());
+            ImGui::PopStyleColor();
+        }
 
         ImGui::Separator();
 

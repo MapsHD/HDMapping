@@ -7057,7 +7057,7 @@ void display()
 
     {
         Eigen::Vector4d clip_planes[2];
-        measure_tool.gui(sectionClipPlanes(clip_planes) > 0 ? "Section view active: only points inside the section are picked" : nullptr);
+        measure_tool.gui(sectionClipPlanes(clip_planes) > 0 ? "Section view active: only points inside the section are picked" : "");
     }
 
     raylib_widgets::showEulerCenterOfRotationWindow(cor_gui, app_state.camera, xText, yText, zText);

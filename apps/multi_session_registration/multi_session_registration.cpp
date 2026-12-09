@@ -4314,7 +4314,7 @@ void display()
     measure_tool.gui(
         (gui_xz_intersection || gui_yz_intersection || gui_xy_intersection)
             ? "Intersection active: only points inside the intersection are picked"
-            : nullptr);
+            : "");
     for (const auto& label : measure_tool.labels())
     {
         const Eigen::Vector3f p = label.position.cast<float>();

@@ -7,6 +7,10 @@ because steps 2 and 3 overwrite the .mrp; the .mri is what step 1 wrote.
 
 Output lines are 'timestamp tx ty tz qx qy qz qw', sorted by time, with the
 timestamp in seconds taken from the CSV's 'timestamp_nanoseconds' column.
+Step 1 writes that column as a double (seconds * 1e9) with 20 digits, so for
+timestamps counted from device power-on it can carry a fraction, e.g.
+'128007970059.99998474'. The value is parsed as an exact decimal and rounded
+to the nearest nanosecond; whole-nanosecond input is written unchanged.
 
 Usage:
     lio_to_tum.py <lio_result_folder> <output.tum>
@@ -16,7 +20,13 @@ import argparse
 import math
 import re
 import sys
+from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
+
+
+def parse_nanoseconds(text):
+    """Timestamp text from the CSV as whole nanoseconds, rounded to the nearest."""
+    return int(Decimal(text).to_integral_value(rounding=ROUND_HALF_EVEN))
 
 
 def read_poses(path):
@@ -68,7 +78,7 @@ def convert(folder):
                 if len(v) < 13:
                     continue
                 local = [[float(x) for x in v[1 + r * 4 : 5 + r * 4]] for r in range(3)] + [[0.0, 0.0, 0.0, 1.0]]
-                rows.append((int(v[0]), multiply(chunks[index], local)))
+                rows.append((parse_nanoseconds(v[0]), multiply(chunks[index], local)))
     rows.sort(key=lambda row: row[0])
     return rows
 

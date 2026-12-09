@@ -132,6 +132,8 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
 
     for (size_t i = 0; i < edges.size(); i++)
     {
+        if (!edges[i].is_valid)
+            continue;
         Edge edge;
         edge.index_from = edges[i].index_from + sums[edges[i].index_session_from];
         edge.index_to = edges[i].index_to + sums[edges[i].index_session_to];

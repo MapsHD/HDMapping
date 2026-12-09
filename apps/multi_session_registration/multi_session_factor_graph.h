@@ -16,6 +16,8 @@ struct Edge
     bool is_fixed_om = false;
     bool is_fixed_fi = false;
     bool is_fixed_ka = false;
+    //! False once a session it connects was removed: the edge is skipped and not saved.
+    bool is_valid = true;
 };
 
 bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, TaitBryanPose motion_model_weights);

@@ -676,7 +676,7 @@ bool canEdgeBeActivated(const int i)
         return false;
     }
     const auto& e = edges[i];
-    return visible_sessions.contains(e.index_session_from) && visible_sessions.contains(e.index_session_to);
+    return e.is_valid && visible_sessions.contains(e.index_session_from) && visible_sessions.contains(e.index_session_to);
 }
 
 // Makes edge `i` active. The manipulate-edge view draws the scans picked by first/second_session_index and
@@ -687,6 +687,11 @@ void setActiveEdge(const int i)
     HDMAPPING_ASSERT(i >= 0 && i < (int)edges.size(), "Edge outside bounds");
 
     if (i < 0 || i >= (int)edges.size())
+        return;
+
+    // HDMAPPING_ASSERT only logs in release: an edge of a removed or hidden session must not get here.
+    HDMAPPING_ASSERT(canEdgeBeActivated(i), "Edge cannot be activated");
+    if (!canEdgeBeActivated(i))
         return;
 
     const Edge& e = edges[i];
@@ -1000,13 +1005,14 @@ void loop_closure_gui()
             const auto& e = edges[i];
             // session:scan -> session:scan
             ImGui::Text(
-                "%s edge %d: %d:%d -> %d:%d",
+                "%s edge %d: %d:%d -> %d:%d%s",
                 (manipulate_active_edge && i == index_active_edge) ? ">" : " ",
                 i,
                 e.index_session_from,
                 e.index_from,
                 e.index_session_to,
-                e.index_to);
+                e.index_to,
+                e.is_valid ? "" : " (session removed)");
             ImGui::SameLine();
             char buttonLabel[128];
             snprintf(buttonLabel, sizeof(buttonLabel), "Set Active##%d", i);
@@ -1081,7 +1087,12 @@ void loop_closure_gui()
                         if (index_active_edge >= (int)edges.size())
                             index_active_edge = (int)edges.size() - 1;
                         if (index_active_edge != prev_index_active_edge)
-                            setActiveEdge(index_active_edge);
+                        {
+                            if (canEdgeBeActivated(index_active_edge))
+                                setActiveEdge(index_active_edge);
+                            else
+                                index_active_edge = prev_index_active_edge;
+                        }
                     }
                 }
 
@@ -1556,6 +1567,8 @@ bool save_project_settings(const std::string& file_name, const ProjectSettings& 
     nlohmann::json jloop_closure_edges;
     for (const auto& edge : edges)
     {
+        if (!edge.is_valid)
+            continue;
         nlohmann::json jloop_closure_edge{
             { "px", edge.relative_pose_tb.px },
             { "py", edge.relative_pose_tb.py },
@@ -2000,6 +2013,8 @@ void finishLoadingSessions()
 
     for (auto& e : edges)
     {
+        if (!e.is_valid)
+            continue;
         e.index_session_from = map_reorder[e.index_session_from];
         e.index_session_to = map_reorder[e.index_session_to];
     }
@@ -2039,6 +2054,64 @@ void loadSessions()
     loaded_sessions = true;
 
     finishLoadingSessions();
+}
+
+//! Removes the sessions marked in `marked` (indexed like project_settings.session_file_names). Edges to a
+//! removed session are marked invalid and the others renumbered; state holding a session or edge index is reset.
+void removeSessions(const std::vector<bool>& marked)
+{
+    HDMAPPING_ASSERT(marked.size() == project_settings.session_file_names.size());
+
+    std::vector<int> new_index(marked.size(), -1);
+    int next_index = 0;
+    for (size_t i = 0; i < marked.size(); i++)
+        if (!marked[i])
+            new_index[i] = next_index++;
+
+    for (size_t i = marked.size(); i > 0; --i)
+    {
+        const size_t idx = i - 1;
+        if (!marked[idx])
+            continue;
+
+        std::cout << "Removing session: " << project_settings.session_file_names[idx] << std::endl;
+        project_settings.session_file_names.erase(project_settings.session_file_names.begin() + idx);
+        if (idx < sessions.size())
+            sessions.erase(sessions.begin() + idx);
+    }
+
+    for (auto& e : edges)
+    {
+        if (!e.is_valid)
+            continue;
+        HDMAPPING_ASSERT(e.index_session_from < (int)new_index.size() && e.index_session_to < (int)new_index.size());
+        e.index_session_from = new_index[e.index_session_from];
+        e.index_session_to = new_index[e.index_session_to];
+        e.is_valid = e.index_session_from >= 0 && e.index_session_to >= 0;
+    }
+
+    // Edge editing holds edge and session indices; leave it rather than renumber them.
+    is_loop_closure_gui = false;
+    manipulate_active_edge = false;
+    edge_gizmo = false;
+    index_active_edge = -1;
+    edge_list_scrolled_to = -1;
+
+    // The ground truth and gizmo flags moved with their sessions; take the indices from them.
+    index_gt = -1;
+    index_gizmo = -1;
+    for (size_t i = 0; i < sessions.size(); i++)
+    {
+        if (sessions[i].is_ground_truth)
+            index_gt = static_cast<int>(i);
+        if (sessions[i].is_gizmo)
+            index_gizmo = static_cast<int>(i);
+    }
+    old_index_gt = index_gt;
+    old_index_gizmo = index_gizmo;
+
+    session_drag_preview_poses.clear();
+    invalidateSessionRenderers();
 }
 
 void generate_loop_closures(const std::vector<Session>& sessions, std::vector<Edge>& edges)
@@ -2114,6 +2187,8 @@ void icp_all_edges(std::vector<Session>& sessions, std::vector<Edge>& edges, flo
 
     for (size_t index_active_edge = 0; index_active_edge < edges.size(); index_active_edge++)
     {
+        if (!edges[index_active_edge].is_valid)
+            continue;
         PairWiseICP icp;
         auto m_pose = affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
 
@@ -2995,6 +3070,8 @@ void display()
 
         for (size_t i = 0; i < edges.size(); i++)
         {
+            if (!edges[i].is_valid)
+                continue;
             int index_src = edges[i].index_from;
             int index_trg = edges[i].index_to;
 
@@ -4200,23 +4277,7 @@ void display()
 
         if (ImGui::Button("Remove"))
         {
-            for (size_t i = project_settings.session_file_names.size(); i > 0; --i)
-            {
-                size_t idx = i - 1;
-
-                if (session_marked_for_removal[idx])
-                {
-                    std::cout << "Removing session: " << project_settings.session_file_names[idx] << std::endl;
-
-                    project_settings.session_file_names.erase(project_settings.session_file_names.begin() + idx);
-
-                    if (idx < sessions.size())
-                    {
-                        sessions.erase(sessions.begin() + idx);
-                        session_drag_preview_poses.clear();
-                    }
-                }
-            }
+            removeSessions(session_marked_for_removal);
             session_marked_for_removal.clear();
 
             if (!sessions.empty())

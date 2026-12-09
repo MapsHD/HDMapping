@@ -12,6 +12,8 @@
 
 //! Draws the active Intersections-menu grid overlays (10m/1m/0.1m, per xz/yz/xy plane).
 void drawIntersectionGrids(const std::vector<Session>& sessions);
+//! Loop closure picking: sets the target scan if pick_target, else the source scan (and time_stamp_offset), from
+//! the trajectory point closest to the mouse ray.
 void getClosestTrajectoriesPoint(
     std::vector<Session>& sessions,
     int x,
@@ -21,7 +23,7 @@ void getClosestTrajectoriesPoint(
     const int number_visible_sessions,
     int& index_loop_closure_source,
     int& index_loop_closure_target,
-    bool KeyShift,
+    bool pick_target,
     double& time_stamp_offset);
 //! Ctrl + middle/right click outside loop closure picking (like Step 2): moves the rotation center to the
 //! trajectory point of a visible session closest to the mouse ray, or to the z = 0 plane if there is none.

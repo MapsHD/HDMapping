@@ -131,7 +131,7 @@ void drawIntersectionGrids(const std::vector<Session>& sessions)
         drawGridXY(0.1f, dark, scene_dims);
 }
 
-// Same behavior as utils.cpp: Ctrl picks the loop closure source (and time_stamp_offset), Shift the target;
+// pick_target picks the loop closure target, otherwise the source (and time_stamp_offset);
 // with more than two visible sessions all visible ones are searched. Moves the rotation center to the pick.
 void getClosestTrajectoriesPoint(
     std::vector<Session>& sessions,
@@ -142,7 +142,7 @@ void getClosestTrajectoriesPoint(
     const int number_visible_sessions,
     int& index_loop_closure_source,
     int& index_loop_closure_target,
-    bool KeyShift,
+    bool pick_target,
     double& time_stamp_offset)
 {
     const auto laser_beam = GetLaserBeam(x, y);
@@ -162,7 +162,7 @@ void getClosestTrajectoriesPoint(
                 if (dist >= min_distance)
                     continue;
                 min_distance = dist;
-                if (source_target && KeyShift)
+                if (source_target && pick_target)
                 {
                     index_loop_closure_target = static_cast<int>(i);
                     continue;
@@ -177,7 +177,7 @@ void getClosestTrajectoriesPoint(
     if (number_visible_sessions == 1)
         visit(first_session_index, true);
     else if (number_visible_sessions == 2)
-        visit(KeyShift ? second_session_index : first_session_index, true);
+        visit(pick_target ? second_session_index : first_session_index, true);
     else
         for (size_t s = 0; s < sessions.size(); s++)
             if (sessions[s].visible)

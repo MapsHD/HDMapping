@@ -67,7 +67,10 @@ namespace raylib_widgets
             SetMouseCursor(picking_ ? MOUSE_CURSOR_CROSSHAIR : MOUSE_CURSOR_DEFAULT);
         }
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Left click (without dragging) on the point cloud to place a point;\nevery 2 points add a new measurement");
+            ImGui::SetTooltip(
+                "Left click (without dragging) on the point cloud to place a point;\n"
+                "every 2 points add a new measurement;\n"
+                "Esc discards an unfinished first point");
         ImGui::SameLine();
         if (ImGui::Button("Clear all"))
         {
@@ -91,11 +94,19 @@ namespace raylib_widgets
 
         ImGui::Separator();
 
+        // Esc drops an unfinished first point, unless it is meant for a text field.
+        if (has_pending_ && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            has_pending_ = false;
+
         if (has_pending_)
         {
-            ImGui::Text("First point: %.3f %.3f %.3f - pick the second one", pending_.x(), pending_.y(), pending_.z());
+            // Button first: after the long coordinate line it would be clipped in a narrow window.
+            const bool clear = ImGui::SmallButton("Clear point");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Discard the first point (Esc)");
             ImGui::SameLine();
-            if (ImGui::SmallButton("Cancel"))
+            ImGui::Text("First point: %.3f %.3f %.3f - pick the second one", pending_.x(), pending_.y(), pending_.z());
+            if (clear)
                 has_pending_ = false;
         }
 

@@ -10,6 +10,7 @@ set(CORE_BASE_SOURCES
     src/imu_preintegration.cpp
     src/imu_rest_detection.cpp
     src/instrument_offset.cpp
+    src/kml_placemarks.cpp
     src/nmea.cpp
     src/point_cloud.cpp
     src/point_clouds.cpp
@@ -82,6 +83,9 @@ target_include_directories(core_e57 PUBLIC include ${LIBE57FORMAT_INCLUDE_DIR})
 target_include_directories(core_e57 PRIVATE ${EIGEN3_INCLUDE_DIR})
 target_link_libraries(core_e57 PUBLIC E57Format PRIVATE spdlog::spdlog)
 set_target_properties(core_e57 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# kml_placemarks.cpp uses stb_image.h's zlib inflater to unpack KMZ files.
+set_source_files_properties(src/kml_placemarks.cpp PROPERTIES INCLUDE_DIRECTORIES ${THIRDPARTY_DIRECTORY})
 
 function(add_core_target target_name with_gui)
     if(${with_gui})

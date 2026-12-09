@@ -371,6 +371,47 @@ bool GNSS::project_using_proj()
     return true;
 }
 
+double GNSS::topocentric_reference_height() const
+{
+    // Same choice as project_using_proj().
+    if (setWGS84ReferenceFromFirstPose && !gnss_poses.empty())
+        return get_ellipsoid_height(gnss_poses.front());
+    return 0.0;
+}
+
+std::vector<Eigen::Vector3d> GNSS::project_lla_using_proj(const std::vector<Eigen::Vector3d>& lla_points) const
+{
+    PJ_CONTEXT* ctx = proj_context_create();
+
+    std::string pipeline = "+proj=pipeline "
+                           "+step +proj=cart +ellps=WGS84 "
+                           "+step +proj=topocentric "
+                           "+ellps=WGS84 "
+                           "+lat_0=" +
+        std::to_string(WGS84ReferenceLatitude) + " +lon_0=" + std::to_string(WGS84ReferenceLongitude) +
+        " +h_0=" + std::to_string(topocentric_reference_height());
+
+    PJ* P = proj_create(ctx, pipeline.c_str());
+    if (!P)
+    {
+        proj_context_destroy(ctx);
+        return {};
+    }
+
+    std::vector<Eigen::Vector3d> enu_points;
+    enu_points.reserve(lla_points.size());
+    for (const auto& lla : lla_points)
+    {
+        PJ_COORD geo = proj_coord(lla.y() * M_PI / 180.0, lla.x() * M_PI / 180.0, lla.z(), 0);
+        PJ_COORD enu = proj_trans(P, PJ_FWD, geo);
+        enu_points.emplace_back(enu.xyz.x, enu.xyz.y, enu.xyz.z);
+    }
+
+    proj_destroy(P);
+    proj_context_destroy(ctx);
+    return enu_points;
+}
+
 double dm_to_dd(const std::string& dm, char direction, bool is_latitude)
 {
     if (dm.empty())

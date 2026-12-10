@@ -27,6 +27,7 @@ set(SOURCES
   output_folders.h output_folders.cpp
   ${RECORDING_SOURCE_CORE_FILES}
   raw_cloud_loader.h raw_cloud_loader.cpp
+  cache_writer_pool.h cache_writer_pool.cpp
   toml_io.h toml_io.cpp
 )
 

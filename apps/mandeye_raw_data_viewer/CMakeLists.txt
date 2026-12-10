@@ -15,6 +15,7 @@ set(SOURCES
   ../lidar_odometry_step_1/output_folders.cpp
   ${RECORDING_SOURCE_FILES}
   ../lidar_odometry_step_1/raw_cloud_loader.cpp
+  ../lidar_odometry_step_1/cache_writer_pool.cpp
 )
 
 # Windows: add resource file

@@ -699,6 +699,8 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
 
             for (int i = 0; i < cps.cps.size(); i++)
             {
+                if (!is_linked(cps.cps[i], point_clouds_container))
+                    continue;
                 if (!cps.cps[i].is_z_0)
                 {
                     Eigen::Vector3d p_s(cps.cps[i].x_source_local, cps.cps[i].y_source_local, cps.cps[i].z_source_local);

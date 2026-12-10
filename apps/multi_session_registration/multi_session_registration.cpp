@@ -4038,6 +4038,11 @@ void display()
                     }
                     std::cout << "Finished saving all trajectories to TUM TXT files." << std::endl;
                 }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "Save each session's trajectory as <session folder>_trajectory_tum.txt next to its session file.\n"
+                        "TUM format, one line per pose: t[s] x y z qx qy qz qw\n"
+                        "(LiDAR timestamp, world frame, visible scans only)");
                 if (ImGui::MenuItem("Save all as TUM TXT (single folder)"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -4114,6 +4119,9 @@ void display()
                     }
                     std::cout << "Finished saving all trajectories to single folder." << std::endl;
                 }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "As \"Save all as TUM TXT\", but the files go to an all_tum_files folder next to the session folders");
 
                 ImGui::EndMenu();
             }

@@ -43,6 +43,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -252,11 +253,24 @@ struct GpuCloud
     //! @param view world -> camera (rlGetMatrixModelview())
     //! @param projection rlGetMatrixProjection()
     //! @param locMVP location of the shader's mvp uniform
-    void draw(const Matrix& view, const Matrix& projection, int locMVP) const
+    //! @param locRangeCenter location of the shader's rangeCenter uniform
+    //! @param rangeCenter world point the range filter measures from; nullopt = LiDAR range, uniform left unset
+    void draw(
+        const Matrix& view,
+        const Matrix& projection,
+        int locMVP,
+        int locRangeCenter,
+        const std::optional<Eigen::Vector3f>& rangeCenter) const
     {
         for (const Chunk& c : chunks)
         {
             rlSetUniformMatrix(locMVP, MatrixMultiply(MatrixMultiply(c.pose, view), projection));
+            if (rangeCenter)
+            {
+                // The shader works in chunk-local coordinates; the pose is rigid, so distances carry over.
+                const Vector3 local = Vector3Transform({ rangeCenter->x(), rangeCenter->y(), rangeCenter->z() }, MatrixInvert(c.pose));
+                rlSetUniform(locRangeCenter, &local, RL_SHADER_UNIFORM_VEC3, 1);
+            }
             rlEnableVertexArray(c.part.vao);
             glDrawArrays(GL_POINTS, 0, c.part.count);
         }
@@ -338,7 +352,8 @@ struct AppState
     GpuCloud cloud;
     Shader shader = {};
     bool shaderOk = false;
-    int locMVP = -1, locPS = -1, locCM = -1, locDecim = -1, locSel = -1, locMinRange = -1, locMaxRange = -1, locDepthMax = -1;
+    int locMVP = -1, locPS = -1, locCM = -1, locDecim = -1, locSel = -1, locMinRange = -1, locMaxRange = -1, locDepthMax = -1,
+        locRangeFromCenter = -1, locRangeCenter = -1;
 
     //! Driven in Euler mode (rotateX/rotateY/translate/rotationCenter/isOrtho),
     //! not azimuth/elevation/distance/target, through rlgl rather than raylib's
@@ -2330,7 +2345,13 @@ static void drawScene(AppState& s)
         rlSetUniform(s.locDepthMax, &s.depthColorMax, RL_SHADER_UNIFORM_FLOAT, 1);
         int sel = (s.isolateCamera && s.imgViewIdx >= 0 && s.imgViewIdx < (int)s.imageTsNs.size()) ? s.imgViewIdx : -1;
         rlSetUniform(s.locSel, &sel, RL_SHADER_UNIFORM_INT, 1);
-        s.cloud.draw(rlGetMatrixModelview(), rlGetMatrixProjection(), s.locMVP);
+        // In flyover the range filter is a sphere around the camera, not the LiDAR's capture range.
+        std::optional<Eigen::Vector3f> rangeCenter;
+        if (s.flyover && !s.orbit.isOrtho && s.orbit.viewPose)
+            rangeCenter = s.orbit.viewPose->translation();
+        const int rangeFromCenter = rangeCenter ? 1 : 0;
+        rlSetUniform(s.locRangeFromCenter, &rangeFromCenter, RL_SHADER_UNIFORM_INT, 1);
+        s.cloud.draw(rlGetMatrixModelview(), rlGetMatrixProjection(), s.locMVP, s.locRangeCenter, rangeCenter);
         rlDisableShader();
     }
 }
@@ -2406,6 +2427,8 @@ int main(int argc, char* argv[])
         s.locSel = rlGetLocationUniform(s.shader.id, "selectedCamera");
         s.locMinRange = rlGetLocationUniform(s.shader.id, "minRange");
         s.locMaxRange = rlGetLocationUniform(s.shader.id, "maxRange");
+        s.locRangeFromCenter = rlGetLocationUniform(s.shader.id, "rangeFromCenter");
+        s.locRangeCenter = rlGetLocationUniform(s.shader.id, "rangeCenter");
         s.locDepthMax = rlGetLocationUniform(s.shader.id, "depthColorMax");
     }
     glEnable(GL_PROGRAM_POINT_SIZE);
@@ -2848,11 +2871,14 @@ int main(int argc, char* argv[])
                 ImGui::SetNextItemWidth(140.f);
                 ImGui::DragFloat("Min range", &s.minRange, 0.1f, 0.f, 327.f, "%.2f m");
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Hide points closer than this to the LiDAR when they were captured");
+                    ImGui::SetTooltip(
+                        "Hide points closer than this to the LiDAR when they were captured\n(flyover: closer than this to the camera)");
                 ImGui::SetNextItemWidth(140.f);
                 ImGui::DragFloat("Max range", &s.maxRange, 0.5f, 0.f, 327.f, "%.1f m");
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Hide points farther than this from the LiDAR when they were captured; 0 = no limit");
+                    ImGui::SetTooltip(
+                        "Hide points farther than this from the LiDAR when they were captured; 0 = no limit\n"
+                        "(flyover: farther than this from the camera)");
                 ImGui::Separator();
                 ImGui::TextDisabled("Point color:");
                 if (ImGui::MenuItem("Intensity", nullptr, s.colorMode == 0))

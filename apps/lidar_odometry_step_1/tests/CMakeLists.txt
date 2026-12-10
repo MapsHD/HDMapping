@@ -22,6 +22,8 @@ add_executable(lidar_odometry_step_1_tests
     ../lidar_odometry_utils.cpp
     ../output_folders.cpp
     test_output_folders.cpp
+    ../node_cache_prefetcher.cpp
+    test_node_cache_prefetcher.cpp
 )
 
 target_include_directories(lidar_odometry_step_1_tests PRIVATE

@@ -24,6 +24,7 @@ set(SOURCES
   lidar_odometry_utils_optimizers.cpp
   lidar_odometry.cpp lidar_odometry.h
   points_global_spill.h points_global_spill.cpp
+  node_cache_prefetcher.h node_cache_prefetcher.cpp
   output_folders.h output_folders.cpp
   ${RECORDING_SOURCE_CORE_FILES}
   raw_cloud_loader.h raw_cloud_loader.cpp

@@ -1,5 +1,6 @@
 #include "hdmapping_profiler.hpp"
 #include "lidar_odometry_utils.h"
+#include "node_cache_prefetcher.h"
 #include "points_global_spill.h"
 #include "run_report.h"
 #include <spdlog/spdlog.h>
@@ -2465,6 +2466,9 @@ static bool compute_step_2_impl(
             params.publish_processing_head(worker_data.front().intermediate_trajectory.front().translation());
         if (params.publish_trajectory)
             params.publish_trajectory(worker_data, true);
+        NodeCachePrefetcher prefetcher;
+        if (!worker_data.empty())
+            prefetcher.request(worker_data[0]);
         for (int i = 0; i < worker_data.size(); i++)
         {
             HDMAP_ZONE_BEGIN(before_iter, "before_iterations");
@@ -2473,7 +2477,7 @@ static bool compute_step_2_impl(
             // = worker_data[i].load_points(worker_data[i].intermediate_points_cache_file_name);
 
             spdlog::stopwatch stopwatch_worker_load_vector_data;
-            if (!load_intermediate_points(worker_data[i], intermediate_points))
+            if (!prefetcher.take(intermediate_points))
             {
                 const std::string error = intermediate_points_error(worker_data[i]);
                 spdlog::error("{}", error);
@@ -2483,6 +2487,8 @@ static bool compute_step_2_impl(
                 return false;
             }
             const double elapsed_seconds_load_vector_data = stopwatch_worker_load_vector_data.elapsed().count();
+            if (i + 1 < worker_data.size())
+                prefetcher.request(worker_data[i + 1]);
 
             if (pause)
             {

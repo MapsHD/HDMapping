@@ -28,6 +28,8 @@ uniform float pointSize;
 uniform int   drawDecim;
 uniform float minRange;  // m: hide points the LiDAR saw closer than this
 uniform float maxRange;  // m: hide points the LiDAR saw farther than this; <= 0 = no limit
+uniform int   rangeFromCenter; // 1 = Min/Max range measure from rangeCenter instead (flyover camera)
+uniform vec3  rangeCenter;     // chunk-local, like pos
 out float fragIntensity;
 out float fragDepth;   // m; < 0 = unknown
 out vec4 vertColor;
@@ -36,7 +38,9 @@ flat out float fragInRoi;
 flat out float fragLazRgb; // 1 = RGB from the LAZ (no image colored the point)
 void main() {
     float range = float(lidarDepth) * 0.01;
-    bool outOfRange = lidarDepth >= 0 && (range < minRange || (maxRange > 0.0 && range > maxRange));
+    float cullRange = rangeFromCenter != 0 ? distance(pos, rangeCenter) : range;
+    bool outOfRange = (rangeFromCenter != 0 || lidarDepth >= 0) &&
+                      (cullRange < minRange || (maxRange > 0.0 && cullRange > maxRange));
     if ((drawDecim > 1 && (gl_VertexID % drawDecim) != 0) || outOfRange) {
         gl_Position  = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;

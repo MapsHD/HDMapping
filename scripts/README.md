@@ -26,6 +26,17 @@
 
   Submodules without a branch configured in `.gitmodules` are reported and skipped.
 
+## Building the macOS DMG locally
+
+From the repository root, build the distribution with Homebrew oneTBB so HDMapping and OpenCV use the same library. Enable utility applications to include MR calibration.
+
+```sh
+brew install cmake opencv proj tbb create-dmg
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFREEGLUT_COCOA=ON -DBUILD_WITH_BUNDLED_ONETBB=OFF -DBUILD_WITH_UTILITY_APPLICATION=ON
+cmake --build build --parallel
+./macos_bundle_toolkit/create_dir_bundle.sh && ./macos_bundle_toolkit/create_dir_bundle_dmg.sh
+```
+
 # Data utilities
 
 * `resample_imu.py` — resamples Mandeye IMU CSV files to a lower rate (default 200 Hz) by averaging all samples in each 1/rate window, so vibration above the new Nyquist rate is attenuated instead of aliased. Handles `imu****.csv` and external-IMU subfolders such as `MURATA_IMU/`. Given a scan folder, it writes a copy (`<folder>_imu200hz` by default; other files hard-linked when possible) with the IMU resampled, leaving the input untouched:

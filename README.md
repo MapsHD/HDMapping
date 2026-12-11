@@ -126,6 +126,12 @@ project wiki: **https://github.com/MapsHD/HDMapping/wiki**
 - [Tools](https://github.com/MapsHD/HDMapping/wiki/Tools)
 - [Videos](https://github.com/MapsHD/HDMapping/wiki/Videos)
 
+### Opening HDMapping on macOS
+
+The executables and libraries in the DMG are signed locally using an **ad hoc signature**. This type of signature uses no Apple Developer ID certificate, and the package isn’t notarized by Apple. macOS may therefore ask you to approve the DMG or a tool the first time you open it.
+
+If you downloaded the DMG from the official HDMapping GitHub repository and macOS blocks it, try opening it once, then go to **System Settings → Privacy & Security**, click **Open Anyway** for the blocked item, and confirm. [Apple’s instructions](https://support.apple.com/en-us/102445)
+
 # Our datasets
 - [[HUMANOID-LIO-DATASET]](https://zenodo.org/records/21318128)
 - [[Annotated ground truth for LiDAR SLAM loop closures]](https://zenodo.org/records/18527593)

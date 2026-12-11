@@ -9,12 +9,7 @@ We provide an end-to-end mobile mapping framework that does not require any inst
 - **HDMapping_TLS** (Multi View Terrestrial Laser Scanner Registration)
 - **Search_And_Rescue** [[SAR]](https://github.com/MapsHD/SearchAndRescue)
 
-[![Build with bundled libraries on Ubuntu](https://github.com/MapsHD/HDMapping/actions/workflows/cmake-linux.yml/badge.svg?branch=main)](https://github.com/MapsHD/HDMapping/actions/workflows/cmake-linux.yml)
-[![Build on Windows](https://github.com/MapsHD/HDMapping/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/MapsHD/HDMapping/actions/workflows/windows.yml)
-[![Build on macOS](https://github.com/MapsHD/HDMapping/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/MapsHD/HDMapping/actions/workflows/macos.yml)
-[![Build Debian package](https://github.com/MapsHD/HDMapping/actions/workflows/cmake-linux-deb.yml/badge.svg?branch=main)](https://github.com/MapsHD/HDMapping/actions/workflows/cmake-linux-deb.yml)
-[![Build Python Bindings on Linux](https://github.com/MapsHD/HDMapping/actions/workflows/python-bindings-linux.yml/badge.svg?branch=main)](https://github.com/MapsHD/HDMapping/actions/workflows/python-bindings-linux.yml)
-[![Build Python Bindings on Windows](https://github.com/MapsHD/HDMapping/actions/workflows/python-bindings-windows.yml/badge.svg?branch=main)](https://github.com/MapsHD/HDMapping/actions/workflows/python-bindings-windows.yml)
+[![CI](https://github.com/MapsHD/HDMapping/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MapsHD/HDMapping/actions/workflows/ci.yml)
 
 
 # PROJECT ONBOARDING VIDEOS - OPENING MEASUREMENT SEASON 2026

@@ -805,6 +805,14 @@ std::vector<NodeRange> plan_nodes(
     return nodes;
 }
 
+double node_points_end_time(const std::vector<double>& pose_times, const NodeRange& node, double max_gap_s)
+{
+    const double last = pose_times[node.end - 1];
+    if (node.end < pose_times.size() && pose_times[node.end] - last <= max_gap_s)
+        return pose_times[node.end];
+    return last;
+}
+
 std::unordered_map<int, std::string> MLvxCalib::GetIdToSnMapping(const std::string& filename)
 {
     if (!std::filesystem::exists(filename))

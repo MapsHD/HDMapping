@@ -655,6 +655,11 @@ bool compute_step_1(
         pose_times.push_back(t.first);
     const std::vector<NodeRange> nodes =
         plan_nodes(pose_times, threshold, rest_segments, params.stationary_min_duration, stationary_mode == StationaryMode::Merge);
+    // a node takes its points up to the first pose of the next node; 0.01 s is the gap allowed below between a point and its pose
+    std::vector<double> node_points_end;
+    node_points_end.reserve(nodes.size());
+    for (const NodeRange& node : nodes)
+        node_points_end.push_back(node_points_end_time(pose_times, node, 0.01));
     pose_times = {};
 
     const size_t n_iter = nodes.size();
@@ -708,7 +713,7 @@ bool compute_step_1(
         {
             auto& L = *loader;
             const double t0 = wd.intermediate_trajectory_timestamps[0].first;
-            const double t1 = wd.intermediate_trajectory_timestamps[wd.intermediate_trajectory_timestamps.size() - 1].first;
+            const double t1 = node_points_end[i];
             for (size_t index = 0; index < pointsPerFile.size(); index++)
             {
                 if (L.n[index] == 0)
@@ -736,7 +741,7 @@ bool compute_step_1(
             auto upper = std::lower_bound(
                 pointsPerFile[index].begin(),
                 pointsPerFile[index].end(),
-                wd.intermediate_trajectory_timestamps[wd.intermediate_trajectory_timestamps.size() - 1].first,
+                node_points_end[i],
                 [](const Point3Di& point, double timestamp)
                 {
                     return point.timestamp < timestamp;
@@ -750,9 +755,7 @@ bool compute_step_1(
         if (params.use_uniform_point_timestamps && wd.intermediate_trajectory_timestamps.size() > 2)
         {
             double ts_begin = wd.intermediate_trajectory_timestamps[0].first;
-            double ts_step = (wd.intermediate_trajectory_timestamps[wd.intermediate_trajectory_timestamps.size() - 1].first -
-                              wd.intermediate_trajectory_timestamps[0].first) /
-                points.size();
+            double ts_step = (node_points_end[i] - wd.intermediate_trajectory_timestamps[0].first) / points.size();
 
             for (size_t pp = 0; pp < points.size(); pp++)
                 points[pp].timestamp = ts_begin + pp * ts_step;
@@ -761,17 +764,17 @@ bool compute_step_1(
         for (size_t k = 0; k < points.size(); k++)
         {
             Point3Di& p = points[k];
-            auto lower = std::lower_bound(
+            // the last pose at or before the point: the first point of the node, at the time of pose 0, gets pose 0
+            auto after = std::upper_bound(
                 wd.intermediate_trajectory_timestamps.begin(),
                 wd.intermediate_trajectory_timestamps.end(),
                 p.timestamp,
-                [](std::pair<double, double> lhs, double rhs) -> bool
+                [](double lhs, const std::pair<double, double>& rhs) -> bool
                 {
-                    return lhs.first < rhs;
+                    return lhs < rhs.first;
                 });
-            // p.index_pose = std::distance(wd.intermediate_trajectory_timestamps.begin(), lower);
 
-            int index_pose = std::distance(wd.intermediate_trajectory_timestamps.begin(), lower) - 1;
+            int index_pose = std::distance(wd.intermediate_trajectory_timestamps.begin(), after) - 1;
 
             if (index_pose >= 0 && index_pose < wd.intermediate_trajectory_timestamps.size() &&
                 std::abs(p.timestamp - wd.intermediate_trajectory_timestamps[index_pose].first) <= 0.01)

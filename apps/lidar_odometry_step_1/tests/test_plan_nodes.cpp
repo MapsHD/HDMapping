@@ -91,6 +91,26 @@ TEST_CASE("plan_nodes: without merging the chunks of a stretch at rest stay chun
     }
 }
 
+TEST_CASE("node_points_end_time: a node takes points up to the first pose of the next node")
+{
+    std::vector<double> times = poseTimes(25); // nodes [0, 10) and [10, 20), a remainder of 5 poses
+    const auto nodes = plan_nodes(times, 10, {}, 1.0, true);
+    REQUIRE(nodes.size() == 2);
+    CHECK(node_points_end_time(times, nodes[0], 0.15) == times[10]);
+    CHECK(node_points_end_time(times, nodes[1], 0.15) == times[20]);
+}
+
+TEST_CASE("node_points_end_time: no pose after the node or a gap in the IMU data ends the window at the last pose")
+{
+    std::vector<double> times = poseTimes(20);
+    const auto nodes = plan_nodes(times, 10, {}, 1.0, true);
+    REQUIRE(nodes.size() == 2);
+    CHECK(node_points_end_time(times, nodes[1], 0.15) == times[19]);
+    for (size_t i = 10; i < times.size(); i++)
+        times[i] += 1.0;
+    CHECK(node_points_end_time(times, nodes[0], 0.15) == times[9]);
+}
+
 TEST_CASE("parse_stationary_mode")
 {
     CHECK(parse_stationary_mode("off") == StationaryMode::Off);

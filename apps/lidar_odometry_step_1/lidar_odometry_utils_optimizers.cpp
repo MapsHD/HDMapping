@@ -1608,8 +1608,14 @@ bool initialize_lidar_odometry(
         for (int i = 0; i < pp.size(); i++)
             pp[i].point = params.m_g * pp[i].point;
 
-        // params.buckets_indoor.clear();
-        // params.buckets_outdoor.clear();
+        if (params.reference_points.empty()) // the map of a previous run in this process; a loaded reference map stays
+        {
+            std::scoped_lock lock(params.mutex_buckets_indoor, params.mutex_buckets_outdoor);
+            ++params.buckets_indoor_revision;
+            ++params.buckets_outdoor_revision;
+            params.buckets_indoor.clear();
+            params.buckets_outdoor.clear();
+        }
         if (params.ablation_study_use_hierarchical_rgd)
         {
             std::scoped_lock lock(params.mutex_buckets_indoor, params.mutex_buckets_outdoor);
@@ -2244,7 +2250,8 @@ bool process_worker_step_update_rgd_after(
     std::vector<Point3Di>& points_global,
     WorkerData& worker_data,
     LookupStats& lookup_stats,
-    std::vector<Point3Di>& intermediate_points)
+    std::vector<Point3Di>& intermediate_points,
+    std::optional<Eigen::Affine3d>& last_map_update_pose)
 {
     if (acc_distance > params.sliding_window_trajectory_length_threshold)
     {
@@ -2345,11 +2352,13 @@ bool process_worker_step_update_rgd_after(
         {
             std::scoped_lock lock(params.mutex_buckets_indoor, params.mutex_buckets_outdoor);
 
-            static Eigen::Affine3d last_m = worker_data.intermediate_trajectory.back();
+            // the run's first update here starts the comparison and, with no change yet, is skipped
+            if (!last_map_update_pose)
+                last_map_update_pose = worker_data.intermediate_trajectory.back();
 
             Eigen::Affine3d current_m = worker_data.intermediate_trajectory.back();
 
-            double translation_change = (current_m.translation() - last_m.translation()).norm();
+            double translation_change = (current_m.translation() - last_map_update_pose->translation()).norm();
 
             // std::cout << "translation_change: " << translation_change << std::endl;
             if (translation_change < params.in_out_params_indoor.resolution_X * 0.5)
@@ -2381,7 +2390,7 @@ bool process_worker_step_update_rgd_after(
                 params.buckets_outdoor,
                 lookup_stats);
 
-            last_m = worker_data.intermediate_trajectory.back();
+            last_map_update_pose = worker_data.intermediate_trajectory.back();
         }
         else
         {
@@ -2454,7 +2463,9 @@ static bool compute_step_2_impl(
     double total_optimization_time_seconds = 0.0;
     LookupStats lookup_stats;
     std::vector<Point3Di> points_global;
+    std::optional<Eigen::Affine3d> last_map_update_pose;
     PointsGlobalSpill spill(params); // a spill directory set: points_global lives in this call's file, removed at the end
+    params.consecutive_distance = 0.0; // summed over this run only
 
     spdlog::stopwatch stopwatch_worker;
     if (initialize_lidar_odometry(worker_data, params, ts_failure, loProgress, pause, debugMsg, lookup_stats))
@@ -2699,7 +2710,7 @@ static bool compute_step_2_impl(
                 HDMAP_ZONE_BEGIN(update_rgd_after, "update_rgd");
 
                 process_worker_step_update_rgd_after(
-                    acc_distance, params, points_global, worker_data[i], lookup_stats, intermediate_points);
+                    acc_distance, params, points_global, worker_data[i], lookup_stats, intermediate_points, last_map_update_pose);
 
                 HDMAP_ZONE_END(update_rgd_after);
             }

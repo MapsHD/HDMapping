@@ -7,6 +7,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <pch/pch.h>
 #include <vector>
 
@@ -596,13 +597,15 @@ bool process_worker_step_lidar_odometry_core(
     double& delta,
     double& lm_factor);
 
+//! last_map_update_pose: the run's pose of the last hierarchical map update; empty at the start of a run
 bool process_worker_step_update_rgd_after(
     double& acc_distance,
     LidarOdometryParams& params,
     std::vector<Point3Di>& points_global,
     WorkerData& worker_data,
     LookupStats& lookup_stats,
-    std::vector<Point3Di>& intermediate_points);
+    std::vector<Point3Di>& intermediate_points,
+    std::optional<Eigen::Affine3d>& last_map_update_pose);
 
 // parked is true while the run waits on pause between workers: it then touches no file until resumed
 bool compute_step_2(

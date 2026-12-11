@@ -156,6 +156,7 @@ static bool load_from_source(
     InputFileSpans& fileSpans)
 {
     const fs::path working_directory = source->workingDirectory();
+    imu_data.clear(); // the sources append; a second run in the same process must not keep the previous recording's samples
     LoadProgress* progress = params.load_progress.get();
     if (progress)
     {
@@ -398,6 +399,10 @@ void calculate_trajectory(Trajectory& trajectory, Imu& imu_data, LidarOdometryPa
 
     std::cout << "start calculating trajectory.." << std::endl;
 
+    // a second run in the same process (GUI, Python) starts from nothing, as the first one does
+    trajectory.clear();
+    params.estimated_gyro_bias_dps = Eigen::Vector3d::Zero();
+
     if (params.use_vqf)
     {
         // ---- VQF path ----
@@ -569,6 +574,7 @@ bool compute_step_1(
     double timestamp_begin = 0.0;
 
     // Step 1: Pre-reserve to avoid vector reallocations
+    params.initial_points.clear(); // not the previous run's points
     params.initial_points.reserve(params.threshold_initial_points);
 
     auto& ppf = pointsPerFile;

@@ -1092,7 +1092,8 @@ void optimize_lidar_odometry(
     const double& convergence_result,
     const double& convergence_delta_threshold_outer_rgd,
     const std::vector<double>& table_buckets_nv_indoor,
-    const std::vector<double>& table_buckets_nv_outdoor)
+    const std::vector<double>& table_buckets_nv_outdoor,
+    LidarOdometryHessianChunks& hessian_chunks)
 {
     HDMAP_ZONE_SCOPE("optimize_lidar_odometry");
     HDMAP_ZONE_BEGIN(pre_hessian, "pre_hessian");
@@ -1142,8 +1143,8 @@ void optimize_lidar_odometry(
 
     // Per-chunk per-pose accumulators: chunk_AtPA[chunk][pose]
     HDMAP_ZONE_BEGIN(hessian_alloc, "hessian_alloc");
-    static std::vector<std::vector<Mat6x6>> chunk_AtPA;
-    static std::vector<std::vector<Vec6x1>> chunk_AtPB;
+    std::vector<std::vector<Mat6x6>>& chunk_AtPA = hessian_chunks.AtPA;
+    std::vector<std::vector<Vec6x1>>& chunk_AtPB = hessian_chunks.AtPB;
     chunk_AtPA.resize(num_chunks);
     chunk_AtPB.resize(num_chunks);
     for (size_t c = 0; c < num_chunks; ++c)
@@ -2022,7 +2023,8 @@ bool process_worker_step_lidar_odometry_core(
     std::vector<Point3Di>& intermediate_points,
     int& iter_end,
     double& delta,
-    double& lm_factor)
+    double& lm_factor,
+    LidarOdometryHessianChunks& hessian_chunks)
 {
     spdlog::stopwatch stopwatch_realtime;
 
@@ -2212,7 +2214,8 @@ bool process_worker_step_lidar_odometry_core(
             delta,
             params.convergence_delta_threshold_outer_rgd,
             table_buckets_nv_indoor,
-            table_buckets_nv_outdoor);
+            table_buckets_nv_outdoor,
+            hessian_chunks);
         if (delta < params.convergence_delta_threshold)
         {
             // spdlog::info("finished at iteration {}/{}", iter + 1, params.nr_iter);
@@ -2464,6 +2467,7 @@ static bool compute_step_2_impl(
     LookupStats lookup_stats;
     std::vector<Point3Di> points_global;
     std::optional<Eigen::Affine3d> last_map_update_pose;
+    LidarOdometryHessianChunks hessian_chunks;
     PointsGlobalSpill spill(params); // a spill directory set: points_global lives in this call's file, removed at the end
     params.consecutive_distance = 0.0; // summed over this run only
 
@@ -2586,7 +2590,8 @@ static bool compute_step_2_impl(
                     intermediate_points,
                     iter_end,
                     delta,
-                    lm_factor);
+                    lm_factor,
+                    hessian_chunks);
                 elapsed_seconds_process_worker_step_lidar_odometry_core =
                     stopwatch_worker_process_worker_step_lidar_odometry_core.elapsed().count();
             }

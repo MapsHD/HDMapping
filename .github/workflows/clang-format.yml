@@ -1,0 +1,31 @@
+name: clang-format
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check formatting
+    # 1 vCPU container runner: cheapest per minute, but jobs on it are limited to 15 minutes
+    runs-on: ubuntu-slim
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The project formats with clang-format 21 (AGENTS.md); the PyPI wheel needs no LLVM apt repository
+      - name: Install clang-format 21
+        run: |
+          python -m pip install "clang-format==21.1.*"
+          clang-format --version
+
+      - name: Check formatting
+        run: python scripts/run_check_clang_format.py

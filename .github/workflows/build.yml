@@ -1,0 +1,94 @@
+name: Build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  BUILD_TYPE: Release
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Third-party libraries bundled from 3rdparty/
+          - os: ubuntu-24.04
+            configure_args: -DHD_CPU_OPTIMIZATION=GENERIC
+            build_args: --parallel 2
+
+          # The CPack target checks the install rules; the released zip comes from deploy_mandeye.bat in package.yml.
+          - os: windows-latest
+            configure_args: -DHD_CPU_OPTIMIZATION=GENERIC
+            build_args: --parallel 2 --target package
+            package: true
+
+          # Same oneTBB as the Homebrew dependencies in the DMG
+          - os: macos-latest
+            configure_args: -DBUILD_WITH_BUNDLED_ONETBB=OFF -DFREEGLUT_COCOA=ON -DHD_CPU_OPTIMIZATION=AUTO
+            build_args: --parallel $(sysctl -n hw.ncpu)
+            package: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update --allow-releaseinfo-change
+          sudo apt-get install -y --no-install-recommends libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libtbb-dev libegl1-mesa-dev libglu1-mesa-dev libopencv-dev libproj-dev libbz2-dev
+          echo "PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/pkgconfig:$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake opencv tbb
+
+      - name: Set up build tools
+        uses: ./.github/actions/setup-build-tools
+
+      # CMAKE_BUILD_TYPE for the single-config generators (Linux, macOS); --config and -C for Visual Studio (Windows)
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_WITH_UTILITY_APPLICATION=ON -DBUILD_TESTING=ON ${{ matrix.configure_args }}
+
+      - name: Build
+        run: cmake --build build --config ${{ env.BUILD_TYPE }} ${{ matrix.build_args }}
+
+      - name: Test
+        working-directory: build
+        run: ctest -C ${{ env.BUILD_TYPE }} --output-on-failure
+
+      - name: LIO trajectory regression
+        uses: ./.github/actions/lio-regression
+        with:
+          build-dir: ${{ github.workspace }}/build
+
+      # package.yml makes the Windows zip and the macOS DMG from these files instead of building again.
+      # tar keeps the executable bits and symlinks that upload-artifact drops.
+      # On Windows the binaries are in build/bin/<config>, where deploy_mandeye.bat looks, and proj.db goes into the zip.
+      - name: Archive build output for packaging
+        if: matrix.package
+        shell: bash
+        run: |
+          files=(build/bin)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            files+=(build/3rd_binary/PROJ/install_proj/share/proj/proj.db)
+          fi
+          tar -cf build-output.tar "${files[@]}"
+
+      - name: Upload build output for packaging
+        if: matrix.package
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output-${{ runner.os }}
+          path: build-output.tar
+          retention-days: 1
+          if-no-files-found: error

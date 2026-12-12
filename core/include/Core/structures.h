@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -223,6 +224,26 @@ bool load_vector_data(const std::string& file_name, std::vector<T>& out)
     }
 }
 
+/**
+ * @brief Number of elements in a file written by save_vector_data(), without reading them.
+ * @param file_name file to look at
+ * @param count the number of elements, set on success
+ * @return false when the file cannot be read or its size is not a whole number of elements
+ */
+template<typename T>
+bool vector_data_size(const std::string& file_name, size_t& count)
+{
+    static_assert(std::is_trivially_copyable_v<T> || std::is_same_v<T, Point3Di>, "Binary loading only supported for POD or Point3Di");
+
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(file_name, error);
+    const size_t element_size = std::is_trivially_copyable_v<T> ? sizeof(T) : sizeof(Point3DiDisk);
+    if (error || size % element_size != 0)
+        return false;
+    count = static_cast<size_t>(size / element_size);
+    return true;
+}
+
 struct LaserBeam
 {
     Eigen::Vector3d position;
@@ -389,7 +410,7 @@ struct RawIMUData
 
 struct WorkerData
 {
-    // std::vector<Point3Di> intermediate_points;
+    //! Indices into original_points_cache_file_name; read it with load_intermediate_points().
     std::filesystem::path intermediate_points_cache_file_name;
     // std::vector<Point3Di> original_points_to_save;
     std::filesystem::path original_points_cache_file_name;
@@ -408,3 +429,31 @@ struct WorkerData
     std::vector<Eigen::Affine3d> intermediate_trajectory_prediction;
     // Eigen::Vector3d mean_shift = Eigen::Vector3d::Zero();
 };
+
+/**
+ * @brief Loads the points of a step 1 node that the odometry works on.
+ *
+ * WorkerData::intermediate_points_cache_file_name holds no points: it lists, as uint32_t, which points of
+ * WorkerData::original_points_cache_file_name they are, in the order the odometry uses them.
+ *
+ * @param worker_data node whose two cache files are read
+ * @param out the points, replaced on success
+ * @return false when a file cannot be read or an index is out of range
+ */
+inline bool load_intermediate_points(const WorkerData& worker_data, std::vector<Point3Di>& out)
+{
+    std::vector<uint32_t> indices;
+    std::vector<Point3Di> original;
+    if (!load_vector_data(worker_data.intermediate_points_cache_file_name.string(), indices) ||
+        !load_vector_data(worker_data.original_points_cache_file_name.string(), original))
+        return false;
+
+    out.resize(indices.size());
+    for (size_t i = 0; i < indices.size(); ++i)
+    {
+        if (indices[i] >= original.size())
+            return false;
+        out[i] = original[indices[i]];
+    }
+    return true;
+}

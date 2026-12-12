@@ -40,9 +40,20 @@ add_executable(
 # vocabulary, baked in at configure time (dev-build convenience; a packaged
 # install would instead copy the file next to the binary and resolve it
 # relative to argv[0]).
+set(FBOW_VOCAB_SRC "${THIRDPARTY_DIRECTORY}/fbow/vocabularies/orb_mur.fbow")
+
+add_custom_command(TARGET multi_view_tls_registration_step_2 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "$<TARGET_FILE_DIR:multi_view_tls_registration_step_2>/vocabularies"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${FBOW_VOCAB_SRC}"
+        "$<TARGET_FILE_DIR:multi_view_tls_registration_step_2>/vocabularies/orb_mur.fbow"
+    COMMENT "Copying ORB vocabulary next to binary"
+    VERBATIM)
+
 target_compile_definitions(multi_view_tls_registration_step_2 PRIVATE
     -DWITH_GUI=1
-    -DFBOW_VOCABULARY_PATH="${THIRDPARTY_DIRECTORY}/fbow/vocabularies/orb_mur.fbow")
+    -DFBOW_VOCABULARY_PATH="${FBOW_VOCAB_SRC}")
 
 target_include_directories(
           multi_view_tls_registration_step_2

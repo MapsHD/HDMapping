@@ -45,6 +45,7 @@
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 #include <HDMapping/SessionPaths.h>
 
+#include <RaylibWidgets/MeasureTool.h>
 #include <RaylibWidgets/PlatformKeys.h>
 
 #ifdef _WIN32
@@ -75,7 +76,7 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "D", "" },
                                                          { "", SHORTCUT_CTRL "+D", "Remove session(s)" },
                                                          { "", "E", "" },
-                                                         { "", SHORTCUT_CTRL "+E", "" },
+                                                         { "", SHORTCUT_CTRL "+E", "Measure distance" },
                                                          { "", "F", "" },
                                                          { "", SHORTCUT_CTRL "+F", "" },
                                                          { "", "G", "" },
@@ -227,8 +228,53 @@ bool gui_xy_grid_10x10 = false;
 bool gui_xy_grid_1x1 = false;
 bool gui_xy_grid_01x01 = false;
 
+raylib_widgets::MeasureTool measure_tool;
+
 TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 ///////////////////////////////////////////////////////////////////////////////////
+
+//! Measure tool picking: the front-most point under (x, y) among the visible sessions, skipping points that an
+//! active intersection hides (same slab test as ScanRenderer's shader).
+bool pickSessionPoint(int x, int y, Eigen::Vector3d& out)
+{
+    const LaserBeam beam = GetLaserBeam(x, y);
+    raylib_widgets::RayPointPicker picker(beam.position, beam.direction, measure_tool.pick_radius_m, is_ortho);
+
+    for (const auto& session : sessions)
+    {
+        if (!session.visible)
+            continue;
+
+        const PointClouds& pcc = session.point_clouds_container;
+        const bool any_intersection = pcc.xz_intersection || pcc.yz_intersection || pcc.xy_intersection;
+        for (const auto& pc : pcc.point_clouds)
+        {
+            if (!pc.visible)
+                continue;
+
+            const Eigen::Affine3d& pose = pcc.show_with_initial_pose ? pc.m_initial_pose : pc.m_pose;
+            for (const auto& p_local : pc.points_local)
+            {
+                const Eigen::Vector3d p = pose * p_local;
+                if (any_intersection &&
+                    !((pcc.xz_intersection && std::abs(p.y()) < pcc.intersection_width) ||
+                      (pcc.yz_intersection && std::abs(p.x()) < pcc.intersection_width) ||
+                      (pcc.xy_intersection && std::abs(p.z()) < pcc.intersection_width)))
+                    continue;
+                picker.test(p);
+            }
+        }
+    }
+
+    if (!picker.found())
+    {
+        spdlog::info("Measure: no visible point under cursor");
+        return false;
+    }
+    out = picker.point();
+    spdlog::info("Measure point: {}, {}, {}", out.x(), out.y(), out.z());
+    return true;
+}
 
 //! Gives every session's point clouds the current point_size (View > Points size, keys 1-9).
 void applyPointSizeToSessions()
@@ -3187,6 +3233,8 @@ void display()
         }
     }
 
+    measure_tool.draw3D();
+
     rlImGuiBegin();
 
     ShowMainDockSpace();
@@ -3408,6 +3456,10 @@ void display()
     if (is_loop_closure_gui || number_visible_sessions == 1 || number_visible_sessions == 2)
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_M, false))
             is_loop_closure_gui = !is_loop_closure_gui;
+
+    // Same enable rule as the "Measure distance" menu item.
+    if (!is_loop_closure_gui && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))
+        measure_tool.open = !measure_tool.open;
 
     // Ctrl+G: bring the rotation center to the gizmo (session or edge gizmo, both kept in m_gizmo).
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_G, false))
@@ -4073,6 +4125,11 @@ void display()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Manually connect overlapping scan sections");
 
+            ImGui::Separator();
+            ImGui::MenuItem("Measure distance", SHORTCUT_CTRL "+E", &measure_tool.open, !is_loop_closure_gui);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Pick 2 points on the point clouds and measure the distance between them");
+
             ImGui::EndMenu();
         }
 
@@ -4312,6 +4369,18 @@ void display()
     {
         spdlog::debug("Open loop open gui");
         on_loop_closure_gui_open();
+        // Loop closure draws only the edge's two scans; picking would still hit every visible session.
+        measure_tool.open = false;
+    }
+
+    measure_tool.gui(
+        (gui_xz_intersection || gui_yz_intersection || gui_xy_intersection)
+            ? "Intersection active: only points inside the intersection are picked"
+            : "");
+    for (const auto& label : measure_tool.labels())
+    {
+        const Eigen::Vector3f p = label.position.cast<float>();
+        addLabel(Vector3{ p.x(), p.y(), p.z() }, label.text, label.color);
     }
     if (is_loop_closure_gui)
     {
@@ -4384,6 +4453,13 @@ void mouse(int glut_button, int state, int x, int y)
             {
                 setNewRotationCenterToClosestTrajectoryPoint(sessions, x, y);
             }
+        }
+
+        // A press on a gizmo moves the session, it doesn't place a point.
+        if (glut_button == GLUT_LEFT_BUTTON && measure_tool.isPicking() && !io.KeyCtrl && !io.KeyShift &&
+            !(state == GLUT_DOWN && ImGuizmo::IsOver()))
+        {
+            measure_tool.onLeftButton(state == GLUT_DOWN, x, y, pickSessionPoint);
         }
 
         if (state == GLUT_DOWN)

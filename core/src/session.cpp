@@ -515,7 +515,7 @@ void Session::fill_session_from_worker_data(
     {
         WorkerData wd;
         std::vector<Point3Di> intermediate_points;
-        if (!load_vector_data(worker_data[i].intermediate_points_cache_file_name.string(), intermediate_points))
+        if (!load_intermediate_points(worker_data[i], intermediate_points))
         {
             std::cout << "problem with load_vector_data '" << worker_data[i].intermediate_points_cache_file_name.string() << "'"
                       << std::endl;

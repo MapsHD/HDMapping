@@ -2471,7 +2471,7 @@ static bool compute_step_2_impl(
             // = worker_data[i].load_points(worker_data[i].intermediate_points_cache_file_name);
 
             spdlog::stopwatch stopwatch_worker_load_vector_data;
-            load_vector_data(worker_data[i].intermediate_points_cache_file_name.string(), intermediate_points);
+            load_intermediate_points(worker_data[i], intermediate_points);
             const double elapsed_seconds_load_vector_data = stopwatch_worker_load_vector_data.elapsed().count();
 
             if (pause)
@@ -2789,7 +2789,7 @@ void Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams
     for (int i = 0; i < worker_data.size(); i++)
     {
         std::vector<Point3Di> intermediate_points;
-        if (!load_vector_data(worker_data[i].intermediate_points_cache_file_name.string(), intermediate_points))
+        if (!load_intermediate_points(worker_data[i], intermediate_points))
             spdlog::warn("problem with load_vector_data file '{}'", worker_data[i].intermediate_points_cache_file_name.string());
 
         for (int j = 0; j < intermediate_points.size(); j++)
@@ -3165,7 +3165,7 @@ void Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParam
     for (int i = 0; i < worker_data.size(); i++)
     {
         std::vector<Point3Di> intermediate_points;
-        if (!load_vector_data(worker_data[i].intermediate_points_cache_file_name.string(), intermediate_points))
+        if (!load_intermediate_points(worker_data[i], intermediate_points))
             spdlog::warn("problem with load_vector_data for file '{}'", worker_data[i].intermediate_points_cache_file_name.string());
 
         for (int j = 0; j < intermediate_points.size(); j++)

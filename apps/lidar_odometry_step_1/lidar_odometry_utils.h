@@ -325,6 +325,16 @@ inline VQFParams buildVQFParams(const LidarOdometryParams& p)
 // this function reduces number of points by preserving only first point for each bucket {bucket_x, bucket_y, bucket_z}
 std::vector<Point3Di> decimate(const std::vector<Point3Di>& points, double bucket_x, double bucket_y, double bucket_z);
 
+/**
+ * @brief Which points decimate() keeps.
+ * @param points points to decimate
+ * @param bucket_x bucket size along x
+ * @param bucket_y bucket size along y
+ * @param bucket_z bucket size along z
+ * @return indices into @p points of the kept points, in the order decimate() returns them
+ */
+std::vector<uint32_t> decimate_indices(const std::vector<Point3Di>& points, double bucket_x, double bucket_y, double bucket_z);
+
 // this function updates each bucket (mean value, covariance) in regular grid decomposition
 void update_rgd(
     const NDT::GridParameters& rgd_params,

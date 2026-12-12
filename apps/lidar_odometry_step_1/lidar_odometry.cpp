@@ -15,11 +15,13 @@
 #endif
 
 #include <functional>
+#include <numeric>
 
 namespace fs = std::filesystem;
 
 // One metadata lookup per completed cache file, never per point or per rendered frame.
-static bool save_cache_data(LidarOdometryParams& params, const std::string& path, const std::vector<Point3Di>& points)
+template<typename T>
+static bool save_cache_data(LidarOdometryParams& params, const std::string& path, const std::vector<T>& points)
 {
     const auto start = RunReport::Clock::now();
     if (!save_vector_data(path, points))
@@ -33,7 +35,7 @@ static bool save_cache_data(LidarOdometryParams& params, const std::string& path
             path,
             std::chrono::duration<double>(RunReport::Clock::now() - start).count(),
             fs::path(path).filename().string().starts_with("session_chunk_") ? "export" : "initial",
-            points.size() * (std::is_trivially_copyable_v<Point3Di> ? sizeof(Point3Di) : sizeof(Point3DiDisk)));
+            points.size() * (std::is_trivially_copyable_v<T> ? sizeof(T) : sizeof(Point3DiDisk)));
     return true;
 }
 
@@ -794,10 +796,16 @@ bool compute_step_1(
             if (nodes[i].segment >= 0)
                 params.stationary_segments[nodes[i].segment].worker_indices.push_back(static_cast<int>(worker_data.size()) - 1);
 
-            std::vector<Point3Di> intermediate_points;
+            // the points the odometry works on, stored as indices into the original points instead of a second copy
+            std::vector<uint32_t> intermediate_points;
 
             if (params.decimation > 0.0 && points.size() > 1000)
-                intermediate_points = decimate(points, params.decimation, params.decimation, params.decimation);
+                intermediate_points = decimate_indices(points, params.decimation, params.decimation, params.decimation);
+            if (intermediate_points.empty()) // ensure we always have intermediate points
+            {
+                intermediate_points.resize(points.size());
+                std::iota(intermediate_points.begin(), intermediate_points.end(), 0u);
+            }
 
             std::string original_points_cache_filename = "original_points_" + std::to_string(worker_data.size()) + ".cache";
             wd.original_points_cache_file_name = wdp_cache / original_points_cache_filename;
@@ -812,16 +820,8 @@ bool compute_step_1(
             std::string intermediate_points_cache_filename = "intermediate_points_" + std::to_string(worker_data.size()) + ".cache";
             wd.intermediate_points_cache_file_name = wdp_cache / intermediate_points_cache_filename;
 
-            if (intermediate_points.size() > 0)
-            {
-                if (!save_cache_data(params, wd.intermediate_points_cache_file_name.string(), intermediate_points))
-                    return false;
-            }
-            else // ensure we always have intermediate points
-            {
-                if (!save_cache_data(params, wd.intermediate_points_cache_file_name.string(), points))
-                    return false;
-            }
+            if (!save_cache_data(params, wd.intermediate_points_cache_file_name.string(), intermediate_points))
+                return false;
         }
 
         if (pause)

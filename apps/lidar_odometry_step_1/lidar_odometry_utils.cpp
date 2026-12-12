@@ -14,10 +14,10 @@
 
 namespace fs = std::filesystem;
 
-std::vector<Point3Di> decimate(const std::vector<Point3Di>& points, double bucket_x, double bucket_y, double bucket_z)
+std::vector<uint32_t> decimate_indices(const std::vector<Point3Di>& points, double bucket_x, double bucket_y, double bucket_z)
 {
     Eigen::Vector3d b(bucket_x, bucket_y, bucket_z);
-    std::vector<Point3Di> out;
+    std::vector<uint32_t> out;
 
     std::vector<PointCloud::PointBucketIndexPair> ip;
     ip.resize(points.size());
@@ -37,12 +37,22 @@ std::vector<Point3Di> decimate(const std::vector<Point3Di>& points, double bucke
         });
 
     if (ip.size() != 0)
-        out.emplace_back(points[ip[0].index_of_point]);
+        out.emplace_back(ip[0].index_of_point);
 
     for (int i = 1; i < ip.size(); i++)
         if (ip[i - 1].index_of_bucket != ip[i].index_of_bucket)
-            out.emplace_back(points[ip[i].index_of_point]);
+            out.emplace_back(ip[i].index_of_point);
 
+    return out;
+}
+
+std::vector<Point3Di> decimate(const std::vector<Point3Di>& points, double bucket_x, double bucket_y, double bucket_z)
+{
+    const std::vector<uint32_t> indices = decimate_indices(points, bucket_x, bucket_y, bucket_z);
+    std::vector<Point3Di> out;
+    out.reserve(indices.size());
+    for (const uint32_t index : indices)
+        out.emplace_back(points[index]);
     return out;
 }
 

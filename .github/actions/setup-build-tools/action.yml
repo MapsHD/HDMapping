@@ -1,0 +1,18 @@
+name: Set up build tools
+description: >
+  Installs CMake 4.0.0 on Linux. Windows uses the CMake that comes with the runner image, and macOS jobs install CMake
+  with Homebrew. Prints the CMake version the following steps will use.
+
+runs:
+  using: composite
+  steps:
+    - name: Install CMake 4.0 (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        wget -O "$RUNNER_TEMP/cmake.sh" https://github.com/Kitware/CMake/releases/download/v4.0.0/cmake-4.0.0-linux-x86_64.sh
+        sudo sh "$RUNNER_TEMP/cmake.sh" --skip-license --prefix=/usr/local
+
+    - name: Show CMake version
+      shell: bash
+      run: cmake --version

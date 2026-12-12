@@ -1,0 +1,94 @@
+name: Package
+
+on:
+  workflow_call:
+
+jobs:
+  package:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      # Full history: the version in the package names comes from git describe
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set version
+        shell: bash
+        run: echo "VERSION=$(git describe --tags --always)" >> "$GITHUB_ENV"
+
+      # Uploaded by the job for the same system in build.yml
+      - name: Download build output
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output-${{ runner.os }}
+
+      - name: Extract build output
+        shell: bash
+        run: |
+          tar -xf build-output.tar
+          rm build-output.tar
+
+      - name: Deploy mandeye package (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: deploy_mandeye.bat "${{ github.workspace }}\deploy\mandeye"
+
+      - name: Upload mandeye folder as artifact (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mandeye-windows-${{ env.VERSION }}
+          path: ${{ github.workspace }}/deploy/mandeye/
+
+      - name: Attach to GitHub release (Windows)
+        if: runner.os == 'Windows' && github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ github.workspace }}/deploy/*.zip
+
+      - name: Test macOS dependency relocation
+        if: runner.os == 'macOS'
+        run: bash macos_bundle_toolkit/test_dir_bundle.sh
+
+      # The binaries link against these Homebrew libraries; the bundle copies them in. create-dmg makes the DMG.
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install opencv tbb create-dmg
+
+      - name: List built binaries (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          echo "Built binaries:"
+          find build/bin -type f -perm +111 2>/dev/null || true
+          ls -lh build/bin/
+
+      - name: Create App Bundle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./macos_bundle_toolkit/create_dir_bundle.sh
+          test -x build/HDMapping/bin/mandeye_mission_recorder_calibration
+
+      - name: Create DMG Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./macos_bundle_toolkit/create_dir_bundle_dmg.sh
+          mv build/HDMapping.dmg "build/HDMapping-${VERSION}.dmg"
+
+      - name: Upload DMG Artifact (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hdmapping-macos-dmg-${{ env.VERSION }}
+          path: ${{ github.workspace }}/build/HDMapping-${{ env.VERSION }}.dmg
+          retention-days: 90
+          compression-level: 0

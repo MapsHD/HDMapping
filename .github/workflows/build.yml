@@ -74,6 +74,8 @@ jobs:
       # package.yml makes the Windows zip and the macOS DMG from these files instead of building again.
       # tar keeps the executable bits and symlinks that upload-artifact drops.
       # On Windows the binaries are in build/bin/<config>, where deploy_mandeye.bat looks, and proj.db goes into the zip.
+      # On macOS the shared libraries built from 3rdparty/ (e.g. LASzip) stay where the binaries' rpaths point, inside
+      # the build tree; package.yml checks out to the same path, so the bundle script finds them there.
       - name: Archive build output for packaging
         if: matrix.package
         shell: bash
@@ -82,6 +84,12 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             files+=(build/3rd_binary/PROJ/install_proj/share/proj/proj.db)
           fi
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            while IFS= read -r dylib; do
+              files+=("$dylib")
+            done < <(find build -name '*.dylib' -not -path 'build/bin/*')
+          fi
+          printf '%s\n' "${files[@]}"
           tar -cf build-output.tar "${files[@]}"
 
       - name: Upload build output for packaging

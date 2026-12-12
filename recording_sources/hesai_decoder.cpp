@@ -13,6 +13,31 @@
 namespace fs = std::filesystem;
 using namespace hesai::lidar;
 
+namespace
+{
+    /**
+     * @brief Finds the strongest return among the returns a Hesai return mode sends for each firing.
+     * @param return_mode The return mode byte of the packet tail.
+     * @return The 1-based position of the strongest return (the SDK's echo_mode_filter); 0 when the mode sends one
+     * return per firing or none of its returns is the strongest, so nothing is filtered.
+     */
+    uint8_t strongestEchoIndex(uint16_t return_mode)
+    {
+        switch (return_mode)
+        {
+        case 0x39: // last, strongest
+        case 0x3c: // first, strongest
+            return 2;
+        case 0x3d: // first, last, strongest
+            return 3;
+        case 0x3e: // strongest, second strongest
+            return 1;
+        default: // single return; 0x3a first + second and 0x3b first + last carry no strongest return
+            return 0;
+        }
+    }
+} // namespace
+
 struct HesaiDecoder::Impl
 {
     fs::path correction;
@@ -103,7 +128,11 @@ struct HesaiDecoder::Impl
         if (frame.packet_num == packet_index)
             return; // the packet carried no points (e.g. an IMU-only packet)
         if (decode_points)
+        {
+            // Of a multi-return firing only the strongest return is kept; the mode is known once a packet is decoded.
+            frame.fParam.echo_mode_filter = strongestEchoIndex(frame.return_mode);
             parser.ComputeXYZI(frame, packet_index);
+        }
         ++packet_index;
     }
 };

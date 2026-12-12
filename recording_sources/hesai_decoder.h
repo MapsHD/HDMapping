@@ -16,10 +16,11 @@
  * thread. Every instance has its own parser, so several decode in parallel.
  *
  * Follows the SDK driver's packet loop: frames are split where the lidar starts a new rotation, the "no return" slots
- * the SDK emits at the origin are dropped, and the last (partial) frame comes out on finish(), so every point of the
- * input is kept. Points are in metres in the lidar frame with absolute timestamps in seconds on the lidar clock; IMU
- * samples carried in the point packets come out with acceleration in g and angular velocity in rad/s, as
- * mandeye_controller's Hesai client stores them.
+ * the SDK emits at the origin are dropped, and the last (partial) frame comes out on finish(), so no frame of the
+ * input is lost. In a multi-return mode only the strongest return of each firing is kept; a mode without one (first +
+ * last, first + second) keeps all its returns. Points are in metres in the lidar frame with absolute timestamps in
+ * seconds on the lidar clock; IMU samples carried in the point packets come out with acceleration in g and angular
+ * velocity in rad/s, as mandeye_controller's Hesai client stores them.
  */
 class HesaiDecoder
 {

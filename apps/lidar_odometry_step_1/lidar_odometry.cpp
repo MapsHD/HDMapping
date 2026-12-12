@@ -34,7 +34,7 @@ static bool save_cache_data(LidarOdometryParams& params, const std::string& path
         return params.run_report->cacheFile(
             path,
             std::chrono::duration<double>(RunReport::Clock::now() - start).count(),
-            fs::path(path).filename().string().starts_with("session_chunk_") ? "export" : "initial",
+            "initial",
             points.size() * (std::is_trivially_copyable_v<T> ? sizeof(T) : sizeof(Point3DiDisk)));
     return true;
 }
@@ -906,55 +906,39 @@ static bool write_result_files(
     int pose_offset = 0;
     std::vector<int> point_sizes_per_chunk;
 
-    std::vector<Point3Di> original_points_to_save;
     int original_points_to_save_counter = 0;
     std::vector<int> scan_of_worker(worker_data.size(), -1); // the scan_lio_N each node went into
+    // per scan, the nodes it is made of and the index of each node's first pose in the scan's trajectory
+    std::vector<std::vector<std::pair<int, int>>> nodes_of_scan(1);
 
-    // closes the scan being collected: its points go to a cache file, its trajectory to worker_data_concatenated
-    const auto flush_scan = [&]() -> bool
+    // closes the scan being collected: its trajectory goes to worker_data_concatenated, its points are read from the
+    // nodes' cache files when the scan is written
+    const auto flush_scan = [&]()
     {
-        std::filesystem::path path = params.working_directory_cache;
-        // path /= "cache";
-        std::string fn = "session_chunk_" + std::to_string(original_points_to_save_counter) + ".cache";
-        path /= fn;
-        wd.original_points_to_save_cache_file_name = path;
-
-        std::cout << "original_points_to_save_cache_file_name " << path.string() << std::endl;
-
-        if (!save_cache_data(params, wd.original_points_to_save_cache_file_name.string(), original_points_to_save))
-        {
-            std::cout << "problem with save_vector_data for file '" << wd.original_points_to_save_cache_file_name.string() << "'"
-                      << std::endl;
-            std::cout << __FILE__ << " " << __LINE__ << std::endl;
-            return false;
-        }
-
         original_points_to_save_counter++;
 
         worker_data_concatenated.push_back(wd);
+        nodes_of_scan.emplace_back();
         wd.intermediate_trajectory.clear();
         wd.intermediate_trajectory_timestamps.clear();
-        original_points_to_save.clear();
         wd.imu_om_fi_ka.clear();
 
         counter = 0;
         pose_offset = 0;
-        return true;
     };
 
     for (int i = 0; i < worker_data.size(); i++)
     {
         // a stretch at rest is a scan of its own, so steps 2 and 3 move it as one rigid body
-        if (worker_data[i].stationary && counter > 0 && !flush_scan())
-            return false;
+        if (worker_data[i].stationary && counter > 0)
+            flush_scan();
 
-        std::vector<Point3Di> original_points; // = worker_data[i].load_points(worker_data[i].original_points_cache_file_name);
-        if (!load_vector_data(worker_data[i].original_points_cache_file_name.string(), original_points))
+        size_t point_count = 0;
+        if (!vector_data_size<Point3Di>(worker_data[i].original_points_cache_file_name.string(), point_count))
         {
             if (params.run_report)
                 params.run_report->fail("Cannot read export cache");
-            std::cout << "problem with load_vector_data file '" << worker_data[i].original_points_cache_file_name.string() << "'"
-                      << std::endl;
+            std::cout << "problem with reading file '" << worker_data[i].original_points_cache_file_name.string() << "'" << std::endl;
             return false;
         }
 
@@ -962,22 +946,8 @@ static bool write_result_files(
         {
             std::cout << "processing worker_data " << (i + 1) << "/" << static_cast<int>(worker_data.size()) << " \n";
         }
-        auto tmp_data = original_points;
-        point_sizes_per_chunk.push_back(tmp_data.size());
-        /*// filter data
-        std::vector<Point3Di> filtered_local_point_cloud;
-        for (auto &t : tmp_data)
-        {
-            auto pp = worker_data[i].intermediate_trajectory[t.index_pose].inverse() * t.point;
-            if(pp.norm() > threshould_output_filter){
-                filtered_local_point_cloud.push_back(t);
-            }
-        }
-        tmp_data = filtered_local_point_cloud;*/
-        for (auto& t : tmp_data)
-        {
-            t.index_pose += pose_offset;
-        }
+        point_sizes_per_chunk.push_back(point_count);
+        nodes_of_scan.back().emplace_back(i, pose_offset);
 
         wd.intermediate_trajectory.insert(
             std::end(wd.intermediate_trajectory),
@@ -989,19 +959,17 @@ static bool write_result_files(
             std::begin(worker_data[i].intermediate_trajectory_timestamps),
             std::end(worker_data[i].intermediate_trajectory_timestamps));
 
-        original_points_to_save.insert(std::end(original_points_to_save), std::begin(tmp_data), std::end(tmp_data));
-
         wd.imu_om_fi_ka.insert(std::end(wd.imu_om_fi_ka), std::begin(worker_data[i].imu_om_fi_ka), std::end(worker_data[i].imu_om_fi_ka));
         pose_offset += worker_data[i].intermediate_trajectory.size();
 
         scan_of_worker[i] = original_points_to_save_counter;
         counter++;
-        if ((counter > 50 || worker_data[i].stationary) && !flush_scan())
-            return false;
+        if (counter > 50 || worker_data[i].stationary)
+            flush_scan();
     }
 
-    if (counter > params.min_counter_concatenated_trajectory_nodes && !flush_scan())
-        return false;
+    if (counter > params.min_counter_concatenated_trajectory_nodes)
+        flush_scan();
 
     fs::path point_sizes_path = outwd / "point_sizes_per_chunk.json";
     nlohmann::json j_point_sizes = point_sizes_per_chunk;
@@ -1078,15 +1046,21 @@ static bool write_result_files(
         std::vector<double> timestamps;
         std::vector<std::array<uint8_t, 3>> colors;
 
-        std::vector<Point3Di> original_points_to_save; // = worker_data[i].load_points(worker_data[i].original_points_cache_file_name);
-        if (!load_vector_data(worker_data_concatenated[i].original_points_to_save_cache_file_name.string(), original_points_to_save))
+        std::vector<Point3Di> original_points_to_save;
+        for (const auto& [node, first_pose] : nodes_of_scan[i])
         {
-            if (params.run_report)
-                params.run_report->fail("Cannot read export cache");
-            std::cout << "problem with load_vector_data file '"
-                      << worker_data_concatenated[i].original_points_to_save_cache_file_name.string() << "'" << std::endl;
-            std::cout << __FILE__ << " " << __LINE__ << std::endl;
-            return false;
+            std::vector<Point3Di> original_points;
+            if (!load_vector_data(worker_data[node].original_points_cache_file_name.string(), original_points))
+            {
+                if (params.run_report)
+                    params.run_report->fail("Cannot read export cache");
+                std::cout << "problem with load_vector_data file '" << worker_data[node].original_points_cache_file_name.string() << "'"
+                          << std::endl;
+                return false;
+            }
+            for (auto& point : original_points)
+                point.index_pose += first_pose;
+            original_points_to_save.insert(original_points_to_save.end(), original_points.begin(), original_points.end());
         }
 
         points_to_vector(

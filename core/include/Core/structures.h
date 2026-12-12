@@ -224,6 +224,26 @@ bool load_vector_data(const std::string& file_name, std::vector<T>& out)
     }
 }
 
+/**
+ * @brief Number of elements in a file written by save_vector_data(), without reading them.
+ * @param file_name file to look at
+ * @param count the number of elements, set on success
+ * @return false when the file cannot be read or its size is not a whole number of elements
+ */
+template<typename T>
+bool vector_data_size(const std::string& file_name, size_t& count)
+{
+    static_assert(std::is_trivially_copyable_v<T> || std::is_same_v<T, Point3Di>, "Binary loading only supported for POD or Point3Di");
+
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(file_name, error);
+    const size_t element_size = std::is_trivially_copyable_v<T> ? sizeof(T) : sizeof(Point3DiDisk);
+    if (error || size % element_size != 0)
+        return false;
+    count = static_cast<size_t>(size / element_size);
+    return true;
+}
+
 struct LaserBeam
 {
     Eigen::Vector3d position;

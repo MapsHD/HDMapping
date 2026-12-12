@@ -334,6 +334,8 @@ struct AppState
     bool maskTexValid = false;
     bool calibLoaded = false;
     int imgW = 4656, imgH = 3496; //!< overwritten from the first scanned image by loadImages()
+    bool imgSizeKnown = false; //!< imgW/imgH were read from an image rather than left at their defaults
+    bool calibSizeKnown = false; //!< the calibration file gave the resolution it was made at (kept in K.width/height)
 
     //! loaded camera images: timestamp → resized BGR Mat
     std::map<int64_t, std::string> imagesFilenamesInTime;
@@ -604,6 +606,37 @@ static void selectImageNearest(AppState& s, int64_t imageTs)
     s.intensityProjNeedsUpdate = true;
 }
 
+/**
+ * @brief Rescales the calibration to the size of the images on disk when it was made at another resolution (e.g. a
+ * calibration of the full-size frames used with a downscaled export). Until both sizes are known nothing changes; a
+ * calibration without a size is taken to match the images.
+ * @param s Viewer state; K, roi and status are updated.
+ * @param roiInCalibPixels True scales the ROI along: it is in the calibration's pixels (read from the calibration
+ * file, or set while the images had that size). False leaves it: it is already in the pixels of the images.
+ */
+static void fitCalibrationToImages(AppState& s, bool roiInCalibPixels)
+{
+    if (s.calibSizeKnown && !s.imgSizeKnown)
+        return;
+    if (s.calibSizeKnown && (s.K.width != s.imgW || s.K.height != s.imgH))
+    {
+        // scaleIntrinsics takes one factor, so the width ratio is it; the height ratio only detects a changed aspect.
+        const float sx = static_cast<float>(s.imgW) / static_cast<float>(s.K.width);
+        const float sy = static_cast<float>(s.imgH) / static_cast<float>(s.K.height);
+        char note[192];
+        std::snprintf(
+            note, sizeof(note), "; calibration %dx%d scaled %.4fx to the %dx%d images", s.K.width, s.K.height, sx, s.imgW, s.imgH);
+        s.K = scaleIntrinsics(s.K, sx);
+        if (roiInCalibPixels)
+            s.roi = scaleRoi(s.roi, sx);
+        s.status += note;
+        if (std::abs(sx - sy) > 0.01f * sx)
+            s.status += " (WARNING: aspect ratio differs, the calibration does not fit these images)";
+    }
+    s.K.width = s.imgW;
+    s.K.height = s.imgH;
+}
+
 //! Index every camera frame in the camera directory by timestamp. Also picks up
 //! the image dimensions -- read by the ROI default, the frustums and COLMAP's
 //! cameras.txt.
@@ -633,12 +666,12 @@ static void loadImages(AppState& s)
         {
             s.imgW = probe.cols;
             s.imgH = probe.rows;
+            s.imgSizeKnown = true;
         }
     }
 
-    s.K.width = s.imgW;
-    s.K.height = s.imgH;
     s.status = "Images loaded: " + std::to_string(loaded) + " from " + camDir.string();
+    fitCalibrationToImages(s, true);
 }
 
 //! Parse session_poses.mrp → map from chunk stem (e.g. "scan_lio_0") to Affine3f.
@@ -1441,6 +1474,10 @@ static void loadCalib(AppState& s)
         s.K.fy = ji.value("fy", s.K.fy);
         s.K.cx = ji.value("cx", s.K.cx);
         s.K.cy = ji.value("cy", s.K.cy);
+        // The resolution the calibration was made at; 0 (not in the file) means "that of the images".
+        s.K.width = ji.value("width", 0);
+        s.K.height = ji.value("height", 0);
+        s.calibSizeKnown = s.K.width > 0 && s.K.height > 0;
         // Pinhole: the rational distortion model (also what the ROS export
         // rectifies with). Mei reuses k1/k2/k3 and p1/p2 as its own plain
         // polynomial and adds xi, leaving k4/k5/k6 unused; Fisheye reads
@@ -1490,6 +1527,7 @@ static void loadCalib(AppState& s)
     }
     s.calibLoaded = true;
     s.status = "Calibration loaded";
+    fitCalibrationToImages(s, j.contains("roi"));
 }
 
 //! Rebuilds what is derived from s.mask: the rejected-pixel share the UI

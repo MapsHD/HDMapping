@@ -53,7 +53,7 @@ add_custom_command(TARGET multi_view_tls_registration_step_2 POST_BUILD
 
 target_compile_definitions(multi_view_tls_registration_step_2 PRIVATE
     -DWITH_GUI=1
-    -DFBOW_VOCABULARY_PATH="${FBOW_VOCAB_SRC}")
+    -DFBOW_VOCABULARY_PATH="vocabularies/orb_mur.fbow")
 
 target_include_directories(
           multi_view_tls_registration_step_2

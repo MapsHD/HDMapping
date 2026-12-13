@@ -466,8 +466,9 @@ void ScanRenderer::drawCachedWithTransform(
     rlSetUniform(locYzOn_, &yzOnInt, RL_SHADER_UNIFORM_INT, 1);
     rlSetUniform(locXyOn_, &xyOnInt, RL_SHADER_UNIFORM_INT, 1);
     rlSetUniform(locIntersectionWidth_, &intersectionWidth, RL_SHADER_UNIFORM_FLOAT, 1);
-    int clipOff = 0;
-    rlSetUniform(locClipPlaneCount_, &clipOff, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(locClipPlaneCount_, &clipPlaneCount_, RL_SHADER_UNIFORM_INT, 1);
+    if (clipPlaneCount_ > 0)
+        rlSetUniform(locClipPlanes_, clipPlanes_, RL_SHADER_UNIFORM_VEC4, clipPlaneCount_);
 
     for (const auto& part : gpu.parts)
     {

@@ -218,6 +218,7 @@ public:
     // xzIntersection/yzIntersection/xyIntersection/intersectionWidth: same cross-section slab
     // filter draw() applies (see its own doc comment); off by default, so a caller that doesn't
     // pass these draws every point regardless of the current global setting.
+    // The clip planes from setClipPlanes() apply here as in draw().
     void drawCachedWithTransform(
         size_t index,
         const Eigen::Affine3d& extraTransform,

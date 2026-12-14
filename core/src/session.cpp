@@ -507,22 +507,29 @@ bool Session::save(
     return true;
 }
 
-void Session::fill_session_from_worker_data(
-    const std::vector<WorkerData>& worker_data, bool save_selected, bool filter_on_export, bool apply_pose, double threshould_output_filter)
+bool Session::fill_session_from_worker_data(
+    const std::vector<WorkerData>& worker_data,
+    bool save_selected,
+    bool filter_on_export,
+    bool apply_pose,
+    double threshould_output_filter,
+    std::string& error)
 {
     this->point_clouds_container.point_clouds.clear(); // clear whatever was there
     for (int i = 0; i < worker_data.size(); i++)
     {
         WorkerData wd;
-        std::vector<Point3Di> intermediate_points;
-        if (!load_intermediate_points(worker_data[i], intermediate_points))
-        {
-            std::cout << "problem with load_vector_data '" << worker_data[i].intermediate_points_cache_file_name.string() << "'"
-                      << std::endl;
-        }
-
         if (!save_selected || worker_data[i].show)
         {
+            std::vector<Point3Di> intermediate_points;
+            if (!load_intermediate_points(worker_data[i], intermediate_points))
+            {
+                error = intermediate_points_error(worker_data[i]);
+                std::cout << error << std::endl;
+                this->point_clouds_container.point_clouds.clear(); // no partial export
+                return false;
+            }
+
             PointCloud pc;
             for (const auto& p : intermediate_points)
             {
@@ -545,4 +552,5 @@ void Session::fill_session_from_worker_data(
             this->point_clouds_container.point_clouds.push_back(pc);
         }
     }
+    return true;
 }

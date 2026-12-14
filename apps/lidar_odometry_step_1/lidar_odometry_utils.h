@@ -708,5 +708,7 @@ namespace MLvxCalib
     int GetImuIdToUse(const std::unordered_map<int, std::string>& idToSn, const std::string& snToUse);
 } // namespace MLvxCalib
 
-void Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params);
-void Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params);
+//! One consistency iteration; false with @p error set when a node cache file cannot be read (trajectory not changed).
+bool Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params, std::string& error);
+//! As Consistency, with multiple Gaussians per bucket.
+bool Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params, std::string& error);

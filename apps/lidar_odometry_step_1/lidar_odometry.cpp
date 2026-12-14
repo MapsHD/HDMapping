@@ -869,10 +869,18 @@ bool compute_step_1(
     return true;
 }
 
-void run_consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params)
+bool run_consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params, std::string& error)
 {
     RunReport::Scope timing(params.run_report.get(), RunReport::Stage::Consistency);
     std::cout << "Point cloud consistency and trajectory smoothness START" << std::endl;
+    // a failure in a later iteration must not leave the trajectory of the earlier ones
+    std::vector<std::vector<Eigen::Affine3d>> trajectory_before(worker_data.size());
+    std::vector<std::vector<Eigen::Affine3d>> motion_model_before(worker_data.size());
+    for (size_t ii = 0; ii < worker_data.size(); ii++)
+    {
+        trajectory_before[ii] = worker_data[ii].intermediate_trajectory;
+        motion_model_before[ii] = worker_data[ii].intermediate_trajectory_motion_model;
+    }
     for (int i = 0; i < params.num_constistency_iter; i++)
     {
         std::cout << "Iteration " << i + 1 << " of " << params.num_constistency_iter << std::endl;
@@ -880,19 +888,33 @@ void run_consistency(std::vector<WorkerData>& worker_data, const LidarOdometryPa
         {
             worker_data[ii].intermediate_trajectory_motion_model = worker_data[ii].intermediate_trajectory;
         }
-        if (!params.use_mutliple_gaussian)
+        const bool success =
+            !params.use_mutliple_gaussian ? Consistency(worker_data, params, error) : Consistency2(worker_data, params, error);
+        if (!success)
         {
-            Consistency(worker_data, params);
-        }
-        else
-        {
-            Consistency2(worker_data, params);
+            for (size_t ii = 0; ii < worker_data.size(); ii++)
+            {
+                worker_data[ii].intermediate_trajectory = std::move(trajectory_before[ii]);
+                worker_data[ii].intermediate_trajectory_motion_model = std::move(motion_model_before[ii]);
+            }
+            spdlog::error("{}; trajectory left as before consistency", error);
+            timing.finish();
+            if (params.run_report)
+            {
+                // results saved later are still valid (trajectory restored), so partial_failure, not failed
+                params.run_report->fail(error);
+                params.run_report->finishOperation();
+                if (!params.run_report->updateReports())
+                    std::cerr << "Could not update results report after failed consistency\n";
+            }
+            return false;
         }
     }
     std::cout << "Point cloud consistency and trajectory smoothness FINISHED" << std::endl;
     timing.finish();
     if (params.run_report)
         params.run_report->finishOperation();
+    return true;
 }
 
 static bool write_result_files(
@@ -936,7 +958,8 @@ static bool write_result_files(
             flush_scan();
 
         size_t point_count = 0;
-        if (!vector_data_size<Point3Di>(worker_data[i].original_points_cache_file_name.string(), point_count))
+        if (!vector_data_size<Point3Di>(worker_data[i].original_points_cache_file_name.string(), point_count) ||
+            (worker_data[i].original_points_count != 0 && point_count != worker_data[i].original_points_count))
         {
             if (params.run_report)
                 params.run_report->fail("Cannot read export cache");
@@ -1052,7 +1075,8 @@ static bool write_result_files(
         for (const auto& [node, first_pose] : nodes_of_scan[i])
         {
             std::vector<Point3Di> original_points;
-            if (!load_vector_data(worker_data[node].original_points_cache_file_name.string(), original_points))
+            if (!load_vector_data(worker_data[node].original_points_cache_file_name.string(), original_points) ||
+                (worker_data[node].original_points_count != 0 && original_points.size() != worker_data[node].original_points_count))
             {
                 if (params.run_report)
                     params.run_report->fail("Cannot read export cache");

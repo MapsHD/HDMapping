@@ -27,7 +27,9 @@ PYBIND11_MODULE(core_py, m)
     py::class_<WorkerData>(m, "WorkerData")
         .def(py::init<>())
         .def_readwrite("intermediate_points_cache_file_name", &WorkerData::intermediate_points_cache_file_name)
+        .def_readwrite("intermediate_points_count", &WorkerData::intermediate_points_count)
         .def_readwrite("original_points_cache_file_name", &WorkerData::original_points_cache_file_name)
+        .def_readwrite("original_points_count", &WorkerData::original_points_count)
         .def_readwrite("original_points_to_save_cache_file_name", &WorkerData::original_points_to_save_cache_file_name)
         .def_readwrite("intermediate_trajectory", &WorkerData::intermediate_trajectory)
         .def_readwrite("intermediate_trajectory_motion_model", &WorkerData::intermediate_trajectory_motion_model)
@@ -40,7 +42,20 @@ PYBIND11_MODULE(core_py, m)
         .def(py::init<>())
         .def("load", &Session::load)
         .def("save", &Session::save)
-        .def("fill_session_from_worker_data", &Session::fill_session_from_worker_data);
+        .def(
+            "fill_session_from_worker_data",
+            [](Session& session,
+               const std::vector<WorkerData>& worker_data,
+               bool save_selected,
+               bool filter_on_export,
+               bool apply_pose,
+               double threshould_output_filter)
+            {
+                std::string error;
+                if (!session.fill_session_from_worker_data(
+                        worker_data, save_selected, filter_on_export, apply_pose, threshould_output_filter, error))
+                    throw std::runtime_error(error);
+            });
 
     // Bind save_all_to_las
     m.def(

@@ -2771,7 +2771,7 @@ static void fix_stationary_poses(const std::vector<WorkerData>& worker_data, Eig
     }
 }
 
-void Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params)
+bool Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params, std::string& error)
 {
     std::vector<Eigen::Affine3d> trajectory;
     std::vector<Eigen::Affine3d> trajectory_motion_model;
@@ -2798,7 +2798,10 @@ void Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams
     {
         std::vector<Point3Di> intermediate_points;
         if (!load_intermediate_points(worker_data[i], intermediate_points))
-            spdlog::warn("problem with load_vector_data file '{}'", worker_data[i].intermediate_points_cache_file_name.string());
+        {
+            error = intermediate_points_error(worker_data[i]);
+            return false;
+        }
 
         for (int j = 0; j < intermediate_points.size(); j++)
             all_points_local.push_back(intermediate_points[j]);
@@ -3143,9 +3146,10 @@ void Consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams
     for (int i = 0; i < indexes.size(); i++)
         if (!worker_data[indexes[i].first].stationary) // a stretch at rest keeps its pose
             worker_data[indexes[i].first].intermediate_trajectory[indexes[i].second] = trajectory[i];
+    return true;
 }
 
-void Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params)
+bool Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params, std::string& error)
 {
     // global_tmp.clear();
 
@@ -3174,7 +3178,10 @@ void Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParam
     {
         std::vector<Point3Di> intermediate_points;
         if (!load_intermediate_points(worker_data[i], intermediate_points))
-            spdlog::warn("problem with load_vector_data for file '{}'", worker_data[i].intermediate_points_cache_file_name.string());
+        {
+            error = intermediate_points_error(worker_data[i]);
+            return false;
+        }
 
         for (int j = 0; j < intermediate_points.size(); j++)
             all_points_local.push_back(intermediate_points[j]);
@@ -3676,4 +3683,5 @@ void Consistency2(std::vector<WorkerData>& worker_data, const LidarOdometryParam
     for (int i = 0; i < indexes.size(); i++)
         if (!worker_data[indexes[i].first].stationary) // a stretch at rest keeps its pose
             worker_data[indexes[i].first].intermediate_trajectory[indexes[i].second] = trajectory[i];
+    return true;
 }

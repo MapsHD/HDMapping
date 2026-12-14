@@ -815,6 +815,18 @@ void step2(const std::atomic<bool>& loPause)
     }
 }
 
+// A LAZ export that found a node cache file it cannot read: no file was written; tell the user and the run report.
+static void export_failed(const std::string& title, const std::string& error)
+{
+    if (params.run_report)
+    {
+        params.run_report->fail(error);
+        if (!params.run_report->updateReports())
+            std::cerr << "Could not update results report after failed export\n";
+    }
+    pfd::message(title, "File not written:\n" + error, pfd::choice::ok, pfd::icon::error).result();
+}
+
 void settings_gui()
 {
     if (ImGui::Begin("Settings", &is_settings_gui))
@@ -1331,8 +1343,16 @@ void settings_gui()
         {
             if (ImGui::Button("Point cloud consistency and trajectory smoothness"))
             {
-                run_consistency(worker_data, params);
-                trajectory_points_dirty = true;
+                std::string error;
+                if (run_consistency(worker_data, params, error))
+                    trajectory_points_dirty = true;
+                else
+                    pfd::message(
+                        "Point cloud consistency",
+                        "Consistency failed, trajectory not changed:\n" + error,
+                        pfd::choice::ok,
+                        pfd::icon::error)
+                        .result();
             }
             if (ImGui::IsItemHovered())
             {
@@ -1365,9 +1385,12 @@ void settings_gui()
 
                 if (output_file_name.size() > 0)
                 {
-                    session.fill_session_from_worker_data(worker_data, false, true, true, params.threshould_output_filter);
-                    // save_all_to_las(session, output_file_name, false);
-                    save_all_to_las(session, output_file_name, true, true);
+                    std::string error;
+                    if (session.fill_session_from_worker_data(worker_data, false, true, true, params.threshould_output_filter, error))
+                        // save_all_to_las(session, output_file_name, false);
+                        save_all_to_las(session, output_file_name, true, true);
+                    else
+                        export_failed("Save point clouds", error);
                 }
             }
         }
@@ -1639,8 +1662,11 @@ void settings_gui()
                     Eigen::Affine3d pose;
                     if (output_file_name.size() > 0)
                     {
-                        session.fill_session_from_worker_data(worker_data, true, false, false, params.threshould_output_filter);
-                        save_all_to_las(session, output_file_name, false, true);
+                        std::string error;
+                        if (session.fill_session_from_worker_data(worker_data, true, false, false, params.threshould_output_filter, error))
+                            save_all_to_las(session, output_file_name, false, true);
+                        else
+                            export_failed("Export selected scans", error);
                     }
                     // TODO: give value to pose even if output_file_name is wrong
 

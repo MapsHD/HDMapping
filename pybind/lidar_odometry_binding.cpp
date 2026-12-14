@@ -141,7 +141,17 @@ PYBIND11_MODULE(lidar_odometry_py, m)
     m.def("run_lidar_odometry", &run_lidar_odometry, py::arg("input_dir"), py::arg("params"), "Run lidar odometry with given parameters");
 
     // Bind run_consistency function
-    m.def("run_consistency", &run_consistency, py::arg("worker_data"), py::arg("params"), "Run trajectory consistency.");
+    m.def(
+        "run_consistency",
+        [](std::vector<WorkerData>& worker_data, const LidarOdometryParams& params)
+        {
+            std::string error;
+            if (!run_consistency(worker_data, params, error))
+                throw std::runtime_error(error);
+        },
+        py::arg("worker_data"),
+        py::arg("params"),
+        "Run trajectory consistency.");
 
     // Bind save_results_automatic function
     m.def(

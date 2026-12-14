@@ -412,8 +412,12 @@ struct WorkerData
 {
     //! Indices into original_points_cache_file_name; read it with load_intermediate_points().
     std::filesystem::path intermediate_points_cache_file_name;
+    //! Indices step 1 wrote to intermediate_points_cache_file_name; 0 when unknown (worker data built elsewhere).
+    size_t intermediate_points_count = 0;
     // std::vector<Point3Di> original_points_to_save;
     std::filesystem::path original_points_cache_file_name;
+    //! Points step 1 wrote to original_points_cache_file_name; 0 when unknown (worker data built elsewhere).
+    size_t original_points_count = 0;
     std::filesystem::path original_points_to_save_cache_file_name;
     std::vector<Eigen::Affine3d> intermediate_trajectory;
     std::vector<Eigen::Affine3d> intermediate_trajectory_motion_model;
@@ -438,7 +442,8 @@ struct WorkerData
  *
  * @param worker_data node whose two cache files are read
  * @param out the points, replaced on success
- * @return false when a file cannot be read or an index is out of range
+ * @return false when a file cannot be read, an index is out of range, the index file is empty, or a file holds a different
+ * number of elements than step 1 wrote (WorkerData::intermediate_points_count, WorkerData::original_points_count)
  */
 inline bool load_intermediate_points(const WorkerData& worker_data, std::vector<Point3Di>& out)
 {
@@ -446,6 +451,9 @@ inline bool load_intermediate_points(const WorkerData& worker_data, std::vector<
     std::vector<Point3Di> original;
     if (!load_vector_data(worker_data.intermediate_points_cache_file_name.string(), indices) ||
         !load_vector_data(worker_data.original_points_cache_file_name.string(), original))
+        return false;
+    if (indices.empty() || (worker_data.intermediate_points_count != 0 && indices.size() != worker_data.intermediate_points_count) ||
+        (worker_data.original_points_count != 0 && original.size() != worker_data.original_points_count))
         return false;
 
     out.resize(indices.size());
@@ -456,4 +464,11 @@ inline bool load_intermediate_points(const WorkerData& worker_data, std::vector<
         out[i] = original[indices[i]];
     }
     return true;
+}
+
+//! Message for a failed load_intermediate_points(): names both cache files of the node.
+inline std::string intermediate_points_error(const WorkerData& worker_data)
+{
+    return "Cannot read node cache files '" + worker_data.intermediate_points_cache_file_name.string() + "' and '" +
+        worker_data.original_points_cache_file_name.string() + "'";
 }

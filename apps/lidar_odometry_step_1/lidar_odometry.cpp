@@ -816,12 +816,14 @@ bool compute_step_1(
                 std::cout << __FILE__ << " " << __LINE__ << std::endl;
                 return false;
             }
+            wd.original_points_count = points.size();
 
             std::string intermediate_points_cache_filename = "intermediate_points_" + std::to_string(worker_data.size()) + ".cache";
             wd.intermediate_points_cache_file_name = wdp_cache / intermediate_points_cache_filename;
 
             if (!save_cache_data(params, wd.intermediate_points_cache_file_name.string(), intermediate_points))
                 return false;
+            wd.intermediate_points_count = intermediate_points.size();
         }
 
         if (pause)

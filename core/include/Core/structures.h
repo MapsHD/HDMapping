@@ -74,7 +74,7 @@ struct Point3Di
     uint8_t lidarid;
     // 8-bit colour from LAS rgb (16-bit >> 8); all zero when the source has none. Sits in the padding after lidarid.
     uint8_t rgb[3] = { 0, 0, 0 };
-    int index_point;
+    int index_point = 0;
 };
 
 // Point3Di POD (Plain Old Data) variant

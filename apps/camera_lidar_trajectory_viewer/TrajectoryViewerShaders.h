@@ -22,6 +22,7 @@ layout(location = 2) in uint  lidarIntensity;  // GL_UNSIGNED_SHORT: intensity s
 layout(location = 4) in int   lidarDepth;      // GL_SHORT: distance from the LiDAR's center in cm; < 0 = unknown
 layout(location = 3) in int   colorCameraId;   // GL_INT: global image index that colored this point;
                                                // -1 = projects into no image, -2 = rejected by ROI/mask
+layout(location = 5) in float captureTime;     // s after the cloud's time origin; < 0 = unknown
 
 uniform mat4  mvp;
 uniform float pointSize;
@@ -30,6 +31,8 @@ uniform float minRange;  // m: hide points the LiDAR saw closer than this
 uniform float maxRange;  // m: hide points the LiDAR saw farther than this; <= 0 = no limit
 uniform int   rangeFromCenter; // 1 = Min/Max range measure from rangeCenter instead (flyover camera)
 uniform vec3  rangeCenter;     // chunk-local, like pos
+uniform float timeWindow;  // s: hide points captured more than this from timeCenter; <= 0 = no limit
+uniform float timeCenter;  // s, on captureTime's clock (flyover playhead)
 out float fragIntensity;
 out float fragDepth;   // m; < 0 = unknown
 out vec4 vertColor;
@@ -41,7 +44,8 @@ void main() {
     float cullRange = rangeFromCenter != 0 ? distance(pos, rangeCenter) : range;
     bool outOfRange = (rangeFromCenter != 0 || lidarDepth >= 0) &&
                       (cullRange < minRange || (maxRange > 0.0 && cullRange > maxRange));
-    if ((drawDecim > 1 && (gl_VertexID % drawDecim) != 0) || outOfRange) {
+    bool outOfTime = timeWindow > 0.0 && captureTime >= 0.0 && abs(captureTime - timeCenter) > timeWindow;
+    if ((drawDecim > 1 && (gl_VertexID % drawDecim) != 0) || outOfRange || outOfTime) {
         gl_Position  = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;
         return;

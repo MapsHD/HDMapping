@@ -193,8 +193,9 @@ struct GpuPoint
     uint16_t intensity; //!< 0-1 scaled to 0-65535 (location 2)
     int16_t depthCm; //!< distance from the LiDAR when captured, cm; -1 = unknown (location 4)
     int32_t cameraId; //!< image that colored it; -1 = projects into no image, -2 = rejected by ROI/mask (location 3)
+    float captureTimeSec; //!< capture time, s after GpuCloud::timeOriginNs; < 0 = unknown (location 5)
 };
-static_assert(sizeof(GpuPoint) == 24, "kVS expects a tightly packed 24-byte vertex");
+static_assert(sizeof(GpuPoint) == 28, "kVS expects a tightly packed 28-byte vertex");
 
 //! The loaded cloud on the GPU: one part per LIO chunk, in chunk-local
 //! coordinates, placed in the world by the chunk's pose at draw time.
@@ -207,6 +208,7 @@ struct GpuCloud
     };
     std::vector<Chunk> chunks;
     size_t count = 0; //!< points over all chunks
+    int64_t timeOriginNs = 0; //!< zero of GpuPoint::captureTimeSec: float seconds can't hold an absolute timestamp
 
     //! Uploads one chunk as a new part, after the ones already loaded.
     //! @param pts the chunk's points; empty is a no-op
@@ -237,7 +239,8 @@ struct GpuCloud
         glVertexAttribIPointer(2, 1, GL_UNSIGNED_SHORT, stride, (const void*)offsetof(GpuPoint, intensity));
         glVertexAttribIPointer(3, 1, GL_INT, stride, (const void*)offsetof(GpuPoint, cameraId));
         glVertexAttribIPointer(4, 1, GL_SHORT, stride, (const void*)offsetof(GpuPoint, depthCm));
-        for (unsigned int loc = 0; loc <= 4; ++loc)
+        rlSetVertexAttribute(5, 1, RL_FLOAT, false, stride, offsetof(GpuPoint, captureTimeSec));
+        for (unsigned int loc = 0; loc <= 5; ++loc)
             rlEnableVertexAttribute(loc);
         rlDisableVertexArray();
 
@@ -355,7 +358,7 @@ struct AppState
     Shader shader = {};
     bool shaderOk = false;
     int locMVP = -1, locPS = -1, locCM = -1, locDecim = -1, locSel = -1, locMinRange = -1, locMaxRange = -1, locDepthMax = -1,
-        locRangeFromCenter = -1, locRangeCenter = -1;
+        locRangeFromCenter = -1, locRangeCenter = -1, locTimeWindow = -1, locTimeCenter = -1;
 
     //! Driven in Euler mode (rotateX/rotateY/translate/rotationCenter/isOrtho),
     //! not azimuth/elevation/distance/target, through rlgl rather than raylib's
@@ -397,6 +400,7 @@ struct AppState
     float flyoverProgress = 0.f; //!< 0-1 position along the trajectory's time span
     float flyoverSpeed = 1.f; //!< playback rate, multiple of real time
     float flyoverSmoothingSec = 1.f; //!< camera pose averaged over ± this much trajectory time; 0 = raw poses
+    float flyoverTimeWindowSec = 0.f; //!< draw only points captured within ± this of the playhead; 0 = all
     bool flyoverLevelHorizon = true; //!< remove the camera's roll, keeping heading and pitch
     bool flyoverUpdateSelectedCamera = true; //!< select the camera image nearest the playhead
     float flyoverYawDeg = 0.f; //!< look-around offset from the trajectory heading, + = left
@@ -855,6 +859,7 @@ static void loadCloud(AppState& s)
     s.exportCloud.clear();
     s.exportSegments.clear();
     s.cloud.unload();
+    s.cloud.timeOriginNs = s.traj.poses.empty() ? 0 : s.traj.poses.front().ts_ns;
 
     SessionFiles sf;
     if (!openSessionFiles(s, sf))
@@ -1218,7 +1223,8 @@ static void loadCloud(AppState& s)
             // -2 keeps kVS's "rejected by ROI/mask" state, which camIdF alone can't tell from "no image"
             const int32_t cameraId = camIdF >= 0.f ? (int32_t)camIdF : (inRoiF == 0.f ? -2 : -1);
             // chunk-local position: the GPU applies M per chunk (GpuCloud::draw)
-            gpuPoints.push_back({ pt.x, pt.y, pt.z, colorF, intensityU16, depthCm, cameraId });
+            const float captureTimeSec = pt.ts_ns != 0 ? std::max(0.f, float(double(pt.ts_ns - s.cloud.timeOriginNs) * 1e-9)) : -1.f;
+            gpuPoints.push_back({ pt.x, pt.y, pt.z, colorF, intensityU16, depthCm, cameraId, captureTimeSec });
 
             uint32_t packed;
             std::memcpy(&packed, &colorF, 4);
@@ -2389,6 +2395,11 @@ static void drawScene(AppState& s)
             rangeCenter = s.orbit.viewPose->translation();
         const int rangeFromCenter = rangeCenter ? 1 : 0;
         rlSetUniform(s.locRangeFromCenter, &rangeFromCenter, RL_SHADER_UNIFORM_INT, 1);
+        // ...and the time window keeps only what was captured around the playhead.
+        const float timeWindow = s.flyover ? s.flyoverTimeWindowSec : 0.f;
+        const float timeCenter = float(double(s.traj.timeAt(s.flyoverProgress) - s.cloud.timeOriginNs) * 1e-9);
+        rlSetUniform(s.locTimeWindow, &timeWindow, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlSetUniform(s.locTimeCenter, &timeCenter, RL_SHADER_UNIFORM_FLOAT, 1);
         s.cloud.draw(rlGetMatrixModelview(), rlGetMatrixProjection(), s.locMVP, s.locRangeCenter, rangeCenter);
         rlDisableShader();
     }
@@ -2467,6 +2478,8 @@ int main(int argc, char* argv[])
         s.locMaxRange = rlGetLocationUniform(s.shader.id, "maxRange");
         s.locRangeFromCenter = rlGetLocationUniform(s.shader.id, "rangeFromCenter");
         s.locRangeCenter = rlGetLocationUniform(s.shader.id, "rangeCenter");
+        s.locTimeWindow = rlGetLocationUniform(s.shader.id, "timeWindow");
+        s.locTimeCenter = rlGetLocationUniform(s.shader.id, "timeCenter");
         s.locDepthMax = rlGetLocationUniform(s.shader.id, "depthColorMax");
     }
     glEnable(GL_PROGRAM_POINT_SIZE);
@@ -2917,6 +2930,18 @@ int main(int argc, char* argv[])
                     ImGui::SetTooltip(
                         "Hide points farther than this from the LiDAR when they were captured; 0 = no limit\n"
                         "(flyover: farther than this from the camera)");
+                ImGui::SetNextItemWidth(140.f);
+                ImGui::SliderFloat(
+                    "Flyover time window",
+                    &s.flyoverTimeWindowSec,
+                    0.f,
+                    120.f,
+                    "%.1f s",
+                    ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "Flyover: draw only points captured within +/- this much time of the playhead; 0 = all points\n"
+                        "Hides other passes through the same place (" SHORTCUT_CTRL "+click to type)");
                 ImGui::Separator();
                 ImGui::TextDisabled("Point color:");
                 if (ImGui::MenuItem("Intensity", nullptr, s.colorMode == 0))

@@ -76,7 +76,7 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "D", "" },
                                                          { "", SHORTCUT_CTRL "+D", "Remove session(s)" },
                                                          { "", "E", "" },
-                                                         { "", SHORTCUT_CTRL "+E", "Measure distance" },
+                                                         { "", SHORTCUT_CTRL "+M", "Measure distance" },
                                                          { "", "F", "" },
                                                          { "", SHORTCUT_CTRL "+F", "" },
                                                          { "", "G", "" },
@@ -90,9 +90,9 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "K", "" },
                                                          { "", SHORTCUT_CTRL "+K", "" },
                                                          { "", "L", "" },
-                                                         { "", SHORTCUT_CTRL "+L", "Load sessions" },
+                                                         { "", SHORTCUT_CTRL "Shift+L", "Load sessions" },
                                                          { "", "M", "" },
-                                                         { "", SHORTCUT_CTRL "+M", "Manual loop closure" },
+                                                         { "", SHORTCUT_CTRL "+L", "Manual loop closure" },
                                                          { "", "N", "" },
                                                          { "", SHORTCUT_CTRL "+N", "" },
                                                          { "", "O", "" },
@@ -3454,11 +3454,11 @@ void display()
 
     // Same enable rule as the "Manual Loop Closure" menu item; closing is always allowed.
     if (is_loop_closure_gui || number_visible_sessions == 1 || number_visible_sessions == 2)
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_M, false))
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_L, false))
             is_loop_closure_gui = !is_loop_closure_gui;
 
     // Same enable rule as the "Measure distance" menu item.
-    if (!is_loop_closure_gui && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_E, false))
+    if (!is_loop_closure_gui && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_M, false))
         measure_tool.open = !measure_tool.open;
 
     // Ctrl+G: bring the rotation center to the gizmo (session or edge gizmo, both kept in m_gizmo).
@@ -3532,7 +3532,7 @@ void display()
                 remove_gui = true;
 
             if (ImGui::MenuItem(
-                    "Load sessions", SHORTCUT_CTRL "+L", nullptr, (project_settings.session_file_names.size() > 0) && !loaded_sessions))
+                    "Load sessions", SHORTCUT_CTRL "Shift+L", nullptr, (project_settings.session_file_names.size() > 0) && !loaded_sessions))
                 loadSessions();
 
             ImGui::Separator();
@@ -4119,14 +4119,14 @@ void display()
             // bool prev_is_loop_closure_gui
             ImGui::MenuItem(
                 "Manual Loop Closure",
-                SHORTCUT_CTRL "+M",
+                SHORTCUT_CTRL "+L",
                 &is_loop_closure_gui,
                 (number_visible_sessions == 1 || number_visible_sessions == 2));
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Manually connect overlapping scan sections");
 
             ImGui::Separator();
-            ImGui::MenuItem("Measure distance", SHORTCUT_CTRL "+E", &measure_tool.open, !is_loop_closure_gui);
+            ImGui::MenuItem("Measure distance", SHORTCUT_CTRL "+M", &measure_tool.open, !is_loop_closure_gui);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Pick 2 points on the point clouds and measure the distance between them");
 

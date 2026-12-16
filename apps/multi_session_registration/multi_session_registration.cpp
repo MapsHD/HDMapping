@@ -90,7 +90,7 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "K", "" },
                                                          { "", SHORTCUT_CTRL "+K", "" },
                                                          { "", "L", "" },
-                                                         { "", SHORTCUT_CTRL "Shift+L", "Load sessions" },
+                                                         { "", SHORTCUT_CTRL "+Shift+L", "Load sessions" },
                                                          { "", "M", "" },
                                                          { "", SHORTCUT_CTRL "+L", "Manual loop closure" },
                                                          { "", "N", "" },

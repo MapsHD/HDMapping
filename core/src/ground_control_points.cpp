@@ -74,6 +74,10 @@ void GroundControlPoints::imgui(PointClouds& point_clouds_container)
         ImGui::Text("At least 3 linked GCPs needed!");
 
         const bool node_picked = picking_mode_index_to_node_inner != -1 && picking_mode_index_to_node_outer != -1;
+        if (node_picked)
+            ImGui::Text("Picked node: [%d][%d]", picking_mode_index_to_node_inner, picking_mode_index_to_node_outer);
+        else
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.0f, 1.0f), "No node picked. Pick one to enable 'Add GCP' and 'Link to picked node'");
 
         if (ImGui::Button("Add unlinked GCP"))
         {
@@ -140,7 +144,9 @@ void GroundControlPoints::imgui(PointClouds& point_clouds_container)
             if (is_linked(gpcs[i], point_clouds_container))
                 ImGui::Text("linked to node [%d][%d]", gpcs[i].index_to_node_inner, gpcs[i].index_to_node_outer);
             else
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.0f, 1.0f), "unlinked");
+                ImGui::TextColored(
+                    ImVec4(1.0f, 0.6f, 0.0f, 1.0f),
+                    node_picked ? "unlinked" : "unlinked - to link, pick a node with CTRL + left/middle mouse");
             if (node_picked)
             {
                 ImGui::SameLine();

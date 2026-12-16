@@ -11,6 +11,7 @@ on:
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
   BUILD_TYPE: Release
+  VALGRIND_OPTS: --tool=memcheck --track-origins=yes --leak-check=full --errors-for-leak-kinds=definite,indirect --error-exitcode=99
 
 jobs:
   build:
@@ -23,7 +24,7 @@ jobs:
     - name: Load repository cache
       run:  sudo apt-get update --allow-releaseinfo-change
     - name: Install Libs
-      run: sudo apt-get install -y --no-install-recommends libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libtbb-dev libegl1-mesa-dev libglu1-mesa-dev libopencv-dev libproj-dev libbz2-dev
+      run: sudo apt-get install -y --no-install-recommends libx11-dev libxi-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libtbb-dev libegl1-mesa-dev libglu1-mesa-dev libopencv-dev libproj-dev libbz2-dev valgrind
 
     - uses: actions/checkout@v4
       with:
@@ -39,6 +40,8 @@ jobs:
       run: echo "PKG_CONFIG_PATH=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/pkgconfig:$PKG_CONFIG_PATH" >> $GITHUB_ENV
 
     - name: Configure CMake
+      env:
+        CXXFLAGS: -g1
       # Configure CMake in a 'build' subdirectory. `CMAKE_BUILD_TYPE` is only required if you are using a single-configuration generator such as make.
       # See https://cmake.org/cmake/help/latest/variable/CMAKE_BUILD_TYPE.html?highlight=cmake_build_type
       run: cmake -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DBUILD_WITH_UTILITY_APPLICATION=ON -DBUILD_TESTING=ON -DHD_CPU_OPTIMIZATION=GENERIC
@@ -54,6 +57,22 @@ jobs:
       run: ctest -C ${{env.BUILD_TYPE}}
 
     - name: LIO trajectory regression
+      id: lio
       uses: ./.github/actions/lio-regression
       with:
         build-dir: ${{github.workspace}}/build
+
+    - name: Memcheck on CTest
+      run: |
+        cmake -B build -DCMAKE_TEST_LAUNCHER=valgrind
+        ctest --test-dir build --no-tests=error --verbose
+
+    - name: Memcheck on two chunks of calibration-room
+      if: ${{ !cancelled() && steps.lio.outcome == 'success' }}
+      timeout-minutes: 30
+      run: |
+        raw="$RUNNER_TEMP/lio-run/calibration-room/trial-1/hdmapping-raw"
+        sample=$(mktemp -d)
+        cp "$raw"/{imu000{0,1}.csv,lidar000{0,1}.{laz,sn},status000{0,1}.json} "$sample/"
+        valgrind build/bin/lidar_odometry_step_1 "$sample"
+        test -s "$sample/lio_result_0/session.mjs"

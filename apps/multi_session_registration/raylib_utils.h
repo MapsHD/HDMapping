@@ -34,6 +34,9 @@ void syncSessionRenderers(const std::vector<Session>& sessions);
 void invalidateSessionRenderers();
 //! Releases the per-session GPU buffers; call before shutdownGL(), while the GL context exists.
 void releaseSessionRenderers();
+//! Section view: sets the clip planes of every session's ScanRenderer (see ScanRenderer::setClipPlanes()). Call
+//! each frame after syncSessionRenderers(), which can recreate the renderers.
+void setSessionClipPlanes(const Eigen::Vector4d* planes, int count);
 //! Replaces PointClouds::render(): session.visible is checked by the caller.
 void renderSession(const Session& session, const ObservationPicking& observation_picking, int decimate, int reduce_trajectory);
 //! Replaces PointCloud::render(show_with_initial_pose, ...) for scan `index` of session `session_index`.

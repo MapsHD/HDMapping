@@ -5,7 +5,7 @@ project(raylib_widgets)
 # Small UI overlay helpers (compass/ruler, DPI-aware window fit-to-screen,
 # a generic shortcuts-help table, an orbit camera + its center-of-rotation
 # dialog, app-shell scaffolding) shared between apps/multi_view_tls_registration
-# and the camera_lidar_* apps. Depends on raylib + imgui_raylib + Eigen
+# and the camera_lidar_* apps. Depends on raylib + imgui_raylib (+ imguizmo_raylib) + Eigen
 # (header-only) -- no `core`/`calib_core` -- so it's linkable from both the
 # core_raylib side (already coupled to core/core_math) and the calib_core
 # side (which links Eigen itself already, but deliberately not `core`)
@@ -26,9 +26,10 @@ add_library(raylib_widgets STATIC
     src/RayPlaneD.cpp
     src/Timeline.cpp
     src/MeasureTool.cpp
+    src/SectionTool.cpp
 )
 
 target_include_directories(raylib_widgets PUBLIC include ${EIGEN3_INCLUDE_DIR})
-target_link_libraries(raylib_widgets PUBLIC raylib imgui_raylib)
+target_link_libraries(raylib_widgets PUBLIC raylib imgui_raylib imguizmo_raylib)
 
 set_target_properties(raylib_widgets PROPERTIES POSITION_INDEPENDENT_CODE ON)

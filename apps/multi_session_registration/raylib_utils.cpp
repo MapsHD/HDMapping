@@ -264,6 +264,12 @@ void releaseSessionRenderers()
     renderers_valid = false;
 }
 
+void setSessionClipPlanes(const Eigen::Vector4d* planes, int count)
+{
+    for (auto& renderer : renderers)
+        renderer->setClipPlanes(planes, count);
+}
+
 void renderSession(const Session& session, const ObservationPicking&, int decimate, int reduce_trajectory)
 {
     ScanRenderer* r = rendererOf(static_cast<int>(&session - renderers_base));

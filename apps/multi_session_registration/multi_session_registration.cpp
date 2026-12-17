@@ -47,6 +47,7 @@
 
 #include <RaylibWidgets/MeasureTool.h>
 #include <RaylibWidgets/PlatformKeys.h>
+#include <RaylibWidgets/SectionTool.h>
 
 #ifdef _WIN32
 #include "resource.h"
@@ -229,16 +230,20 @@ bool gui_xy_grid_1x1 = false;
 bool gui_xy_grid_01x01 = false;
 
 raylib_widgets::MeasureTool measure_tool;
+raylib_widgets::SectionTool section_tool;
 
 TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 ///////////////////////////////////////////////////////////////////////////////////
 
 //! Measure tool picking: the front-most point under (x, y) among the visible sessions, skipping points that an
-//! active intersection hides (same slab test as ScanRenderer's shader).
+//! active intersection or the section view hides (same tests as ScanRenderer's shader).
 bool pickSessionPoint(int x, int y, Eigen::Vector3d& out)
 {
     const LaserBeam beam = GetLaserBeam(x, y);
     raylib_widgets::RayPointPicker picker(beam.position, beam.direction, measure_tool.pick_radius_m, is_ortho);
+
+    Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
+    const int clip_count = section_tool.clipPlanes(clip_planes);
 
     for (const auto& session : sessions)
     {
@@ -260,6 +265,8 @@ bool pickSessionPoint(int x, int y, Eigen::Vector3d& out)
                     !((pcc.xz_intersection && std::abs(p.y()) < pcc.intersection_width) ||
                       (pcc.yz_intersection && std::abs(p.x()) < pcc.intersection_width) ||
                       (pcc.xy_intersection && std::abs(p.z()) < pcc.intersection_width)))
+                    continue;
+                if (clip_count > 0 && !raylib_widgets::SectionTool::keeps(clip_planes, clip_count, p))
                     continue;
                 picker.test(p);
             }
@@ -2772,6 +2779,11 @@ void display()
 {
     syncSessionRenderers(sessions);
 
+    {
+        Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
+        setSessionClipPlanes(clip_planes, section_tool.clipPlanes(clip_planes));
+    }
+
     ImGuiIO& io = ImGui::GetIO();
     rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
 
@@ -4130,6 +4142,10 @@ void display()
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Pick 2 points on the point clouds and measure the distance between them");
 
+            ImGui::MenuItem("Section view", nullptr, &section_tool.open);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Cut the point clouds with 2 planes and keep only the section between them");
+
             ImGui::EndMenu();
         }
 
@@ -4373,10 +4389,18 @@ void display()
         measure_tool.open = false;
     }
 
-    measure_tool.gui(
-        (gui_xz_intersection || gui_yz_intersection || gui_xy_intersection)
-            ? "Intersection active: only points inside the intersection are picked"
-            : "");
+    section_tool.gui(rotation_center.cast<double>());
+
+    {
+        Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
+        const char* note = "";
+        if (section_tool.clipPlanes(clip_planes) > 0)
+            note = "Section view active: only points inside the section are picked";
+        else if (gui_xz_intersection || gui_yz_intersection || gui_xy_intersection)
+            note = "Intersection active: only points inside the intersection are picked";
+        measure_tool.gui(note);
+    }
+    section_tool.draw3D(camera);
     for (const auto& label : measure_tool.labels())
     {
         const Eigen::Vector3f p = label.position.cast<float>();

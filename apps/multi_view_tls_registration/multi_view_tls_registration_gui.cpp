@@ -131,6 +131,7 @@
 #include <RaylibWidgets/PlatformKeys.h>
 #include <RaylibWidgets/PointPicking.h>
 #include <RaylibWidgets/RayPlaneD.h>
+#include <RaylibWidgets/SectionTool.h>
 #include <RaylibWidgets/Shaders.h>
 #include <RaylibWidgets/ShortcutsTable.h>
 
@@ -1039,30 +1040,7 @@ TranslateTool translate_tool;
 
 raylib_widgets::MeasureTool measure_tool;
 
-bool is_section_gui = false;
-
-struct SectionPlane
-{
-    bool used = true;
-    bool flip = false;
-    Eigen::Affine3d local_pose = Eigen::Affine3d::Identity(); //!< relative to SectionTool::slab_pose
-};
-constexpr int kSectionGizmoSlab = 2;
-struct SectionTool
-{
-    bool enabled = true;
-    bool initialized = false;
-    Eigen::Affine3d slab_pose = Eigen::Affine3d::Identity(); //!< moves both planes together
-    SectionPlane planes[2];
-    int gizmo_plane = -1; //!< -1: none, 0/1: plane, kSectionGizmoSlab: both planes
-    float display_half_size = 10.0f;
-
-    Eigen::Affine3d planeWorldPose(int i) const
-    {
-        return slab_pose * planes[i].local_pose;
-    }
-};
-SectionTool section_tool;
+raylib_widgets::SectionTool section_tool;
 
 bool fillInSession = true;
 
@@ -1214,8 +1192,6 @@ void reset_poses(Session& session);
 void translate_gui();
 void draw_translate_preview();
 void renderMeasureLabel();
-void section_gui();
-void draw_section_preview();
 
 ///////////////////////////////////////////////////////////////////////////////////
 
@@ -5086,31 +5062,13 @@ void renderControlPointsLabels(const ControlPoints& control_points, const PointC
     }
 }
 
-int sectionClipPlanes(Eigen::Vector4d out[2])
-{
-    if (!is_section_gui || !section_tool.enabled || !section_tool.initialized)
-        return 0;
-
-    int count = 0;
-    for (int i = 0; i < 2; i++)
-    {
-        const SectionPlane& plane = section_tool.planes[i];
-        if (!plane.used)
-            continue;
-        const Eigen::Affine3d pose = section_tool.planeWorldPose(i);
-        const Eigen::Vector3d n = pose.linear().col(2).normalized() * (plane.flip ? -1.0 : 1.0);
-        out[count++] = Eigen::Vector4d(n.x(), n.y(), n.z(), -n.dot(pose.translation()));
-    }
-    return count;
-}
-
 bool pickCloudPoint(int x, int y, Eigen::Vector3d& out)
 {
     const LaserBeam beam = GetLaserBeam(x, y);
     raylib_widgets::RayPointPicker picker(beam.position, beam.direction, measure_tool.pick_radius_m, app_state.camera.isOrtho);
 
-    Eigen::Vector4d clip_planes[2];
-    const int clip_count = sectionClipPlanes(clip_planes);
+    Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
+    const int clip_count = section_tool.clipPlanes(clip_planes);
 
     for (const auto& pc : session.point_clouds_container.point_clouds)
     {
@@ -5121,15 +5079,8 @@ bool pickCloudPoint(int x, int y, Eigen::Vector3d& out)
 
         for (const auto& p_local : pc.points_local)
         {
-            if (clip_count > 0)
-            {
-                const Eigen::Vector3d p_clip = pc.m_pose * p_local;
-                bool kept = true;
-                for (int i = 0; i < clip_count && kept; i++)
-                    kept = clip_planes[i].head<3>().dot(p_clip) + clip_planes[i].w() >= 0.0;
-                if (!kept)
-                    continue;
-            }
+            if (clip_count > 0 && !raylib_widgets::SectionTool::keeps(clip_planes, clip_count, pc.m_pose * p_local))
+                continue;
 
             picker.test(pose * p_local);
         }
@@ -5150,169 +5101,6 @@ void renderMeasureLabel()
     ImGuiIO& io = ImGui::GetIO();
     for (const auto& label : measure_tool.labels())
         drawOutlinedText(label.text.c_str(), worldToScreen(label.position, io.DisplaySize.x, io.DisplaySize.y), 20, label.color);
-}
-
-void section_gui()
-{
-    if (!section_tool.initialized)
-    {
-        section_tool.initialized = true;
-        const Vector3& c = app_state.camera.euler.rotationCenter;
-        section_tool.slab_pose.translation() = Eigen::Vector3d(c.x, c.y, c.z);
-        for (int i = 0; i < 2; i++)
-        {
-            SectionPlane& plane = section_tool.planes[i];
-            plane.flip = (i == 1);
-            plane.local_pose.translation() = Eigen::Vector3d(0.0, 0.0, i == 0 ? -0.25 : 0.25);
-        }
-    }
-
-    ImGui::Begin("Section view", &is_section_gui);
-
-    ImGui::Checkbox("Enabled", &section_tool.enabled);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Hide points outside the section (also ignored when measuring)");
-    ImGui::SameLine();
-    ImGui::RadioButton("No gizmo", &section_tool.gizmo_plane, -1);
-    ImGui::SameLine();
-    ImGui::RadioButton("Slab", &section_tool.gizmo_plane, kSectionGizmoSlab);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Move/rotate both planes together");
-
-    ImGui::Separator();
-    for (int i = 0; i < 2; i++)
-    {
-        SectionPlane& plane = section_tool.planes[i];
-        ImGui::PushID(i);
-
-        ImGui::Checkbox("", &plane.used);
-        ImGui::SameLine();
-        ImGui::Text("Plane %d", i + 1);
-        ImGui::SameLine();
-        ImGui::RadioButton("Gizmo", &section_tool.gizmo_plane, i);
-        ImGui::SameLine();
-        ImGui::Checkbox("Flip", &plane.flip);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Swap which side of the plane is kept");
-        ImGui::SameLine();
-        if (ImGui::Button("Level"))
-            plane.local_pose.linear() = section_tool.slab_pose.linear().transpose();
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Make the plane horizontal again (keeps its position)");
-
-        const Eigen::Affine3d world_pose = section_tool.planeWorldPose(i);
-        Eigen::Vector3d origin = world_pose.translation();
-        if (ImGui::InputScalarN("Origin [m]", ImGuiDataType_Double, origin.data(), 3, nullptr, nullptr, "%.3f"))
-            plane.local_pose.translation() = section_tool.slab_pose.inverse() * origin;
-
-        const Eigen::Vector3d n = world_pose.linear().col(2).normalized() * (plane.flip ? -1.0 : 1.0);
-        ImGui::Text("Kept side normal: %.3f %.3f %.3f", n.x(), n.y(), n.z());
-
-        ImGui::PopID();
-    }
-
-    ImGui::PushItemWidth(ImGuiNumberWidth);
-    ImGui::InputFloat("Plane display size [m]", &section_tool.display_half_size);
-    ImGui::PopItemWidth();
-    if (section_tool.display_half_size < 0.1f)
-        section_tool.display_half_size = 0.1f;
-
-    ImGui::End();
-}
-
-void draw_section_preview()
-{
-    if (!is_section_gui)
-        return;
-
-    const Color plane_colors[2] = { ORANGE, SKYBLUE };
-    const double s = section_tool.display_half_size;
-
-    for (int i = 0; i < 2; i++)
-    {
-        const SectionPlane& plane = section_tool.planes[i];
-        if (!plane.used)
-            continue;
-
-        auto toV3 = [](const Eigen::Vector3d& v)
-        {
-            return Vector3{ static_cast<float>(v.x()), static_cast<float>(v.y()), static_cast<float>(v.z()) };
-        };
-        const Eigen::Affine3d pose = section_tool.planeWorldPose(i);
-        const Eigen::Vector3d o = pose.translation();
-        const Eigen::Vector3d ex = pose.linear().col(0).normalized() * s;
-        const Eigen::Vector3d ey = pose.linear().col(1).normalized() * s;
-        const Eigen::Vector3d n = pose.linear().col(2).normalized() * (plane.flip ? -1.0 : 1.0);
-        const Vector3 c[4] = { toV3(o - ex - ey), toV3(o + ex - ey), toV3(o + ex + ey), toV3(o - ex + ey) };
-        const Color col = plane_colors[i];
-
-        rlDrawRenderBatchActive();
-        rlDisableBackfaceCulling();
-        rlDisableDepthMask();
-        rlBegin(RL_QUADS);
-        rlColor4ub(col.r, col.g, col.b, 40);
-        for (const auto& v : c)
-            rlVertex3f(v.x, v.y, v.z);
-        rlEnd();
-        rlDrawRenderBatchActive();
-        rlEnableDepthMask();
-        rlEnableBackfaceCulling();
-
-        for (int k = 0; k < 4; k++)
-            DrawLine3D(c[k], c[(k + 1) % 4], col);
-        DrawLine3D(toV3(o), toV3(o + n * (0.1 * s)), col);
-    }
-
-    const int gi = section_tool.gizmo_plane;
-    const bool slab = gi == kSectionGizmoSlab;
-    if (!slab && (gi < 0 || gi > 1 || !section_tool.planes[gi].used))
-        return;
-
-    const Eigen::Affine3d pose = slab ? section_tool.slab_pose : section_tool.planeWorldPose(gi);
-    float m[16];
-    const Eigen::Matrix4f mf = pose.matrix().cast<float>();
-    std::copy(mf.data(), mf.data() + 16, m);
-
-    ImGuiIO& io = ImGui::GetIO();
-    ImGuizmo::BeginFrame();
-    ImGuizmo::Enable(true);
-    ImGuizmo::SetRect(0, 0, io.DisplaySize.x, io.DisplaySize.y);
-    ImGuizmo::PushID("section_plane");
-
-    bool changed;
-    if (!app_state.camera.isOrtho)
-    {
-        Matrix projMat = rlGetMatrixProjection();
-        Matrix modelMat = rlGetMatrixModelview();
-        float projection[16] = { projMat.m0, projMat.m1, projMat.m2,  projMat.m3,  projMat.m4,  projMat.m5,  projMat.m6,  projMat.m7,
-                                 projMat.m8, projMat.m9, projMat.m10, projMat.m11, projMat.m12, projMat.m13, projMat.m14, projMat.m15 };
-        float modelview[16] = {
-            modelMat.m0, modelMat.m1, modelMat.m2,  modelMat.m3,  modelMat.m4,  modelMat.m5,  modelMat.m6,  modelMat.m7,
-            modelMat.m8, modelMat.m9, modelMat.m10, modelMat.m11, modelMat.m12, modelMat.m13, modelMat.m14, modelMat.m15
-        };
-        changed = ImGuizmo::Manipulate(modelview, projection, ImGuizmo::TRANSLATE | ImGuizmo::ROTATE, ImGuizmo::LOCAL, m, nullptr);
-    }
-    else
-    {
-        changed = ImGuizmo::Manipulate(
-            app_state.camera.orthoGizmoView,
-            app_state.camera.orthoProjection,
-            ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y | ImGuizmo::ROTATE_Z,
-            ImGuizmo::WORLD,
-            m,
-            nullptr);
-    }
-
-    ImGuizmo::PopID();
-
-    if (changed)
-    {
-        const Eigen::Affine3d new_pose(Eigen::Map<const Eigen::Matrix4f>(m).cast<double>());
-        if (slab)
-            section_tool.slab_pose = new_pose;
-        else
-            section_tool.planes[gi].local_pose = section_tool.slab_pose.inverse() * new_pose;
-    }
 }
 
 // Commits a drag that is still in progress if its gizmo won't be processed
@@ -5423,8 +5211,8 @@ void display()
     // individually call scan_renderer.rebuild()).
     scan_renderer.syncPoses(session.point_clouds_container.point_clouds);
 
-    Eigen::Vector4d clip_planes[2];
-    scan_renderer.setClipPlanes(clip_planes, sectionClipPlanes(clip_planes));
+    Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
+    scan_renderer.setClipPlanes(clip_planes, section_tool.clipPlanes(clip_planes));
 
     ImGuiIO& io = ImGui::GetIO();
     // GetRenderWidth/Height(), not io.DisplaySize: the GL viewport must be
@@ -6759,7 +6547,7 @@ void display()
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Pick 2 points on the point cloud and measure the distance between them");
 
-                ImGui::MenuItem("Section view", nullptr, &is_section_gui);
+                ImGui::MenuItem("Section view", nullptr, &section_tool.open);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Cut the point cloud with 2 planes and keep only the section between them");
 
@@ -7248,12 +7036,14 @@ void display()
         SetMouseCursor(MOUSE_CURSOR_DEFAULT);
     }
 
-    if (is_section_gui)
-        section_gui();
+    {
+        const Vector3& c = app_state.camera.euler.rotationCenter;
+        section_tool.gui(Eigen::Vector3d(c.x, c.y, c.z));
+    }
 
     {
-        Eigen::Vector4d clip_planes[2];
-        measure_tool.gui(sectionClipPlanes(clip_planes) > 0 ? "Section view active: only points inside the section are picked" : "");
+        Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
+        measure_tool.gui(section_tool.clipPlanes(clip_planes) > 0 ? "Section view active: only points inside the section are picked" : "");
     }
 
     raylib_widgets::showEulerCenterOfRotationWindow(cor_gui, app_state.camera, xText, yText, zText);
@@ -7262,7 +7052,7 @@ void display()
 
     draw_translate_preview();
     measure_tool.draw3D();
-    draw_section_preview();
+    section_tool.draw3D(app_state.camera);
 
     // 3D drawing is done -- switch to the 2D screen-space projection the
     // mini-compass (DrawLineEx/DrawText) and rlImGuiEnd()'s UI render both

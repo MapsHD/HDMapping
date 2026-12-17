@@ -3532,7 +3532,10 @@ void display()
                 remove_gui = true;
 
             if (ImGui::MenuItem(
-                    "Load sessions", SHORTCUT_CTRL "Shift+L", nullptr, (project_settings.session_file_names.size() > 0) && !loaded_sessions))
+                    "Load sessions",
+                    SHORTCUT_CTRL "Shift+L",
+                    nullptr,
+                    (project_settings.session_file_names.size() > 0) && !loaded_sessions))
                 loadSessions();
 
             ImGui::Separator();

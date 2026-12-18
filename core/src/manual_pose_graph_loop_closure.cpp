@@ -769,8 +769,10 @@ void ManualPoseGraphLoopClosure::Gui(
                         icp_all_edges_count = 0;
                         icp_all_edges_run.running = false;
 
-                        index_active_edge = std::min(index_active_edge, static_cast<int>(edges.size() - 1));
-                        manipulate_active_edge = (edges.size() > 0);
+                        index_active_edge = edges.empty() ? 0 : std::min(index_active_edge, static_cast<int>(edges.size()) - 1);
+                        manipulate_active_edge = !edges.empty();
+                        if (i == edges.size())
+                            break;
                     }
 
                     if (index_active_edge == i)
@@ -812,7 +814,7 @@ void ManualPoseGraphLoopClosure::Gui(
             }
             ImGui::EndChild();
 
-            if ((prev_gizmo != gizmo) || (prev_index_active_edge != index_active_edge))
+            if (!edges.empty() && (prev_gizmo != gizmo || prev_index_active_edge != index_active_edge))
             {
                 auto m_to = point_clouds_container.point_clouds[edges[index_active_edge].index_from].m_pose *
                     affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);

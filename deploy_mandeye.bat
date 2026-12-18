@@ -46,7 +46,7 @@ if not exist "%BUILD_DIR%\mandeye_raw_data_viewer.exe" (
 
 rem Required applications and DLLs for the Windows release build.
 rem The release enables utility applications and leaves CLI tools and hd_mapper disabled.
-set "EXPECTED=camera_lidar_calibration.exe camera_lidar_intrinsics_calib.exe camera_lidar_trajectory_viewer.exe concatenate_multi_livox.exe lidar_odometry_step_1.exe livox_mid_360_intrinsic_calibration.exe mandeye_compare_trajectories.exe mandeye_mission_recorder_calibration.exe mandeye_raw_data_viewer.exe mandeye_single_session_viewer.exe multi_session_registration_step_3.exe multi_view_tls_registration_step_2.exe precision_forestry_tools.exe session_to_session_rigid_registration.exe session_uncertainty_calculation.exe split_multi_livox.exe freeglut.dll laszip3.dll opencv_world4130.dll proj_9_3.dll tbb12.dll z.dll"
+set "EXPECTED=camera_lidar_calibration.exe camera_lidar_intrinsics_calib.exe camera_lidar_trajectory_viewer.exe concatenate_multi_livox.exe downsample.exe lidar_odometry_step_1.exe livox_mid_360_intrinsic_calibration.exe mandeye_compare_trajectories.exe mandeye_mission_recorder_calibration.exe mandeye_raw_data_viewer.exe mandeye_single_session_viewer.exe multi_session_registration_step_3.exe multi_view_tls_registration_step_2.exe precision_forestry_tools.exe session_to_session_rigid_registration.exe session_uncertainty_calculation.exe split_multi_livox.exe freeglut.dll laszip3.dll opencv_world4130.dll proj_9_3.dll tbb12.dll z.dll"
 
 set "MISSING="
 for %%F in (%EXPECTED%) do (

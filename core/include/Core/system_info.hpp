@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -10,6 +11,7 @@
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <fstream>
+#include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <sys/utsname.h>
@@ -159,6 +161,63 @@ namespace system_info
             return std::to_string(gbRam) + " GB";
         }
         return "Unknown";
+#endif
+    }
+
+    inline uint64_t getTotalRAMBytes()
+    {
+#ifdef _WIN32
+        MEMORYSTATUSEX memInfo;
+        memInfo.dwLength = sizeof(MEMORYSTATUSEX);
+        if (!GlobalMemoryStatusEx(&memInfo))
+            return 0;
+        return memInfo.ullTotalPhys;
+#elif defined(__APPLE__)
+        int64_t mem = 0;
+        size_t len = sizeof(mem);
+        if (sysctlbyname("hw.memsize", &mem, &len, NULL, 0) != 0)
+            return 0;
+        return static_cast<uint64_t>(mem);
+#else
+        struct sysinfo info;
+        if (sysinfo(&info) != 0)
+            return 0;
+        return static_cast<uint64_t>(info.totalram) * info.mem_unit;
+#endif
+    }
+
+    inline uint64_t getAvailableRAMBytes()
+    {
+#ifdef _WIN32
+        MEMORYSTATUSEX memInfo;
+        memInfo.dwLength = sizeof(MEMORYSTATUSEX);
+        if (!GlobalMemoryStatusEx(&memInfo))
+            return 0;
+        return memInfo.ullAvailPhys;
+#elif defined(__APPLE__)
+        mach_port_t host = mach_host_self();
+        vm_size_t page_size = 0;
+        vm_statistics64_data_t vm;
+        mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+        if (host_page_size(host, &page_size) != KERN_SUCCESS ||
+            host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) != KERN_SUCCESS)
+            return 0;
+        return (static_cast<uint64_t>(vm.free_count) + vm.inactive_count) * page_size;
+#else
+        std::ifstream meminfo("/proc/meminfo");
+        std::string key;
+        uint64_t value = 0;
+        std::string rest;
+        while (meminfo >> key >> value)
+        {
+            std::getline(meminfo, rest);
+            if (key == "MemAvailable:")
+                return value * 1024;
+        }
+        struct sysinfo info;
+        if (sysinfo(&info) != 0)
+            return 0;
+        return (static_cast<uint64_t>(info.freeram) + info.bufferram) * info.mem_unit;
 #endif
     }
 

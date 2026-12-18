@@ -1,0 +1,52 @@
+name: Retry macOS build
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  pull-requests: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.run_attempt < 3 &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry only if GitHub could not assign a macOS runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_REF: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          job=$(gh api "$repo/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --jq '
+            .jobs[] | select(.name == "Build / macos-latest" and
+              (.conclusion == "cancelled" or .conclusion == "failure") and
+              .runner_id == 0 and (.steps | length) == 0) | .id')
+          if [[ -z "$job" ]]; then exit 0; fi
+
+          # A manual cancellation can also leave a job with no runner and no steps.
+          reason=$(gh api "$repo/check-runs/$job/annotations" --jq '.[].message')
+          if [[ "$reason" != *"The job was not acquired by Runner of type hosted"* ]]; then exit 0; fi
+
+          # Look up the open PR by branch because fork runs can have an empty pull_requests array.
+          if [[ "$EVENT" == "pull_request" ]]; then
+            current=$(gh api --method GET "$repo/pulls" -f head="$HEAD_REF" -f base=main --jq '.[].head.sha')
+            if [[ "$current" != "$HEAD_SHA" ]]; then exit 0; fi
+          fi
+
+          # A manual rerun may have started since the completion event.
+          latest=$(gh api "$repo/actions/runs/$RUN_ID" --jq '
+            select(.status == "completed" and .conclusion == "failure") | .run_attempt')
+          if [[ "$latest" != "$ATTEMPT" ]]; then exit 0; fi
+
+          gh api --method POST "$repo/actions/jobs/$job/rerun"

@@ -45,7 +45,15 @@ std::vector<std::string> infoLines = { "Thins a LAS/LAZ point cloud with buckets
                                        "Buckets with far fewer points than the median bucket are removed as noise",
                                        "Clouds larger than the memory limit are processed in parts through work files on disk",
                                        "Command line: downsample <input.laz> <output.laz> [bucket size in m]" };
-static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "Ctrl+O", "Load LAZ" }, { "", "Ctrl+S", "Save LAZ" } };
+static std::vector<ShortcutEntry> make_app_shortcuts()
+{
+    std::vector<ShortcutEntry> entries(80, { "", "", "" });
+    entries[29].description = "Load LAZ";
+    entries[38].description = "Save LAZ";
+    return entries;
+}
+
+static const std::vector<ShortcutEntry> appShortcuts = make_app_shortcuts();
 
 enum class WorkerTask
 {

@@ -2661,18 +2661,57 @@ static bool compute_step_2_impl(
             }
 
             HDMAP_ZONE_BEGIN(propagate_traj, "propagate_trajectory");
-            for (int j = i + 1; j < worker_data.size(); j++)
+            // Each later node is re-anchored: its first pose becomes the last pose of the node before it, and its other
+            // poses keep their poses relative to the first. Both branches below compute the same expressions on the same
+            // values in the same order, so the result does not depend on useMultithread; keep them that way.
+            if (params.useMultithread)
             {
-                Eigen::Affine3d m_last = worker_data[j - 1].intermediate_trajectory[worker_data[j - 1].intermediate_trajectory.size() - 1];
-                auto tmp = worker_data[j].intermediate_trajectory;
-
-                worker_data[j].intermediate_trajectory[0] = m_last;
-
-                for (int k = 1; k < tmp.size(); k++)
+                // The increments poses[k - 1].inverse() * poses[k] depend only on the node's own poses, so they are
+                // computed in place, in parallel over the nodes; within a node from the back, so that poses[k - 1] is
+                // still a pose when poses[k] is replaced. Until the chain below has run, the later nodes hold
+                // increments, not poses.
+                const size_t first = static_cast<size_t>(i) + 1;
+                const size_t end = worker_data.size();
+                auto to_increments = [&worker_data](size_t j)
                 {
-                    Eigen::Affine3d m_update = tmp[k - 1].inverse() * tmp[k];
-                    m_last = m_last * m_update;
-                    worker_data[j].intermediate_trajectory[k] = m_last;
+                    std::vector<Eigen::Affine3d>& poses = worker_data[j].intermediate_trajectory;
+                    for (size_t k = poses.size(); k-- > 1;)
+                        poses[k] = poses[k - 1].inverse() * poses[k];
+                };
+                tbb::parallel_for(first, end, to_increments);
+                for (size_t j = first; j < end; ++j)
+                {
+                    Eigen::Affine3d m_last =
+                        worker_data[j - 1].intermediate_trajectory[worker_data[j - 1].intermediate_trajectory.size() - 1];
+                    std::vector<Eigen::Affine3d>& poses = worker_data[j].intermediate_trajectory;
+
+                    poses[0] = m_last;
+
+                    for (size_t k = 1; k < poses.size(); ++k)
+                    {
+                        m_last = m_last * poses[k];
+                        poses[k] = m_last;
+                    }
+                }
+            }
+            else
+            {
+                // On one thread the original loop is kept: it goes over the later nodes once, the branch above twice,
+                // and is faster there.
+                for (int j = i + 1; j < worker_data.size(); j++)
+                {
+                    Eigen::Affine3d m_last =
+                        worker_data[j - 1].intermediate_trajectory[worker_data[j - 1].intermediate_trajectory.size() - 1];
+                    auto tmp = worker_data[j].intermediate_trajectory;
+
+                    worker_data[j].intermediate_trajectory[0] = m_last;
+
+                    for (int k = 1; k < tmp.size(); k++)
+                    {
+                        Eigen::Affine3d m_update = tmp[k - 1].inverse() * tmp[k];
+                        m_last = m_last * m_update;
+                        worker_data[j].intermediate_trajectory[k] = m_last;
+                    }
                 }
             }
             HDMAP_ZONE_END(propagate_traj);

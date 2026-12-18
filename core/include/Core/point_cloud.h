@@ -3,6 +3,7 @@
 #include <Eigen/Eigen>
 
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <Core/structures.h>
@@ -81,8 +82,6 @@ public:
         visible = true;
         gizmo = false;
     }
-
-    ~PointCloud() = default;
 
     GridParameters rgd_params;
     std::vector<PointBucketIndexPair> index_pairs;
@@ -169,3 +168,7 @@ public:
     void render(Eigen::Affine3d pose, int viewer_decmiate_point_cloud, int viewer_reduce_rendered_trajectory, float _render_color[3]);
 #endif
 };
+
+// A user-declared destructor (even "= default") removes the implicit move operations, so every std::move and every
+// std::vector<PointCloud> reallocation would copy all points.
+static_assert(std::is_nothrow_move_constructible_v<PointCloud>, "PointCloud must stay cheaply movable");

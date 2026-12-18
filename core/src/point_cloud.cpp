@@ -152,6 +152,7 @@ bool PointCloud::load_pc(const std::string& input_file_name, bool load_cache_mod
     this->points_local.reserve(npoints);
     this->intensities.reserve(npoints);
     this->timestamps.reserve(npoints);
+    this->colors.reserve(npoints);
 
     while (p_count < npoints)
     {

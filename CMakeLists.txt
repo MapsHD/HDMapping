@@ -154,12 +154,12 @@ if(BUILD_WITH_UTILITY_APPLICATION)
     add_subdirectory(apps/split_multi_livox)
     add_subdirectory(apps/precision_forestry_tools)
     add_subdirectory(apps/compare_trajectories)
-    add_subdirectory(apps/downsample)
     add_subdirectory(apps/mandeye_mission_recorder_calibration)
     add_subdirectory(apps/livox_mid_360_intrinsic_calibration)
     add_subdirectory(apps/concatenate_multi_livox)
     add_subdirectory(apps/camera_lidar_calibration)
     add_subdirectory(apps/camera_lidar_intrinsics_calib)
+    add_subdirectory(apps/downsample)
 endif()
 
 # NOTE(mwlasiuk) : disable warnings for third party libraries so they do not pollute build logs

@@ -1432,8 +1432,7 @@ Downsample::Result Downsample::save(const Params& params, const Base& base, Prog
     result.error = output_error(params);
     if (!result.error.empty())
         return result;
-    fs::path temporary = params.output;
-    temporary += ".downsample.tmp";
+    const fs::path temporary = temporary_output(params);
     std::error_code ec;
     fs::remove(temporary, ec);
 

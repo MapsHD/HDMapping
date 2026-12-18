@@ -265,11 +265,23 @@ struct Downsample
         return {};
     }
 
+    static std::filesystem::path temporary_output(const Params& params)
+    {
+        std::filesystem::path temporary = params.output;
+        temporary += ".downsample.tmp";
+        return temporary;
+    }
+
     static std::string output_error(const Params& params)
     {
+        if (params.output.empty())
+            return {};
         std::error_code ec;
-        if (!params.output.empty() && std::filesystem::equivalent(params.input, params.output, ec) && !ec)
+        if (std::filesystem::equivalent(params.input, params.output, ec) && !ec)
             return "the output file is the input file; choose another output file, the input is never overwritten";
+        ec.clear();
+        if (std::filesystem::equivalent(params.input, temporary_output(params), ec) && !ec)
+            return "the temporary file of this output is the input file; choose another output file, the input is never overwritten";
         return {};
     }
 

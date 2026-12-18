@@ -1300,7 +1300,7 @@ bool PointClouds::load_whu_tls(
                 }
             }
 
-            return pc;
+            return std::move(pc);
         });
 
     if (std::find(load_success.begin(), load_success.end(), 0) != load_success.end())

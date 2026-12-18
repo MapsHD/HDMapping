@@ -1429,6 +1429,9 @@ Downsample::Result Downsample::save(const Params& params, const Base& base, Prog
         result.error = "no output file";
         return result;
     }
+    result.error = output_error(params);
+    if (!result.error.empty())
+        return result;
     fs::path temporary = params.output;
     temporary += ".downsample.tmp";
     std::error_code ec;

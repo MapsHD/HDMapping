@@ -339,6 +339,16 @@ int run_console(const std::string& title, int argc, char** argv)
         gigabytes(Downsample::memory_budget_bytes(p)),
         Downsample::work_folder(p).string());
 
+    if (!analyze_only)
+    {
+        const std::string error = Downsample::output_error(p);
+        if (!error.empty())
+        {
+            spdlog::error("{}", error);
+            return 2;
+        }
+    }
+
     Downsample::Base b;
     std::atomic<bool> done{ false };
     std::thread analysis(

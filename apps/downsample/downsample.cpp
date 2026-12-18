@@ -216,6 +216,15 @@ static void save_laz()
     if (path.empty())
         return;
     params.output = fs::path(path);
+    const std::string error = Downsample::output_error(params);
+    if (!error.empty())
+    {
+        spdlog::error("{}", error);
+        std::lock_guard<std::mutex> lock(result_mutex);
+        has_result = false;
+        last_error = error;
+        return;
+    }
     start_job(Downsample::base_matches(base, params) ? WorkerTask::Save : WorkerTask::AnalyzeAndSave);
 }
 

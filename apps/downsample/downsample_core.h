@@ -265,6 +265,14 @@ struct Downsample
         return {};
     }
 
+    static std::string output_error(const Params& params)
+    {
+        std::error_code ec;
+        if (!params.output.empty() && std::filesystem::equivalent(params.input, params.output, ec) && !ec)
+            return "the output file is the input file; choose another output file, the input is never overwritten";
+        return {};
+    }
+
     static bool keeps_every_point(const Params& params)
     {
         return !params.one_per_bucket && params.divisor == 1;

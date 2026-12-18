@@ -371,26 +371,37 @@ static void base_controls()
             static_cast<int>(base_histogram.edges.size()),
             ImPlotStairsFlags_Shaded);
         const ImVec4 red(1.0f, 0.0f, 0.0f, 1.0f);
-        if (e.noise_active)
+        if (e.noise_active && e.noise_max_count > 0)
         {
+            const double line = static_cast<double>(e.noise_max_count) + 1.0;
             ImPlot::SetNextLineStyle(red, 2.0f);
-            ImPlot::PlotInfLines("noise threshold", &e.noise_threshold, 1);
+            ImPlot::PlotInfLines("noise threshold", &line, 1);
         }
-        if (e.rounding_active)
+        if (e.rounding_active && e.rounding_max_count > 0)
         {
+            const double line = static_cast<double>(e.rounding_max_count) + 1.0;
             ImPlot::SetNextLineStyle(red, 2.0f);
-            ImPlot::PlotInfLines("rounding threshold", &e.rounding_threshold, 1);
+            ImPlot::PlotInfLines("rounding threshold", &line, 1);
         }
         histogram_tooltip();
         ImPlot::EndPlot();
     }
 
     const ImVec4 red_text(1.0f, 0.4f, 0.4f, 1.0f);
-    if (e.noise_active)
+    if (e.noise_active && e.noise_max_count == 0)
         ImGui::TextColored(
             red_text,
-            "Noise (fewer than %.3f points): %llu buckets (%.2f %%), %llu points (%.2f %%) removed",
-            e.noise_threshold,
+            "Noise filter removes nothing: no bucket has fewer points than the median bucket (%.1f) / %llu",
+            base.median(),
+            static_cast<unsigned long long>(params.noise_divisor));
+    else if (e.noise_active)
+        ImGui::TextColored(
+            red_text,
+            "Noise (buckets with at most %llu points, below the median bucket (%.1f) / %llu): %llu buckets (%.2f %%), %llu points "
+            "(%.2f %%) removed",
+            static_cast<unsigned long long>(e.noise_max_count),
+            base.median(),
+            static_cast<unsigned long long>(params.noise_divisor),
             static_cast<unsigned long long>(e.noise_buckets),
             percent(e.noise_buckets, base.buckets),
             static_cast<unsigned long long>(e.noise_points),
@@ -398,8 +409,8 @@ static void base_controls()
     if (e.rounding_active)
         ImGui::TextColored(
             red_text,
-            "Rounding (fewer than %.1f points): %llu buckets (%.2f %%), %llu points (%.2f %%) removed",
-            e.rounding_threshold,
+            "Rounding (buckets with at most %llu points): %llu buckets (%.2f %%), %llu points (%.2f %%) removed",
+            static_cast<unsigned long long>(e.rounding_max_count),
             static_cast<unsigned long long>(e.rounding_buckets),
             percent(e.rounding_buckets, base.buckets),
             static_cast<unsigned long long>(e.rounding_points),

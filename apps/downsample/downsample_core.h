@@ -60,7 +60,7 @@ struct Downsample
         Method method = Method::Median;
         EvenMedian even_median = EvenMedian::MeanOfMiddle;
         bool noise_filter = true;
-        uint64_t noise_divisor = 1000;
+        uint64_t noise_divisor = 20;
         bool one_per_bucket = false;
         uint64_t divisor = 10;
         Rounding rounding = Rounding::Nearest;
@@ -130,11 +130,11 @@ struct Downsample
     struct Estimate
     {
         bool noise_active = false;
-        double noise_threshold = 0.0;
+        uint64_t noise_max_count = 0;
         uint64_t noise_buckets = 0;
         uint64_t noise_points = 0;
         bool rounding_active = false;
-        double rounding_threshold = 0.0;
+        uint64_t rounding_max_count = 0;
         uint64_t rounding_buckets = 0;
         uint64_t rounding_points = 0;
         uint64_t buckets_out = 0;
@@ -301,10 +301,11 @@ struct Downsample
     {
         Estimate e;
         e.noise_active = params.noise_filter && params.noise_divisor != 0;
-        e.noise_threshold = e.noise_active ? base.median() / static_cast<double>(params.noise_divisor) : 0.0;
+        const uint64_t median_sum = base.median_low + base.median_high;
+        e.noise_max_count = e.noise_active && median_sum > 0 ? (median_sum - 1) / (2 * params.noise_divisor) : 0;
         const uint64_t d = params.divisor == 0 ? 1 : params.divisor;
         e.rounding_active = !params.one_per_bucket && params.rounding != Rounding::Up && d > 1;
-        e.rounding_threshold = !e.rounding_active ? 0.0 : (params.rounding == Rounding::Down ? static_cast<double>(d) : 0.5 * d);
+        e.rounding_max_count = !e.rounding_active ? 0 : (params.rounding == Rounding::Down ? d - 1 : (d - 1) / 2);
         for (const auto& [count, buckets] : base.buckets_by_count)
         {
             if (is_noise(count, base, params))

@@ -82,7 +82,7 @@ void print_usage(const std::string& title, const char* program)
               << "   --even-median mean|lower    Median of an even number of values: mean of the two middle values\n"
               << "                               (default) or the lower one\n"
               << "   --noise-divisor <N>         Remove buckets with fewer points than the median bucket / N\n"
-              << "                               (whole number >= 1, default 1000)\n"
+              << "                               (whole number >= 1, default 20)\n"
               << "   --no-noise-filter           Skip the noise filter (it is on by default)\n"
               << "   --divisor <D>               A bucket with n points keeps n / D points (whole number >= 1,\n"
               << "                               default 10; D = 1 keeps every point unchanged)\n"
@@ -280,18 +280,23 @@ static void print_base(const Downsample::Base& b, const Downsample::Params& p)
         spdlog::info("{} part(s), {:.1f} GB of work files", b.parts, gigabytes(b.work_bytes));
 
     const Downsample::Estimate e = Downsample::estimate(b, p);
-    if (e.noise_active)
+    if (e.noise_active && e.noise_max_count == 0)
         spdlog::info(
-            "noise (buckets with fewer than {:.3f} points): {} buckets ({:.2f}%), {} points ({:.2f}%) removed",
-            e.noise_threshold,
+            "noise filter removes nothing: no bucket has fewer points than the median bucket ({}) / {}", b.median(), p.noise_divisor);
+    else if (e.noise_active)
+        spdlog::info(
+            "noise (buckets with at most {} points, below the median bucket ({}) / {}): {} buckets ({:.2f}%), {} points ({:.2f}%) removed",
+            e.noise_max_count,
+            b.median(),
+            p.noise_divisor,
             e.noise_buckets,
             percent(e.noise_buckets, b.buckets),
             e.noise_points,
             percent(e.noise_points, b.points));
     if (e.rounding_active)
         spdlog::info(
-            "rounding (buckets with fewer than {:.1f} points): {} buckets ({:.2f}%), {} points ({:.2f}%) removed",
-            e.rounding_threshold,
+            "rounding (buckets with at most {} points): {} buckets ({:.2f}%), {} points ({:.2f}%) removed",
+            e.rounding_max_count,
             e.rounding_buckets,
             percent(e.rounding_buckets, b.buckets),
             e.rounding_points,

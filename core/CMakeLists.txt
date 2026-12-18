@@ -137,6 +137,11 @@ endif()
 
 add_core_target(core TRUE)
 target_link_libraries(core PUBLIC core_pfd)
+if(APPLE)
+    target_sources(core PRIVATE src/processing_activity.mm)
+    set_source_files_properties(src/processing_activity.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(core PRIVATE "-framework Foundation")
+endif()
 
 target_precompile_headers(core
         PRIVATE include/pch/pch.h

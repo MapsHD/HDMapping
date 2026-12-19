@@ -493,15 +493,31 @@ std::vector<std::tuple<std::pair<double, double>, Eigen::Vector3f, Eigen::Vector
             std::ifstream myfile(imu_file);
             if (myfile.is_open())
             {
-                while (myfile)
+                // a row whose 7 values cannot be read is skipped, so that it is not filled with whatever the previous row left in `data`
+                // (the end of the file is no longer read as one more, empty row); blank lines are not rows
+                size_t rows = 0;
+                size_t skippedRows = 0;
+                size_t firstSkippedRow = 0;
+                std::string line;
+                while (std::getline(myfile, line))
                 {
+                    if (line.find_first_not_of(" \t\r") == std::string::npos)
+                    {
+                        continue;
+                    }
+                    rows++;
                     double data[7];
                     double timestampUnix = 0.0;
                     int imuId = 0;
-                    std::string line;
-                    std::getline(myfile, line);
                     std::istringstream iss(line);
-                    iss >> data[0] >> data[1] >> data[2] >> data[3] >> data[4] >> data[5] >> data[6];
+                    if (!(iss >> data[0] >> data[1] >> data[2] >> data[3] >> data[4] >> data[5] >> data[6]))
+                    {
+                        if (skippedRows++ == 0)
+                        {
+                            firstSkippedRow = rows;
+                        }
+                        continue;
+                    }
                     if (!iss.eof())
                     {
                         iss >> imuId;
@@ -518,6 +534,11 @@ std::vector<std::tuple<std::pair<double, double>, Eigen::Vector3f, Eigen::Vector
 
                         all_data.emplace_back(std::pair(data[0] / 1e9, timestampUnix / 1e9), gyr, acc);
                     }
+                }
+                if (skippedRows > 0)
+                {
+                    std::cout << "load_imu warning for file: '" << imu_file << "': skipped " << skippedRows << " of " << rows
+                              << " rows, first: row " << firstSkippedRow << " (the 7 values could not be read)" << std::endl;
                 }
                 myfile.close();
             }

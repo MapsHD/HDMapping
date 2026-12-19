@@ -363,6 +363,19 @@ if (MSVC)
     target_compile_definitions(session_intensity_panoramas PRIVATE _USE_MATH_DEFINES)
 endif()
 
+# downsample_laz: voxel-grid downsampling of one point cloud or of all point
+# clouds of a session, copied to a new folder. Reads the session file as plain
+# JSON, so laszip + nlohmann json + spdlog is the whole dependency set.
+add_executable(downsample_laz downsample_laz.cpp)
+
+target_include_directories(
+  downsample_laz PRIVATE
+  ${REPOSITORY_DIRECTORY}/shared/include
+  ${THIRDPARTY_DIRECTORY}/json/include
+  ${LASZIP_INCLUDE_DIR}/LASzip/include)
+
+target_link_libraries(downsample_laz PRIVATE ${PLATFORM_LASZIP_LIB} ${PLATFORM_MISCELLANEOUS_LIBS} spdlog::spdlog)
+
 # These are built whenever BUILD_WITH_CLI_TOOLS is ON (the default), so they
 # ship in the DEB package alongside the GUI apps.
 hdmapping_install_app(
@@ -377,5 +390,6 @@ hdmapping_install_app(
   mcap_to_laz
   ouster_pcap_to_laz
   hesai_pcap_to_laz
+  downsample_laz
   session_intensity_panoramas
   session_to_mcap)

@@ -35,7 +35,6 @@ class GroundControlPoints
 {
 public:
     GroundControlPoints() = default;
-    ~GroundControlPoints() = default;
 
     std::vector<GroundControlPoint> gpcs;
     double default_lidar_height_above_ground = 0.15;

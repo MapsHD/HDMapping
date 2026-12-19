@@ -2028,8 +2028,8 @@ void appendSession(const std::string& ps)
         for (auto& pc : session.point_clouds_container.point_clouds)
             pc.point_size = point_size;
 
-        sessions.push_back(session);
-        if (session.is_ground_truth)
+        sessions.push_back(std::move(session));
+        if (sessions.back().is_ground_truth)
             index_gt = sessions.size() - 1;
     }
 }
@@ -2037,32 +2037,27 @@ void appendSession(const std::string& ps)
 // Reorders (ground truth first), recolors and re-uploads the loaded sessions.
 void finishLoadingSessions()
 {
-    // reorder
-    std::vector<Session> sessions_reorder;
-    std::vector<std::string> session_file_names_reordered;
-
-    std::map<int, int> map_reorder;
-    // project_settings.session_file_names.
-    int new_index = 0;
+    // reorder: ground truth sessions first. The order is decided before any session is moved, and each session is
+    // moved, not copied, so the points of all sessions are not held twice.
+    std::vector<size_t> order;
     for (size_t i = 0; i < sessions.size(); i++)
-    {
         if (sessions[i].is_ground_truth)
-        {
-            sessions_reorder.push_back(sessions[i]);
-            session_file_names_reordered.push_back(project_settings.session_file_names[i]);
-            map_reorder[i] = new_index++;
-        }
-    }
+            order.push_back(i);
     for (size_t i = 0; i < sessions.size(); i++)
-    {
         if (!sessions[i].is_ground_truth)
-        {
-            sessions_reorder.push_back(sessions[i]);
-            session_file_names_reordered.push_back(project_settings.session_file_names[i]);
-            map_reorder[i] = new_index++;
-        }
+            order.push_back(i);
+
+    std::vector<Session> sessions_reorder;
+    sessions_reorder.reserve(sessions.size());
+    std::vector<std::string> session_file_names_reordered;
+    std::map<int, int> map_reorder;
+    for (size_t new_index = 0; new_index < order.size(); new_index++)
+    {
+        sessions_reorder.push_back(std::move(sessions[order[new_index]]));
+        session_file_names_reordered.push_back(project_settings.session_file_names[order[new_index]]);
+        map_reorder[static_cast<int>(order[new_index])] = static_cast<int>(new_index);
     }
-    sessions = sessions_reorder;
+    sessions = std::move(sessions_reorder);
     project_settings.session_file_names = session_file_names_reordered;
 
     for (auto& e : edges)

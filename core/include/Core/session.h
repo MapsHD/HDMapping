@@ -3,6 +3,7 @@
 #include <Core/point_clouds.h>
 
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <Core/control_points.h>
@@ -13,7 +14,6 @@ class Session
 {
 public:
     Session() = default;
-    ~Session() = default;
 
     PointClouds point_clouds_container;
     std::string working_directory = "";
@@ -45,3 +45,7 @@ public:
         bool apply_pose,
         double threshould_output_filter);
 };
+
+// Step 3 keeps sessions in a std::vector. A user-declared destructor in Session or any of its members removes the
+// implicit move, so every push_back and reallocation would copy all points of every session.
+static_assert(std::is_nothrow_move_constructible_v<Session>, "Session must stay cheaply movable");

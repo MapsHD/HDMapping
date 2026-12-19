@@ -47,6 +47,7 @@
 #include <Core/observation_picking.h>
 #include <Core/pfd_wrapper.hpp>
 #include <Core/pose_graph_slam.h>
+#include <Core/processing_activity.h>
 #include <Core/raylib_render.hpp>
 #include <Core/registration_plane_feature.h>
 #include <Core/session.h>
@@ -7638,6 +7639,7 @@ int main(int argc, char* argv[])
         // search for available geoid models in the system and populate the menu
         geoids = GNSS::get_available_geoids();
 
+        [[maybe_unused]] ProcessingActivity activity;
         initGL(&argc, argv, winTitle, display, mouse);
 
         if (argc > 1)

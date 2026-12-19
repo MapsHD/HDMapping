@@ -14,6 +14,11 @@
 namespace raylib_widgets
 {
 
+    inline constexpr char kSettingsShortcut[] = SHORTCUT_CTRL "+,";
+
+    //! True once per Settings shortcut press outside text editing and popups.
+    bool isSettingsShortcutPressed();
+
     //! True while the platform's shortcut modifier is held, read from raylib: Cmd on macOS, Ctrl elsewhere.
     bool isShortcutModifierDown();
 

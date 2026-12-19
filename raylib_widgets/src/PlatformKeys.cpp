@@ -1,4 +1,5 @@
 #include <RaylibWidgets/PlatformKeys.h>
+#include <imgui.h>
 #include <raylib.h>
 
 namespace raylib_widgets
@@ -14,6 +15,12 @@ namespace raylib_widgets
         constexpr int kModifierRight = KEY_RIGHT_CONTROL;
 #endif
     } // namespace
+
+    bool isSettingsShortcutPressed()
+    {
+        return ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Comma) && !ImGui::GetIO().WantTextInput &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+    }
 
     bool isShortcutModifierDown()
     {

@@ -22,6 +22,7 @@
 #include <spdlog/spdlog.h>
 
 #include "console_progress.h"
+#include "mandeye_calibration_files.h"
 
 namespace fs = std::filesystem;
 
@@ -203,42 +204,6 @@ namespace
         std::unordered_map<int, Eigen::Affine3d> per_sensor;
         int imu_id_to_use = 0;
     };
-
-    // Mirrors lidar_odometry.cpp's load_data(): a session directory carries one
-    // calibration file (calibration.json/.mjc, skipping camera-calibration jsons
-    // named status*/cam0*/cam1*) and one .sn file describing every chunk.
-    void find_calibration_files(const fs::path& dir, std::string& calibration_file, std::string& sn_file)
-    {
-        std::vector<std::string> jsons, mjcs, sns;
-        for (const auto& entry : fs::directory_iterator(dir))
-        {
-            if (!entry.is_regular_file())
-                continue;
-            const std::string ext = to_lower(entry.path().extension().string());
-            if (ext == ".json")
-            {
-                const std::string stem = to_lower(entry.path().stem().string());
-                if (stem.starts_with("status") || stem.starts_with("cam0") || stem.starts_with("cam1"))
-                    continue;
-                jsons.push_back(entry.path().string());
-            }
-            else if (ext == ".mjc")
-                mjcs.push_back(entry.path().string());
-            else if (ext == ".sn")
-                sns.push_back(entry.path().string());
-        }
-        std::sort(jsons.begin(), jsons.end());
-        std::sort(mjcs.begin(), mjcs.end());
-        std::sort(sns.begin(), sns.end());
-
-        if (!jsons.empty())
-            calibration_file = jsons.front();
-        else if (!mjcs.empty())
-            calibration_file = mjcs.front();
-
-        if (!sns.empty())
-            sn_file = sns.front();
-    }
 
     // Loads an MLvxCalib calibration.json/.mjc + .sn pair (see
     // lidar_odometry_utils.h's MLvxCalib namespace doc comment for the file

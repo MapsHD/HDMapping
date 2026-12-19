@@ -26,12 +26,14 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <string>
 
 #include <spdlog/spdlog.h>
 
 #include "console_progress.h"
+#include "mandeye_calibration_files.h"
 
 namespace fs = std::filesystem;
 
@@ -212,11 +214,47 @@ namespace
     // load_imu() reads a single sensor's stream out of an imuNNNN.csv (see its doc
     // comment in lidar_odometry_utils.h): on a rig with more than one IMU, rows
     // carry an optional "imuId" column and only rows matching this id are kept.
-    // session_to_mcap has no per-sensor calibration to resolve which id is "the"
-    // IMU (a session keeps no raw IMU/calibration provenance at all), so it
-    // always reads id 0 and instead warns when a file actually contains more
-    // than one id -- see distinct_imu_ids() below.
-    constexpr int kImuIdToUse = 0;
+    // A session keeps no raw IMU/calibration provenance, but the original
+    // recording does: its calibration names the IMU lidar_odometry_step_1 uses
+    // (imuToUse, a serial number) and its .sn file maps serial numbers to ids.
+    // Returns that id, found the same way laz_to_mcap does, or nothing (after a
+    // warning that says why) when the recording lacks either file.
+    std::optional<int> imu_id_from_calibration(const fs::path& raw_dir)
+    {
+        std::string calibration_file, sn_file;
+        find_calibration_files(raw_dir, calibration_file, sn_file);
+
+        std::string problem;
+        if (calibration_file.empty())
+            problem = "no calibration file (calibration.json/.mjc)";
+        else if (sn_file.empty())
+            problem = "no .sn file";
+        else
+        {
+            const std::string imu_sn = MLvxCalib::GetImuSnToUse(calibration_file);
+            const auto id_to_sn = MLvxCalib::GetIdToSnMapping(sn_file);
+            if (imu_sn.empty())
+                problem = calibration_file + " names no IMU (imuToUse)";
+            else if (id_to_sn.empty())
+                problem = sn_file + " lists no sensors";
+            else
+            {
+                const int id = MLvxCalib::GetImuIdToUse(id_to_sn, imu_sn);
+                const auto it = id_to_sn.find(id);
+                if (it != id_to_sn.end() && it->second == imu_sn)
+                {
+                    spdlog::info("Using IMU id {} (serial '{}' from {})", id, imu_sn, calibration_file);
+                    return id;
+                }
+                problem = "IMU serial '" + imu_sn + "' (imuToUse in " + calibration_file + ") is not in " + sn_file;
+            }
+        }
+        spdlog::warn(
+            "{}: {} - reading IMU id 0, the IMU lidar_odometry_step_1 uses only if the recording has a single IMU",
+            raw_dir.string(),
+            problem);
+        return std::nullopt;
+    }
 
     // Splits a line the same way load_imu()'s CSVFormat does (space/comma/tab
     // delimited), just for peeking at the header/imuId column below.
@@ -278,10 +316,15 @@ namespace
     }
 
     // Reads every imu*.csv in raw_dir (mandeye's imuNNNN.csv chunk convention)
-    // and merges them into one timestamp-sorted stream, always using IMU id 0
-    // (warning first if any file actually carries more than one IMU id).
+    // and merges them into one timestamp-sorted stream of the IMU id
+    // lidar_odometry_step_1 uses (see imu_id_from_calibration()), or of id 0
+    // when the recording has no calibration (warning again if any file
+    // actually carries more than one IMU id).
     std::vector<rosbags::McapImuSample> load_all_imu(const fs::path& raw_dir)
     {
+        const std::optional<int> calibrated_imu_id = imu_id_from_calibration(raw_dir);
+        const int imu_id = calibrated_imu_id.value_or(0);
+
         std::vector<std::string> csvs;
         for (const auto& entry : fs::directory_iterator(raw_dir))
         {
@@ -301,19 +344,22 @@ namespace
             const auto ids = distinct_imu_ids(csv);
             all_ids.insert(ids.begin(), ids.end());
         }
-        if (all_ids.size() > 1)
+        if (!calibrated_imu_id && all_ids.size() > 1)
         {
             std::string ids_str;
             for (int id : all_ids)
                 ids_str += (ids_str.empty() ? "" : ", ") + std::to_string(id);
             spdlog::warn(
-                "{} carries more than one IMU (ids: {}) - session_to_mcap always reads id {}", raw_dir.string(), ids_str, kImuIdToUse);
+                "{} carries more than one IMU (ids: {}) - reading id {}, which may not be the IMU lidar_odometry_step_1 uses",
+                raw_dir.string(),
+                ids_str,
+                imu_id);
         }
 
         std::vector<rosbags::McapImuSample> out;
         for (const auto& csv : csvs)
         {
-            const auto imu_data = load_imu(csv, kImuIdToUse);
+            const auto imu_data = load_imu(csv, imu_id);
             for (const auto& [ts, gyr, acc] : imu_data)
             {
                 rosbags::McapImuSample s{};
@@ -347,7 +393,8 @@ namespace
         spdlog::error("  --raw-dir <dir>         original mandeye recording directory (imuNNNN.csv files);");
         spdlog::error("                          a session keeps no raw IMU samples, so this is the only way");
         spdlog::error("                          to include /imu. Omitted: lidar + tf only, no /imu channel is written.");
-        spdlog::error("                          Always reads IMU id 0; warns if a file carries more than one IMU id.");
+        spdlog::error("                          Reads the IMU named by the recording's calibration (imuToUse + .sn),");
+        spdlog::error("                          as lidar_odometry_step_1 does; without them IMU id 0, with a warning.");
         spdlog::error("  --lidar-topic <name>    lidar PointCloud2 topic (default: /lidar_points)");
         spdlog::error("  --imu-topic <name>      IMU topic (default: /imu)");
         spdlog::error("  --tf-topic <name>       tf topic (default: /tf)");

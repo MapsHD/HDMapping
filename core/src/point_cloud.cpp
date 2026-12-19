@@ -189,10 +189,11 @@ bool PointCloud::load_pc(const std::string& input_file_name, bool load_cache_mod
         this->intensities.emplace_back(point->intensity);
         this->timestamps.emplace_back(p.timestamp);
 
+        // 16-bit LAS RGB -> 8-bit (>> 8, as the other LAS readers) -> 0..1
         Eigen::Vector3d color(
-            static_cast<float>(point->rgb[0]) / 256.0,
-            static_cast<float>(point->rgb[1]) / 256.0,
-            static_cast<float>(point->rgb[2]) / 256.0);
+            static_cast<double>(point->rgb[0] >> 8) / 255.0,
+            static_cast<double>(point->rgb[1] >> 8) / 255.0,
+            static_cast<double>(point->rgb[2] >> 8) / 255.0);
 
         this->colors.push_back(color);
 
@@ -200,8 +201,7 @@ bool PointCloud::load_pc(const std::string& input_file_name, bool load_cache_mod
     }
 
     laszip_close_reader(laszip_reader);
-    // laszip_clean(laszip_reader);
-    // laszip_destroy(laszip_reader);
+    laszip_destroy(laszip_reader);
 
     // std::cout << std::setprecision(20);
     // std::cout << "min_ts " << min_ts << std::endl;

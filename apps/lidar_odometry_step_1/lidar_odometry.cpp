@@ -48,6 +48,40 @@ static bool step_1_failed(const LidarOdometryParams& params, const std::string& 
     return false;
 }
 
+// Applies the LiDAR->body extrinsic to every point.
+static void apply_lidar_extrinsic(std::vector<Point3Di>& points, const Eigen::Affine3d& T_lidar_to_body)
+{
+    for (auto& p : points)
+        p.point = T_lidar_to_body * p.point;
+}
+
+// Estimates the LiDAR frame roll/pitch [deg] from the accelerometer of the first
+// rest_s seconds of imu_data (assumed still and level). Returns false if too few samples.
+static bool estimate_frame_angles_from_rest(const Imu& imu_data, double rest_s, int min_samples, double& roll_deg, double& pitch_deg)
+{
+    if (imu_data.empty())
+        return false;
+    const double t0 = std::get<0>(imu_data.front()).first;
+    double sax = 0.0, say = 0.0, saz = 0.0;
+    int n = 0;
+    for (const auto& [tp, gyr, acc] : imu_data)
+    {
+        if (tp.first > t0 + rest_s)
+            break;
+        sax += acc.x();
+        say += acc.y();
+        saz += acc.z();
+        n++;
+    }
+    if (n < min_samples)
+        return false;
+    const double ax = sax / n, ay = say / n, az = saz / n;
+    // acc at rest = R_lidar_to_body^T * (0,0,g) -> roll/pitch of the frame
+    roll_deg = std::atan2(ay, az) * 180.0 / M_PI;
+    pitch_deg = std::atan2(-ax, std::sqrt(ay * ay + az * az)) * 180.0 / M_PI;
+    return true;
+}
+
 //! Runs the IMU rest detection over the whole trajectory: the [start, end] LiDAR-clock times [s] at rest.
 static std::vector<std::pair<double, double>> detect_stationary_segments(const Trajectory& trajectory, const LidarOdometryParams& params)
 {
@@ -188,6 +222,34 @@ static bool load_from_source(
             return std::get<0>(a).first < std::get<0>(b).first;
         });
 
+        // --- Auto frame angles from the initial rest (IMU still in LiDAR frame here)
+    if (params.angle_frame_auto)
+    {
+        double roll_deg = 0.0, pitch_deg = 0.0;
+        if (estimate_frame_angles_from_rest(
+                imu_data, params.angle_frame_auto_rest_s, params.angle_frame_auto_min_samples, roll_deg, pitch_deg))
+        {
+            params.angle_frame_roll_deg = roll_deg;
+            params.angle_frame_pitch_deg = pitch_deg;
+            std::cout << "Auto frame angles from rest: roll=" << roll_deg << " pitch=" << pitch_deg << " deg\n";
+        }
+        else
+        {
+            std::cerr << "Auto frame angles: not enough rest samples in the first " << params.angle_frame_auto_rest_s
+                      << " s, keeping configured values\n";
+        }
+    }
+
+    // Always derive imu_offset_q* from the frame angles (identity when both are 0),
+    // so a previous run's offset cannot linger.
+    {
+        const Eigen::Quaterniond q = build_imu_offset_from_frame_angles(params);
+        params.imu_offset_qw = q.w();
+        params.imu_offset_qx = q.x();
+        params.imu_offset_qy = q.y();
+        params.imu_offset_qz = q.z();
+    }
+
     if (params.imu_offset_qw != 1.0 || params.imu_offset_qx != 0.0 || params.imu_offset_qy != 0.0 || params.imu_offset_qz != 0.0)
     {
         const Eigen::Quaterniond imu_offset(params.imu_offset_qw, params.imu_offset_qx, params.imu_offset_qy, params.imu_offset_qz);
@@ -249,6 +311,9 @@ static bool load_from_source(
     filter.xy_inner = params.filter_threshold_xy_inner;
     filter.xy_outer = params.filter_threshold_xy_outer;
 
+    const Eigen::Affine3d T_lidar_to_body = build_lidar_to_body(params);
+    const bool has_extrinsic = !T_lidar_to_body.matrix().isApprox(Eigen::Matrix4d::Identity(), 1e-12);
+
     params.raw_cloud_loader.reset();
     if (params.lazy_load_raw_clouds)
     {
@@ -264,6 +329,8 @@ static bool load_from_source(
         L.n.assign(minSize, 0);
         L.loaded.assign(minSize, 0);
         L.done.assign(minSize, 0);
+        L.extrinsic = T_lidar_to_body;
+        L.has_extrinsic = has_extrinsic;
         std::vector<std::vector<LidarGap>> gaps_in_file(minSize);
         // a skipped file's cloud is never read: it counts as done
         chunks_done = std::min(firstUsedFile, minSize);
@@ -275,6 +342,8 @@ static bool load_from_source(
             [&](size_t i)
             {
                 auto data = source->loadPoints(i, filter);
+                if (has_extrinsic)
+                    apply_lidar_extrinsic(data, T_lidar_to_body);
                 chunk_loaded(i);
                 // after the read: a cloud drive may report other metadata once it has downloaded the file
                 L.stamp[i] = source->stamp(i);
@@ -310,6 +379,8 @@ static bool load_from_source(
         [&](size_t i)
         {
             auto data = source->loadPoints(i, filter);
+            if (has_extrinsic)
+                apply_lidar_extrinsic(data, T_lidar_to_body);
             chunk_loaded(i);
 
             // Optional calibration validation (first file only)

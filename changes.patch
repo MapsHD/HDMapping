@@ -1,0 +1,273 @@
+diff --git a/3rdparty/fbow b/3rdparty/fbow
+--- a/3rdparty/fbow
++++ b/3rdparty/fbow
+@@ -1 +1 @@
+-Subproject commit e148dbcbd8ee1976b1b07988b5761a9171b9f01a
++Subproject commit e148dbcbd8ee1976b1b07988b5761a9171b9f01a-dirty
+diff --git a/apps/lidar_odometry_step_1/lidar_odometry.cpp b/apps/lidar_odometry_step_1/lidar_odometry.cpp
+index 7c202074..ba70fdfd 100644
+--- a/apps/lidar_odometry_step_1/lidar_odometry.cpp
++++ b/apps/lidar_odometry_step_1/lidar_odometry.cpp
+@@ -48,6 +48,40 @@ static bool step_1_failed(const LidarOdometryParams& params, const std::string&
+     return false;
+ }
+ 
++// Applies the LiDAR->body extrinsic to every point.
++static void apply_lidar_extrinsic(std::vector<Point3Di>& points, const Eigen::Affine3d& T_lidar_to_body)
++{
++    for (auto& p : points)
++        p.point = T_lidar_to_body * p.point;
++}
++
++// Estimates the LiDAR frame roll/pitch [deg] from the accelerometer of the first
++// rest_s seconds of imu_data (assumed still and level). Returns false if too few samples.
++static bool estimate_frame_angles_from_rest(const Imu& imu_data, double rest_s, int min_samples, double& roll_deg, double& pitch_deg)
++{
++    if (imu_data.empty())
++        return false;
++    const double t0 = std::get<0>(imu_data.front()).first;
++    double sax = 0.0, say = 0.0, saz = 0.0;
++    int n = 0;
++    for (const auto& [tp, gyr, acc] : imu_data)
++    {
++        if (tp.first > t0 + rest_s)
++            break;
++        sax += acc.x();
++        say += acc.y();
++        saz += acc.z();
++        n++;
++    }
++    if (n < min_samples)
++        return false;
++    const double ax = sax / n, ay = say / n, az = saz / n;
++    // acc at rest = R_lidar_to_body^T * (0,0,g) -> roll/pitch of the frame
++    roll_deg = std::atan2(ay, az) * 180.0 / M_PI;
++    pitch_deg = std::atan2(-ax, std::sqrt(ay * ay + az * az)) * 180.0 / M_PI;
++    return true;
++}
++
+ //! Runs the IMU rest detection over the whole trajectory: the [start, end] LiDAR-clock times [s] at rest.
+ static std::vector<std::pair<double, double>> detect_stationary_segments(const Trajectory& trajectory, const LidarOdometryParams& params)
+ {
+@@ -188,6 +222,34 @@ static bool load_from_source(
+             return std::get<0>(a).first < std::get<0>(b).first;
+         });
+ 
++        // --- Auto frame angles from the initial rest (IMU still in LiDAR frame here)
++    if (params.angle_frame_auto)
++    {
++        double roll_deg = 0.0, pitch_deg = 0.0;
++        if (estimate_frame_angles_from_rest(
++                imu_data, params.angle_frame_auto_rest_s, params.angle_frame_auto_min_samples, roll_deg, pitch_deg))
++        {
++            params.angle_frame_roll_deg = roll_deg;
++            params.angle_frame_pitch_deg = pitch_deg;
++            std::cout << "Auto frame angles from rest: roll=" << roll_deg << " pitch=" << pitch_deg << " deg\n";
++        }
++        else
++        {
++            std::cerr << "Auto frame angles: not enough rest samples in the first " << params.angle_frame_auto_rest_s
++                      << " s, keeping configured values\n";
++        }
++    }
++
++    // Always derive imu_offset_q* from the frame angles (identity when both are 0),
++    // so a previous run's offset cannot linger.
++    {
++        const Eigen::Quaterniond q = build_imu_offset_from_frame_angles(params);
++        params.imu_offset_qw = q.w();
++        params.imu_offset_qx = q.x();
++        params.imu_offset_qy = q.y();
++        params.imu_offset_qz = q.z();
++    }
++
+     if (params.imu_offset_qw != 1.0 || params.imu_offset_qx != 0.0 || params.imu_offset_qy != 0.0 || params.imu_offset_qz != 0.0)
+     {
+         const Eigen::Quaterniond imu_offset(params.imu_offset_qw, params.imu_offset_qx, params.imu_offset_qy, params.imu_offset_qz);
+@@ -249,6 +311,9 @@ static bool load_from_source(
+     filter.xy_inner = params.filter_threshold_xy_inner;
+     filter.xy_outer = params.filter_threshold_xy_outer;
+ 
++    const Eigen::Affine3d T_lidar_to_body = build_lidar_to_body(params);
++    const bool has_extrinsic = !T_lidar_to_body.matrix().isApprox(Eigen::Matrix4d::Identity(), 1e-12);
++
+     params.raw_cloud_loader.reset();
+     if (params.lazy_load_raw_clouds)
+     {
+@@ -264,6 +329,8 @@ static bool load_from_source(
+         L.n.assign(minSize, 0);
+         L.loaded.assign(minSize, 0);
+         L.done.assign(minSize, 0);
++        L.extrinsic = T_lidar_to_body;
++        L.has_extrinsic = has_extrinsic;
+         std::vector<std::vector<LidarGap>> gaps_in_file(minSize);
+         // a skipped file's cloud is never read: it counts as done
+         chunks_done = std::min(firstUsedFile, minSize);
+@@ -275,6 +342,8 @@ static bool load_from_source(
+             [&](size_t i)
+             {
+                 auto data = source->loadPoints(i, filter);
++                if (has_extrinsic)
++                    apply_lidar_extrinsic(data, T_lidar_to_body);
+                 chunk_loaded(i);
+                 // after the read: a cloud drive may report other metadata once it has downloaded the file
+                 L.stamp[i] = source->stamp(i);
+@@ -310,6 +379,8 @@ static bool load_from_source(
+         [&](size_t i)
+         {
+             auto data = source->loadPoints(i, filter);
++            if (has_extrinsic)
++                apply_lidar_extrinsic(data, T_lidar_to_body);
+             chunk_loaded(i);
+ 
+             // Optional calibration validation (first file only)
+diff --git a/apps/lidar_odometry_step_1/lidar_odometry_gui.cpp b/apps/lidar_odometry_step_1/lidar_odometry_gui.cpp
+index 4eba5ac7..5a9aadd5 100644
+--- a/apps/lidar_odometry_step_1/lidar_odometry_gui.cpp
++++ b/apps/lidar_odometry_step_1/lidar_odometry_gui.cpp
+@@ -940,6 +940,7 @@ void settings_gui()
+                 params.imu_offset_qy = imu_offset[2];
+                 params.imu_offset_qz = imu_offset[3];
+             }
++
+             if (ImGui::IsItemHovered())
+                 ImGui::SetTooltip(
+                     "rotation from the IMU frame to the lidar frame applied to the IMU readings during load,\n"
+@@ -964,6 +965,25 @@ void settings_gui()
+                 ImGui::SetNextItemWidth(ImGuiNumberWidth);
+                 ImGui::InputDouble("Rest acc threshold [m/s^2]", &params.stationary_rest_th_acc, 0.0, 0.0, "%.2f");
+             }
++            #if WITH_GUI == 1
++            ImGui::SeparatorText("LiDAR frame mounting");
++            ImGui::Checkbox("Auto (estimate from initial rest)##angle_frame_auto", &params.angle_frame_auto);
++            if (params.angle_frame_auto)
++            {
++                ImGui::BeginDisabled();
++                ImGui::InputDouble("Frame roll##angle_frame_roll", &params.angle_frame_roll_deg, 0.0, 0.0, "%.2f");
++                ImGui::InputDouble("Frame pitch##angle_frame_pitch", &params.angle_frame_pitch_deg, 0.0, 0.0, "%.2f");
++                ImGui::EndDisabled();
++                ImGui::InputDouble("Rest window [s]##angle_frame_auto_rest", &params.angle_frame_auto_rest_s, 0.5, 1.0, "%.1f");
++                ImGui::InputInt("Min rest samples##angle_frame_auto_min", &params.angle_frame_auto_min_samples);
++                ImGui::TextDisabled("roll/pitch are estimated from the accelerometer of the first rest window");
++            }
++            else
++            {
++                ImGui::InputDouble("Frame roll##angle_frame_roll", &params.angle_frame_roll_deg, 0.1, 1.0, "%.2f");
++                ImGui::InputDouble("Frame pitch##angle_frame_pitch", &params.angle_frame_pitch_deg, 0.1, 1.0, "%.2f");
++            }
++#endif
+ 
+             ImGui::NewLine();
+         }
+diff --git a/apps/lidar_odometry_step_1/lidar_odometry_utils.h b/apps/lidar_odometry_step_1/lidar_odometry_utils.h
+index 6d23a086..114953b5 100644
+--- a/apps/lidar_odometry_step_1/lidar_odometry_utils.h
++++ b/apps/lidar_odometry_step_1/lidar_odometry_utils.h
+@@ -120,6 +120,16 @@ struct LidarOdometryParams
+     double imu_offset_qy = 0.0;
+     double imu_offset_qz = 0.0;
+ 
++    // Frame mounting angles [deg]: rotation from the LiDAR frame to the body frame.
++    // roll -> about body X, pitch -> about body Y. Applied to points and IMU during load.
++    double angle_frame_roll_deg = 0.0;
++    double angle_frame_pitch_deg = 0.0;
++    // If true, roll/pitch are estimated from the accelerometer of the first rest window
++    // (IMU still in LiDAR frame, before rotate_imu); the two fields above become outputs.
++    bool angle_frame_auto = false;
++    double angle_frame_auto_rest_s = 10.0; // duration of the initial rest window [s]
++    int angle_frame_auto_min_samples = 100; // min IMU samples in that window
++
+     // AHRS type selection: false = Fusion (Madgwick, default), true = VQF
+     bool use_vqf = false;
+ 
+@@ -287,6 +297,25 @@ struct LidarOdometryParams
+     bool ablation_study_use_anisotropic_weighting = true;
+ };
+ 
++// Rotation from the LiDAR frame to the body frame from the mounting angles [deg].
++// body <- lidar: R = Ry(pitch) * Rx(roll).
++inline Eigen::Affine3d build_lidar_to_body(const LidarOdometryParams& p)
++{
++    const double r = p.angle_frame_roll_deg * M_PI / 180.0;
++    const double q = p.angle_frame_pitch_deg * M_PI / 180.0;
++    Eigen::Affine3d T = Eigen::Affine3d::Identity();
++    T.linear() = (Eigen::AngleAxisd(q, Eigen::Vector3d::UnitY()) * Eigen::AngleAxisd(r, Eigen::Vector3d::UnitX())).toRotationMatrix();
++    return T;
++}
++
++// Quaternion for imu_offset_q* from the same angles (identity when both are 0).
++inline Eigen::Quaterniond build_imu_offset_from_frame_angles(const LidarOdometryParams& p)
++{
++    Eigen::Quaterniond q(build_lidar_to_body(p).linear());
++    q.normalize();
++    return q;
++}
++
+ inline VQFParams buildVQFParams(const LidarOdometryParams& p)
+ {
+     VQFParams vp;
+diff --git a/apps/lidar_odometry_step_1/raw_cloud_loader.cpp b/apps/lidar_odometry_step_1/raw_cloud_loader.cpp
+index d467012d..7f0712db 100644
+--- a/apps/lidar_odometry_step_1/raw_cloud_loader.cpp
++++ b/apps/lidar_odometry_step_1/raw_cloud_loader.cpp
+@@ -26,6 +26,11 @@ bool RawCloudLoader::ensure(std::vector<std::vector<Point3Di>>& ppf, size_t i)
+     if (const std::string why = stamp_change(*this, i); !why.empty())
+         return refuse("changed or vanished since it was first read", why);
+     ppf[i] = source->loadPoints(i, filter);
++    if (has_extrinsic)
++    {
++        for (auto& p : ppf[i])
++            p.point = extrinsic * p.point;
++    }
+     // checked again after the read, so a file replaced while it was being opened is refused too
+     std::string why = stamp_change(*this, i);
+     if (why.empty() && ppf[i].size() != n[i])
+diff --git a/apps/lidar_odometry_step_1/raw_cloud_loader.h b/apps/lidar_odometry_step_1/raw_cloud_loader.h
+index 1bd4bc99..e91920ea 100644
+--- a/apps/lidar_odometry_step_1/raw_cloud_loader.h
++++ b/apps/lidar_odometry_step_1/raw_cloud_loader.h
+@@ -24,6 +24,9 @@ struct RawCloudLoader
+     std::vector<size_t> n;
+     std::vector<char> loaded, done;
+     std::string error; //!< why ensure last refused a chunk
++    // Extrinsic applied to every point loaded by ensure(); identity = no rotation.
++    Eigen::Affine3d extrinsic = Eigen::Affine3d::Identity();
++    bool has_extrinsic = false;
+ 
+     //! Load chunk i into ppf[i] if step 1 needs it and it is not in memory. Lazy loading reads every chunk twice (the
+     //! range pass in load_data, then here), so a chunk that changed in between is refused rather than silently processed.
+diff --git a/apps/lidar_odometry_step_1/toml_io.h b/apps/lidar_odometry_step_1/toml_io.h
+index 121bceec..3f748664 100644
+--- a/apps/lidar_odometry_step_1/toml_io.h
++++ b/apps/lidar_odometry_step_1/toml_io.h
+@@ -42,6 +42,11 @@ public:
+         { "imu_offset_qx", &LidarOdometryParams::imu_offset_qx },
+         { "imu_offset_qy", &LidarOdometryParams::imu_offset_qy },
+         { "imu_offset_qz", &LidarOdometryParams::imu_offset_qz },
++        { "angle_frame_roll_deg", &LidarOdometryParams::angle_frame_roll_deg },
++        { "angle_frame_pitch_deg", &LidarOdometryParams::angle_frame_pitch_deg },
++        { "angle_frame_auto", &LidarOdometryParams::angle_frame_auto },
++        { "angle_frame_auto_rest_s", &LidarOdometryParams::angle_frame_auto_rest_s },
++        { "angle_frame_auto_min_samples", &LidarOdometryParams::angle_frame_auto_min_samples },
+         { "use_vqf", &LidarOdometryParams::use_vqf },
+         { "fusion_gain", &LidarOdometryParams::fusion_gain },
+         { "fusionConventionNwu", &LidarOdometryParams::fusionConventionNwu },
+@@ -146,7 +151,17 @@ public:
+             "decimation",
+             "threshould_output_filter",
+             "min_counter_concatenated_trajectory_nodes" } },
+-        { "imu", { "imu_target_rate_hz", "imu_offset_qw", "imu_offset_qx", "imu_offset_qy", "imu_offset_qz" } },
++        { "imu",
++          { "imu_target_rate_hz",
++            "imu_offset_qw",
++            "imu_offset_qx",
++            "imu_offset_qy",
++            "imu_offset_qz",
++            "angle_frame_roll_deg",
++            "angle_frame_pitch_deg",
++            "angle_frame_auto",
++            "angle_frame_auto_rest_s",
++            "angle_frame_auto_min_samples" } },
+         { "ahrs_vqf",
+           { "use_vqf",
+             "fusion_gain",

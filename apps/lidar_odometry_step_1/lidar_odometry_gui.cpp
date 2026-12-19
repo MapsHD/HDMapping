@@ -940,6 +940,7 @@ void settings_gui()
                 params.imu_offset_qy = imu_offset[2];
                 params.imu_offset_qz = imu_offset[3];
             }
+
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
                     "rotation from the IMU frame to the lidar frame applied to the IMU readings during load,\n"
@@ -964,6 +965,25 @@ void settings_gui()
                 ImGui::SetNextItemWidth(ImGuiNumberWidth);
                 ImGui::InputDouble("Rest acc threshold [m/s^2]", &params.stationary_rest_th_acc, 0.0, 0.0, "%.2f");
             }
+            #if WITH_GUI == 1
+            ImGui::SeparatorText("LiDAR frame mounting");
+            ImGui::Checkbox("Auto (estimate from initial rest)##angle_frame_auto", &params.angle_frame_auto);
+            if (params.angle_frame_auto)
+            {
+                ImGui::BeginDisabled();
+                ImGui::InputDouble("Frame roll##angle_frame_roll", &params.angle_frame_roll_deg, 0.0, 0.0, "%.2f");
+                ImGui::InputDouble("Frame pitch##angle_frame_pitch", &params.angle_frame_pitch_deg, 0.0, 0.0, "%.2f");
+                ImGui::EndDisabled();
+                ImGui::InputDouble("Rest window [s]##angle_frame_auto_rest", &params.angle_frame_auto_rest_s, 0.5, 1.0, "%.1f");
+                ImGui::InputInt("Min rest samples##angle_frame_auto_min", &params.angle_frame_auto_min_samples);
+                ImGui::TextDisabled("roll/pitch are estimated from the accelerometer of the first rest window");
+            }
+            else
+            {
+                ImGui::InputDouble("Frame roll##angle_frame_roll", &params.angle_frame_roll_deg, 0.1, 1.0, "%.2f");
+                ImGui::InputDouble("Frame pitch##angle_frame_pitch", &params.angle_frame_pitch_deg, 0.1, 1.0, "%.2f");
+            }
+#endif
 
             ImGui::NewLine();
         }

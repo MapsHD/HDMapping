@@ -26,6 +26,11 @@ bool RawCloudLoader::ensure(std::vector<std::vector<Point3Di>>& ppf, size_t i)
     if (const std::string why = stamp_change(*this, i); !why.empty())
         return refuse("changed or vanished since it was first read", why);
     ppf[i] = source->loadPoints(i, filter);
+    if (has_extrinsic)
+    {
+        for (auto& p : ppf[i])
+            p.point = extrinsic * p.point;
+    }
     // checked again after the read, so a file replaced while it was being opened is refused too
     std::string why = stamp_change(*this, i);
     if (why.empty() && ppf[i].size() != n[i])

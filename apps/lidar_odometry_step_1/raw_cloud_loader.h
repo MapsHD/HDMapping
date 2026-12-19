@@ -24,6 +24,9 @@ struct RawCloudLoader
     std::vector<size_t> n;
     std::vector<char> loaded, done;
     std::string error; //!< why ensure last refused a chunk
+    // Extrinsic applied to every point loaded by ensure(); identity = no rotation.
+    Eigen::Affine3d extrinsic = Eigen::Affine3d::Identity();
+    bool has_extrinsic = false;
 
     //! Load chunk i into ppf[i] if step 1 needs it and it is not in memory. Lazy loading reads every chunk twice (the
     //! range pass in load_data, then here), so a chunk that changed in between is refused rather than silently processed.

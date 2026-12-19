@@ -449,21 +449,43 @@ std::vector<std::tuple<std::pair<double, double>, Eigen::Vector3f, Eigen::Vector
         if (!is_legacy)
         {
             // check if all needed columns are in csv
+            // a row with a field that is not a number (e.g. nan) is skipped, so that it does not drop the rest of the file;
+            // rows with a wrong number of fields are dropped by csv-parser before this loop and are not counted
+            size_t rows = 0;
+            size_t skippedRows = 0;
+            size_t firstSkippedRow = 0;
+            std::string firstSkippedError;
             for (auto row : reader)
             {
-                int imu_id = -1;
-                if (hasImuIdColumn)
+                rows++;
+                try
                 {
-                    imu_id = row["imuId"].get<int>();
-                }
-                if (imu_id < 0 || imuToUse == imu_id)
+                    int imu_id = -1;
+                    if (hasImuIdColumn)
+                    {
+                        imu_id = row["imuId"].get<int>();
+                    }
+                    if (imu_id < 0 || imuToUse == imu_id)
+                    {
+                        double timestamp = row["timestamp"].get<double>();
+                        double timestampUnix = row["timestampUnix"].get<double>();
+                        Eigen::Vector3f gyr(row["gyroX"].get<float>(), row["gyroY"].get<float>(), row["gyroZ"].get<float>());
+                        Eigen::Vector3f acc(row["accX"].get<float>(), row["accY"].get<float>(), row["accZ"].get<float>());
+                        all_data.emplace_back(std::pair(timestamp / 1e9, timestampUnix / 1e9), gyr, acc);
+                    }
+                } catch (const std::runtime_error& e)
                 {
-                    double timestamp = row["timestamp"].get<double>();
-                    double timestampUnix = row["timestampUnix"].get<double>();
-                    Eigen::Vector3f gyr(row["gyroX"].get<float>(), row["gyroY"].get<float>(), row["gyroZ"].get<float>());
-                    Eigen::Vector3f acc(row["accX"].get<float>(), row["accY"].get<float>(), row["accZ"].get<float>());
-                    all_data.emplace_back(std::pair(timestamp / 1e9, timestampUnix / 1e9), gyr, acc);
+                    if (skippedRows++ == 0)
+                    {
+                        firstSkippedRow = rows;
+                        firstSkippedError = e.what();
+                    }
                 }
+            }
+            if (skippedRows > 0)
+            {
+                std::cout << "load_imu warning for file: '" << imu_file << "': skipped " << skippedRows << " of " << rows
+                          << " rows, first: row " << firstSkippedRow << " after the header (" << firstSkippedError << ")" << std::endl;
             }
         }
         if (is_legacy)

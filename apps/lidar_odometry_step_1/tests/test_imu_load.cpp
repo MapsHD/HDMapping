@@ -2,6 +2,9 @@
 
 #include "../lidar_odometry_utils.h"
 
+#include <filesystem>
+#include <fstream>
+
 namespace
 {
     using ImuSamples = std::vector<std::tuple<std::pair<double, double>, Eigen::Vector3f, Eigen::Vector3f>>;
@@ -88,4 +91,29 @@ TEST_CASE("rotate_imu: +90 deg about z maps the IMU x axis to lidar y and y to -
     CHECK(acc.x() == doctest::Approx(-1.0));
     CHECK(acc.y() == doctest::Approx(0.0));
     CHECK(acc.z() == doctest::Approx(0.0));
+}
+
+TEST_CASE("load_imu: a row with a value that is not a number is skipped and the rows after it are still read")
+{
+    const auto path = std::filesystem::temp_directory_path() / "hdmapping_test_load_imu_not_a_number.csv";
+    {
+        std::ofstream f(path);
+        f << "timestamp gyroX gyroY gyroZ accX accY accZ imuId timestampUnix\n"
+             "1000000000 0.1 0.2 0.3 0.4 0.5 0.6 0 1700000000001\n"
+             "2000000000 0.1 0.2 0.3 0.4 0.5 0.6 1 1700000000002\n"
+             "3000000000 nan 0.2 0.3 0.4 0.5 0.6 0 1700000000003\n"
+             "4000000000 0.1 0.2 0.3 0.4 0.5 0.6 0 1700000000004\n"
+             "5000000000 0.1 0.2 0.3 0.4 0.5 0.6 0 1700000000005\n";
+    }
+
+    const auto imu = load_imu(path.string(), 0);
+    std::filesystem::remove(path);
+
+    REQUIRE(imu.size() == 3);
+    CHECK(std::get<0>(imu[0]).first == doctest::Approx(1.0));
+    CHECK(std::get<0>(imu[1]).first == doctest::Approx(4.0));
+    CHECK(std::get<0>(imu[1]).second == doctest::Approx(1700000000004.0 / 1e9));
+    CHECK(std::get<0>(imu[2]).first == doctest::Approx(5.0));
+    CHECK(std::get<1>(imu[2]).x() == doctest::Approx(0.1));
+    CHECK(std::get<2>(imu[2]).z() == doctest::Approx(0.6));
 }

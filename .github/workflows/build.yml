@@ -36,12 +36,14 @@ jobs:
             package: true
 
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: true
 
-      - name: Install dependencies (Linux)
+      - &linux-dependencies
+        name: Install dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update --allow-releaseinfo-change
@@ -54,7 +56,8 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install cmake opencv tbb
 
-      - name: Set up build tools
+      - &build-tools
+        name: Set up build tools
         uses: ./.github/actions/setup-build-tools
 
       # CMAKE_BUILD_TYPE for the single-config generators (Linux, macOS); --config and -C for Visual Studio (Windows)
@@ -119,3 +122,50 @@ jobs:
           path: build-output.tar
           retention-days: 1
           if-no-files-found: error
+
+  sanitizers:
+    name: Ubuntu Clang (ASan, UBSan, LSan)
+    runs-on: ubuntu-24.04
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-18
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+      LSAN_OPTIONS: exitcode=23
+    steps:
+      - *checkout
+      - *linux-dependencies
+      - *build-tools
+
+      - name: Configure Clang sanitizers
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: |
+          # On Linux ASan includes LeakSanitizer.
+          flags="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          cmake -B build -DBUILD_TESTING=ON -DHD_CPU_OPTIMIZATION=GENERIC \
+            -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS_RELWITHDEBINFO="-O1 -g1 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O1 -g1 -DNDEBUG"
+
+      - name: Build tests and Step 1
+        run: |
+          cmake --build build --parallel 2 --target hdmapping_shared_tests hdmapping_core_tests \
+            calib_core_tests lidar_odometry_step_1_tests hdmapping_rosbags_tests lidar_odometry_step_1
+          nm build/bin/lidar_odometry_step_1 > "$RUNNER_TEMP/symbols"
+          for symbol in __asan_init __ubsan_handle_type_mismatch __lsan_do_leak_check; do
+            grep -m1 "$symbol" "$RUNNER_TEMP/symbols"
+          done
+
+      - name: CTest with sanitizers
+        run: ctest --test-dir build -j2 --no-tests=error --verbose
+
+      - uses: ./.github/actions/lio-regression/calibration-room
+
+      - name: Step 1 on two chunks with sanitizers
+        timeout-minutes: 30
+        run: |
+          raw="$RUNNER_TEMP/lio-run/calibration-room/trial-1/hdmapping-raw"
+          sample=$(mktemp -d)
+          cp "$raw"/{imu000{0,1}.csv,lidar000{0,1}.{laz,sn},status000{0,1}.json} "$sample/"
+          build/bin/lidar_odometry_step_1 "$sample"
+          test -s "$sample/lio_result_0/session.mjs"

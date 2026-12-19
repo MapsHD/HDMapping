@@ -38,12 +38,15 @@ public:
     static bool is_point_cloud_file(const std::string& file_name);
     bool save(
         const std::string& file_name, const std::string& poses_file_name, const std::string& initial_poses_file_name, bool is_subsession);
-    void fill_session_from_worker_data(
+    //! Replaces the point clouds with the nodes' cache files. On a file that cannot be read: false, @p error names the file
+    //! and the session has no point clouds.
+    bool fill_session_from_worker_data(
         const std::vector<WorkerData>& worker_data,
         bool save_selected,
         bool filter_on_export,
         bool apply_pose,
-        double threshould_output_filter);
+        double threshould_output_filter,
+        std::string& error);
 };
 
 // Step 3 keeps sessions in a std::vector. A user-declared destructor in Session or any of its members removes the

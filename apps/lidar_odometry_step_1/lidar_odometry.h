@@ -60,7 +60,8 @@ bool compute_step_1(
 void release_raw_clouds(std::vector<std::vector<Point3Di>>& pointsPerFile, LidarOdometryParams& params);
 // remove params.working_directory_cache; call only once nothing reads worker_data[*].*_cache_file_name any more
 void remove_cache(const LidarOdometryParams& params);
-void run_consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params);
+//! Smooths the trajectory. On a node cache file that cannot be read: false, @p error names the file, trajectory unchanged.
+bool run_consistency(std::vector<WorkerData>& worker_data, const LidarOdometryParams& params, std::string& error);
 void filter_reference_buckets(LidarOdometryParams& params);
 void load_reference_point_clouds(const std::vector<std::string>& input_file_names, LidarOdometryParams& params);
 bool save_result(std::vector<WorkerData>& worker_data, LidarOdometryParams& params, fs::path outwd, double elapsed_seconds);

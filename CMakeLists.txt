@@ -159,6 +159,7 @@ if(BUILD_WITH_UTILITY_APPLICATION)
     add_subdirectory(apps/concatenate_multi_livox)
     add_subdirectory(apps/camera_lidar_calibration)
     add_subdirectory(apps/camera_lidar_intrinsics_calib)
+    add_subdirectory(apps/downsample)
 endif()
 
 # NOTE(mwlasiuk) : disable warnings for third party libraries so they do not pollute build logs

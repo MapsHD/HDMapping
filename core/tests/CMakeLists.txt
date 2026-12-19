@@ -10,16 +10,19 @@ add_executable(hdmapping_core_tests
     test_instrument_offset.cpp
     test_intermediate_points_cache.cpp
     test_kml_placemarks.cpp
+    test_point_cloud_las_colors.cpp
 )
 
 target_include_directories(hdmapping_core_tests PRIVATE
     ${THIRDPARTY_DIRECTORY}/doctest
     ${REPOSITORY_DIRECTORY}/core/include
     ${EIGEN3_INCLUDE_DIR}
+    ${LASZIP_INCLUDE_DIR}/LASzip/include
 )
 
 target_link_libraries(hdmapping_core_tests PRIVATE
     core_no_gui
+    ${PLATFORM_LASZIP_LIB}
     ${PLATFORM_MISCELLANEOUS_LIBS}
 )
 

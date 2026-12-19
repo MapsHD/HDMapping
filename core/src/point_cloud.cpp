@@ -201,8 +201,7 @@ bool PointCloud::load_pc(const std::string& input_file_name, bool load_cache_mod
     }
 
     laszip_close_reader(laszip_reader);
-    // laszip_clean(laszip_reader);
-    // laszip_destroy(laszip_reader);
+    laszip_destroy(laszip_reader);
 
     // std::cout << std::setprecision(20);
     // std::cout << "min_ts " << min_ts << std::endl;

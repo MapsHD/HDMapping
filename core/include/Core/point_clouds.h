@@ -14,7 +14,6 @@ class PointClouds
 {
 public:
     PointClouds() = default;
-    ~PointClouds() = default;
 
     bool xz_intersection = false;
     bool yz_intersection = false;

@@ -85,7 +85,6 @@ public:
     bool keep_initial_trajectory_curvature = true;
 
     ManualPoseGraphLoopClosure() = default;
-    ~ManualPoseGraphLoopClosure() = default;
 
 #if WITH_GUI == 1
     //! "Compute Pose Graph SLAM": sets the motion model, then graph_slam() over the edges, GNSS, GCPs and CPs.

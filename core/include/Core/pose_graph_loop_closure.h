@@ -58,7 +58,6 @@ public:
     bool use_gnss_correspondences = true;
 
     PoseGraphLoopClosure() {};
-    ~PoseGraphLoopClosure() {};
 
     void add_edge(PointClouds& point_clouds_container, int index_loop_closure_source, int index_loop_closure_target);
     void set_initial_poses_as_motion_model(PointClouds& point_clouds_container);

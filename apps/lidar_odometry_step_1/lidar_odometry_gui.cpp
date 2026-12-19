@@ -965,7 +965,7 @@ void settings_gui()
                 ImGui::SetNextItemWidth(ImGuiNumberWidth);
                 ImGui::InputDouble("Rest acc threshold [m/s^2]", &params.stationary_rest_th_acc, 0.0, 0.0, "%.2f");
             }
-            #if WITH_GUI == 1
+#if WITH_GUI == 1
             ImGui::SeparatorText("LiDAR frame mounting");
             ImGui::Checkbox("Auto (estimate from initial rest)##angle_frame_auto", &params.angle_frame_auto);
             if (params.angle_frame_auto)

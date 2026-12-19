@@ -222,7 +222,7 @@ static bool load_from_source(
             return std::get<0>(a).first < std::get<0>(b).first;
         });
 
-        // --- Auto frame angles from the initial rest (IMU still in LiDAR frame here)
+    // --- Auto frame angles from the initial rest (IMU still in LiDAR frame here)
     if (params.angle_frame_auto)
     {
         double roll_deg = 0.0, pitch_deg = 0.0;

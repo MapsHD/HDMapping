@@ -7,6 +7,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <pch/pch.h>
 #include <vector>
 
@@ -478,6 +479,14 @@ bool save_poses(const std::string& file_name, const std::vector<Eigen::Affine3d>
 
 fs::path get_next_result_path(const std::string& working_directory);
 
+//! Per-chunk, per-pose sums of the normal equations in optimize_lidar_odometry. The caller keeps one per run: its memory
+//! is reused from one iteration to the next and is never shared between two runs.
+struct LidarOdometryHessianChunks
+{
+    std::vector<std::vector<Eigen::Matrix<double, 6, 6, Eigen::RowMajor>>> AtPA;
+    std::vector<std::vector<Eigen::Matrix<double, 6, 1>>> AtPB;
+};
+
 // this function performs main LiDAR odometry calculations
 void optimize_lidar_odometry(
     std::vector<Point3Di>& intermediate_points,
@@ -508,7 +517,8 @@ void optimize_lidar_odometry(
     const double& convergence_result,
     const double& convergence_delta_threshold_outer_rgd,
     const std::vector<double>& table_buckets_nv_indoor,
-    const std::vector<double>& table_buckets_nv_outdoor);
+    const std::vector<double>& table_buckets_nv_outdoor,
+    LidarOdometryHessianChunks& hessian_chunks);
 
 void optimize_sf2(
     std::vector<Point3Di>& intermediate_points,
@@ -594,15 +604,18 @@ bool process_worker_step_lidar_odometry_core(
     std::vector<Point3Di>& intermediate_points,
     int& iter_end,
     double& delta,
-    double& lm_factor);
+    double& lm_factor,
+    LidarOdometryHessianChunks& hessian_chunks);
 
+//! last_map_update_pose: the run's pose of the last hierarchical map update; empty at the start of a run
 bool process_worker_step_update_rgd_after(
     double& acc_distance,
     LidarOdometryParams& params,
     std::vector<Point3Di>& points_global,
     WorkerData& worker_data,
     LookupStats& lookup_stats,
-    std::vector<Point3Di>& intermediate_points);
+    std::vector<Point3Di>& intermediate_points,
+    std::optional<Eigen::Affine3d>& last_map_update_pose);
 
 // parked is true while the run waits on pause between workers: it then touches no file until resumed
 bool compute_step_2(

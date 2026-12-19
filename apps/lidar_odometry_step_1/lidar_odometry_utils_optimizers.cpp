@@ -1092,7 +1092,8 @@ void optimize_lidar_odometry(
     const double& convergence_result,
     const double& convergence_delta_threshold_outer_rgd,
     const std::vector<double>& table_buckets_nv_indoor,
-    const std::vector<double>& table_buckets_nv_outdoor)
+    const std::vector<double>& table_buckets_nv_outdoor,
+    LidarOdometryHessianChunks& hessian_chunks)
 {
     HDMAP_ZONE_SCOPE("optimize_lidar_odometry");
     HDMAP_ZONE_BEGIN(pre_hessian, "pre_hessian");
@@ -1142,8 +1143,8 @@ void optimize_lidar_odometry(
 
     // Per-chunk per-pose accumulators: chunk_AtPA[chunk][pose]
     HDMAP_ZONE_BEGIN(hessian_alloc, "hessian_alloc");
-    static std::vector<std::vector<Mat6x6>> chunk_AtPA;
-    static std::vector<std::vector<Vec6x1>> chunk_AtPB;
+    std::vector<std::vector<Mat6x6>>& chunk_AtPA = hessian_chunks.AtPA;
+    std::vector<std::vector<Vec6x1>>& chunk_AtPB = hessian_chunks.AtPB;
     chunk_AtPA.resize(num_chunks);
     chunk_AtPB.resize(num_chunks);
     for (size_t c = 0; c < num_chunks; ++c)
@@ -1608,8 +1609,14 @@ bool initialize_lidar_odometry(
         for (int i = 0; i < pp.size(); i++)
             pp[i].point = params.m_g * pp[i].point;
 
-        // params.buckets_indoor.clear();
-        // params.buckets_outdoor.clear();
+        if (params.reference_points.empty()) // the map of a previous run in this process; a loaded reference map stays
+        {
+            std::scoped_lock lock(params.mutex_buckets_indoor, params.mutex_buckets_outdoor);
+            ++params.buckets_indoor_revision;
+            ++params.buckets_outdoor_revision;
+            params.buckets_indoor.clear();
+            params.buckets_outdoor.clear();
+        }
         if (params.ablation_study_use_hierarchical_rgd)
         {
             std::scoped_lock lock(params.mutex_buckets_indoor, params.mutex_buckets_outdoor);
@@ -2016,7 +2023,8 @@ bool process_worker_step_lidar_odometry_core(
     std::vector<Point3Di>& intermediate_points,
     int& iter_end,
     double& delta,
-    double& lm_factor)
+    double& lm_factor,
+    LidarOdometryHessianChunks& hessian_chunks)
 {
     spdlog::stopwatch stopwatch_realtime;
 
@@ -2206,7 +2214,8 @@ bool process_worker_step_lidar_odometry_core(
             delta,
             params.convergence_delta_threshold_outer_rgd,
             table_buckets_nv_indoor,
-            table_buckets_nv_outdoor);
+            table_buckets_nv_outdoor,
+            hessian_chunks);
         if (delta < params.convergence_delta_threshold)
         {
             // spdlog::info("finished at iteration {}/{}", iter + 1, params.nr_iter);
@@ -2244,7 +2253,8 @@ bool process_worker_step_update_rgd_after(
     std::vector<Point3Di>& points_global,
     WorkerData& worker_data,
     LookupStats& lookup_stats,
-    std::vector<Point3Di>& intermediate_points)
+    std::vector<Point3Di>& intermediate_points,
+    std::optional<Eigen::Affine3d>& last_map_update_pose)
 {
     if (acc_distance > params.sliding_window_trajectory_length_threshold)
     {
@@ -2345,11 +2355,13 @@ bool process_worker_step_update_rgd_after(
         {
             std::scoped_lock lock(params.mutex_buckets_indoor, params.mutex_buckets_outdoor);
 
-            static Eigen::Affine3d last_m = worker_data.intermediate_trajectory.back();
+            // the run's first update here starts the comparison and, with no change yet, is skipped
+            if (!last_map_update_pose)
+                last_map_update_pose = worker_data.intermediate_trajectory.back();
 
             Eigen::Affine3d current_m = worker_data.intermediate_trajectory.back();
 
-            double translation_change = (current_m.translation() - last_m.translation()).norm();
+            double translation_change = (current_m.translation() - last_map_update_pose->translation()).norm();
 
             // std::cout << "translation_change: " << translation_change << std::endl;
             if (translation_change < params.in_out_params_indoor.resolution_X * 0.5)
@@ -2381,7 +2393,7 @@ bool process_worker_step_update_rgd_after(
                 params.buckets_outdoor,
                 lookup_stats);
 
-            last_m = worker_data.intermediate_trajectory.back();
+            last_map_update_pose = worker_data.intermediate_trajectory.back();
         }
         else
         {
@@ -2454,7 +2466,10 @@ static bool compute_step_2_impl(
     double total_optimization_time_seconds = 0.0;
     LookupStats lookup_stats;
     std::vector<Point3Di> points_global;
+    std::optional<Eigen::Affine3d> last_map_update_pose;
+    LidarOdometryHessianChunks hessian_chunks;
     PointsGlobalSpill spill(params); // a spill directory set: points_global lives in this call's file, removed at the end
+    params.consecutive_distance = 0.0; // summed over this run only
 
     spdlog::stopwatch stopwatch_worker;
     if (initialize_lidar_odometry(worker_data, params, ts_failure, loProgress, pause, debugMsg, lookup_stats))
@@ -2575,7 +2590,8 @@ static bool compute_step_2_impl(
                     intermediate_points,
                     iter_end,
                     delta,
-                    lm_factor);
+                    lm_factor,
+                    hessian_chunks);
                 elapsed_seconds_process_worker_step_lidar_odometry_core =
                     stopwatch_worker_process_worker_step_lidar_odometry_core.elapsed().count();
             }
@@ -2738,7 +2754,7 @@ static bool compute_step_2_impl(
                 HDMAP_ZONE_BEGIN(update_rgd_after, "update_rgd");
 
                 process_worker_step_update_rgd_after(
-                    acc_distance, params, points_global, worker_data[i], lookup_stats, intermediate_points);
+                    acc_distance, params, points_global, worker_data[i], lookup_stats, intermediate_points, last_map_update_pose);
 
                 HDMAP_ZONE_END(update_rgd_after);
             }

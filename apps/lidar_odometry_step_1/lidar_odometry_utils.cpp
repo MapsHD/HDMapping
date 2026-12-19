@@ -645,6 +645,7 @@ std::vector<Point3Di> load_point_cloud(
         {
             spdlog::error("DLL ERROR: reading point {}", j);
             laszip_close_reader(laszip_reader);
+            laszip_destroy(laszip_reader);
             return points;
             // std::abort();
         }
@@ -715,6 +716,7 @@ std::vector<Point3Di> load_point_cloud(
     std::cout << std::endl;
 
     laszip_close_reader(laszip_reader);
+    laszip_destroy(laszip_reader);
     return points;
 }
 

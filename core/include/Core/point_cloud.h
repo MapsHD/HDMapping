@@ -97,7 +97,7 @@ public:
     int e57_scan_index = -1;
     std::vector<Eigen::Vector3d> points_local;
     std::vector<Eigen::Vector3d> normal_vectors_local;
-    std::vector<Eigen::Vector3d> colors;
+    std::vector<Eigen::Vector3d> colors; //!< 0..1 RGB per channel
     std::vector<int> points_type;
     std::vector<unsigned short> intensities;
     std::vector<double> timestamps;

@@ -31,6 +31,8 @@ option(BUILD_WITH_BUNDLED_GLEW "Build with bundled GLEW" ON)
 option(BUILD_WITH_BUNDLED_LIBLASZIP "Build with bundled Lib LASZIP" ON)
 option(BUILD_WITH_BUNDLED_ONETBB "Build with bundled oneTBB" ON)
 option(BUILD_WITH_PYBIND "Enable pybind11 bindings" OFF)
+# Declared before add_subdirectory(core): core builds core_no_gui, which the tests link, only when this is ON.
+option(BUILD_TESTING "Build HDMapping unit tests" OFF)
 option(HDMAPPING_ASSERT_ALWAYS_ABORT "Make HDMAPPING_ASSERT() abort on failure even in release (NDEBUG) builds" OFF)
 
 add_definitions(-D_USE_MATH_DEFINES)
@@ -117,9 +119,8 @@ add_subdirectory(calib_core)
 add_subdirectory(raylib_widgets)
 
 # ============================================================================
-# Unit tests (opt-in: cmake -DBUILD_TESTING=ON)
+# Unit tests (opt-in: cmake -DBUILD_TESTING=ON, option declared at the top)
 # ============================================================================
-option(BUILD_TESTING "Build HDMapping unit tests" OFF)
 if(BUILD_TESTING)
     enable_testing()
     add_subdirectory(shared/tests)

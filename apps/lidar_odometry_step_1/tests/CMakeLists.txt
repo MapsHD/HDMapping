@@ -18,6 +18,7 @@ add_executable(lidar_odometry_step_1_tests
     test_lidar_gaps.cpp
     test_plan_nodes.cpp
     test_imu_load.cpp
+    test_normal_histogram.cpp
     ../lidar_odometry_utils.cpp
     ../output_folders.cpp
     test_output_folders.cpp

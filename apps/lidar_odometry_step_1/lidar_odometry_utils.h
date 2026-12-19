@@ -364,6 +364,16 @@ struct PointBuckets
     int nv_bin_outdoor = -1;
 };
 
+// Bin of a unit normal vector (each component in (-1, 1)) in the normal-vector histogram used for anisotropic
+// weighting: a 101 x 101 x 101 grid with cells 0.02 wide on each axis, each component binned on its own.
+inline int normal_vector_bucket_index(double x, double y, double z)
+{
+    const int ix = static_cast<int>(std::floor((x + 1.0) * 0.5 * 100.0));
+    const int iy = static_cast<int>(std::floor((y + 1.0) * 0.5 * 100.0));
+    const int iz = static_cast<int>(std::floor((z + 1.0) * 0.5 * 100.0));
+    return ix + iy * 101 + iz * 101 * 101;
+}
+
 // hierarchical version: updates both indoor and outdoor, then links buckets
 void update_rgd_hierarchy(
     const NDT::GridParameters& rgd_params_indoor,

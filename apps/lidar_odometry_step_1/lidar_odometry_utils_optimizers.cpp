@@ -35,11 +35,6 @@ namespace
             AtPBndt.block<6, 1>(c, 0) -= block.AtPBndtBlocksToSum;
         }
     }
-
-    inline int normal_vector_bucket_index(double x, double y, double z)
-    {
-        return static_cast<int>((x + 1.0) * 0.5 * 100.0 + (y + 1.0) * 0.5 * 100.0 * 100.0 + (z + 1.0) * 0.5 * 100.0 * 100.0 * 100.0);
-    }
 } // namespace
 
 void optimize_sf2(

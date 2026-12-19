@@ -2481,7 +2481,15 @@ static bool compute_step_2_impl(
             // = worker_data[i].load_points(worker_data[i].intermediate_points_cache_file_name);
 
             spdlog::stopwatch stopwatch_worker_load_vector_data;
-            load_intermediate_points(worker_data[i], intermediate_points);
+            if (!load_intermediate_points(worker_data[i], intermediate_points))
+            {
+                const std::string error = intermediate_points_error(worker_data[i]);
+                spdlog::error("{}", error);
+                if (params.run_report)
+                    params.run_report->fail(error);
+                HDMAP_ZONE_END(before_iter);
+                return false;
+            }
             const double elapsed_seconds_load_vector_data = stopwatch_worker_load_vector_data.elapsed().count();
 
             if (pause)

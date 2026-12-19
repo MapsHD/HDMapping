@@ -76,3 +76,26 @@ TEST_CASE("load_intermediate_points rejects an index past the original points an
     CHECK_FALSE(load_intermediate_points(worker, loaded));
     remove_files(worker);
 }
+
+TEST_CASE("load_intermediate_points rejects an empty index file and a different number of elements than step 1 wrote")
+{
+    WorkerData worker = make_worker("hdmapping_test_intermediate_points_count");
+    REQUIRE(save_vector_data(worker.original_points_cache_file_name.string(), make_points(6)));
+    REQUIRE(save_vector_data(worker.intermediate_points_cache_file_name.string(), std::vector<uint32_t>{}));
+    std::vector<Point3Di> loaded;
+    CHECK_FALSE(load_intermediate_points(worker, loaded));
+
+    REQUIRE(save_vector_data(worker.intermediate_points_cache_file_name.string(), std::vector<uint32_t>{ 4, 0 }));
+    worker.intermediate_points_count = 3;
+    CHECK_FALSE(load_intermediate_points(worker, loaded));
+    worker.intermediate_points_count = 2;
+    CHECK(load_intermediate_points(worker, loaded));
+    worker.intermediate_points_count = 0;
+    CHECK(load_intermediate_points(worker, loaded));
+
+    worker.original_points_count = 7;
+    CHECK_FALSE(load_intermediate_points(worker, loaded));
+    worker.original_points_count = 6;
+    CHECK(load_intermediate_points(worker, loaded));
+    remove_files(worker);
+}

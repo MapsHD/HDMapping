@@ -3456,12 +3456,12 @@ void display()
         addSession();
 
     if ((project_settings.session_file_names.size() > 0) && !loaded_sessions)
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_L, false))
+        if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_L, false))
             loadSessions();
 
     // Same enable rule as the "Manual Loop Closure" menu item; closing is always allowed.
     if (is_loop_closure_gui || number_visible_sessions == 1 || number_visible_sessions == 2)
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_L, false))
+        if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_L, false))
             is_loop_closure_gui = !is_loop_closure_gui;
 
     // Same enable rule as the "Measure distance" menu item.
@@ -3540,7 +3540,7 @@ void display()
 
             if (ImGui::MenuItem(
                     "Load sessions",
-                    SHORTCUT_CTRL "Shift+L",
+                    SHORTCUT_CTRL "+Shift+L",
                     nullptr,
                     (project_settings.session_file_names.size() > 0) && !loaded_sessions))
                 loadSessions();

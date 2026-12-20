@@ -1723,7 +1723,7 @@ static void exportE57(AppState& s)
     }
 
     std::vector<Eigen::Vector3d> pts;
-    std::vector<Eigen::Vector3d> cols;
+    std::vector<std::array<uint8_t, 3>> cols;
     std::vector<unsigned short> inten;
     std::vector<double> ts;
     pts.reserve(s.exportCloud.size());
@@ -1733,7 +1733,7 @@ static void exportE57(AppState& s)
     for (const auto& p : s.exportCloud)
     {
         pts.emplace_back(p.x, p.y, p.z);
-        cols.emplace_back(p.r / 255.0, p.g / 255.0, p.b / 255.0);
+        cols.push_back({ p.r, p.g, p.b });
         inten.push_back(static_cast<unsigned short>(std::min(1.f, std::max(0.f, p.intensity)) * 65535.f));
         ts.push_back(static_cast<double>(p.ts_ns) * 1e-9);
     }
@@ -1768,7 +1768,8 @@ static void exportE57Session(AppState& s)
         std::string("HDMapping ") + HDMAPPING_CONFIGURE_PROJECT_VERSION + " camera_lidar_trajectory_viewer segment";
 
     const size_t nSeg = s.exportSegments.size();
-    std::vector<std::vector<Eigen::Vector3d>> segPts(nSeg), segCols(nSeg);
+    std::vector<std::vector<Eigen::Vector3d>> segPts(nSeg);
+    std::vector<std::vector<std::array<uint8_t, 3>>> segCols(nSeg);
     std::vector<std::vector<unsigned short>> segInten(nSeg);
     std::vector<std::vector<double>> segTs(nSeg);
     std::vector<mandeye::e57io::E57WriteScan> scans;
@@ -1791,7 +1792,7 @@ static void exportE57Session(AppState& s)
             const ColorPt& p = s.exportCloud[k];
             const Eigen::Vector3d world(p.x, p.y, p.z);
             segPts[si].push_back(identityPose ? world : (inv * world));
-            segCols[si].emplace_back(p.r / 255.0, p.g / 255.0, p.b / 255.0);
+            segCols[si].push_back({ p.r, p.g, p.b });
             segInten[si].push_back(static_cast<unsigned short>(std::min(1.f, std::max(0.f, p.intensity)) * 65535.f));
             segTs[si].push_back(static_cast<double>(p.ts_ns) * 1e-9);
         }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -40,16 +42,16 @@ namespace mandeye::e57io
     // One scan to write out with save_e57(). Vectors are borrowed (not copied),
     // so they must outlive the save_e57() call. `points` is required and holds
     // scan-local cartesian coordinates; `pose` places that frame in the
-    // file-level frame. `intensities` (0..65535), `colors` (0..1 RGB per
-    // channel) and `timestamps` are optional -- pass nullptr or a vector whose
-    // size differs from `points` to omit that field.
+    // file-level frame. `intensities` (0..65535), `colors` (8-bit RGB) and
+    // `timestamps` are optional -- pass nullptr or a vector whose size differs
+    // from `points` to omit that field.
     struct E57WriteScan
     {
         std::string name;
         std::string description; // optional, free text stored in the Data3D block
         const std::vector<Eigen::Vector3d>* points = nullptr;
         const std::vector<unsigned short>* intensities = nullptr;
-        const std::vector<Eigen::Vector3d>* colors = nullptr;
+        const std::vector<std::array<uint8_t, 3>>* colors = nullptr;
         const std::vector<double>* timestamps = nullptr;
         Eigen::Affine3d pose = Eigen::Affine3d::Identity();
     };

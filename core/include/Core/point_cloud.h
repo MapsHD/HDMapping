@@ -2,6 +2,8 @@
 
 #include <Eigen/Eigen>
 
+#include <array>
+#include <cstdint>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -97,7 +99,10 @@ public:
     int e57_scan_index = -1;
     std::vector<Eigen::Vector3d> points_local;
     std::vector<Eigen::Vector3d> normal_vectors_local;
-    std::vector<Eigen::Vector3d> colors; //!< 0..1 RGB per channel
+    std::vector<std::array<uint8_t, 3>> colors; //!< 8-bit RGB per point; empty when the source has no colour
+    //! Set by load_pc when the LAS point format has no RGB (colors stays empty). Step 2 "Save session as e57" then
+    //! writes black colours for the cloud, as it did when such points were stored as black.
+    bool las_without_rgb = false;
     std::vector<int> points_type;
     std::vector<unsigned short> intensities;
     std::vector<double> timestamps;

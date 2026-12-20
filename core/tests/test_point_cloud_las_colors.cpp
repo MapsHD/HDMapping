@@ -14,8 +14,10 @@
 
 namespace
 {
-    //! Writes LAS 1.2 point format 3, one point per entry of rgb16 (16-bit LAS RGB).
-    bool write_rgb_las(const std::filesystem::path& path, const std::vector<std::array<uint16_t, 3>>& rgb16, bool compress = false)
+    //! Writes a LAS 1.2 file, one point per entry of rgb16 (16-bit LAS RGB). Point format 3 when with_rgb,
+    //! else format 1 (rgb16 is then not stored).
+    bool write_las(
+        const std::filesystem::path& path, const std::vector<std::array<uint16_t, 3>>& rgb16, bool with_rgb, bool compress = false)
     {
         laszip_POINTER writer = nullptr;
         if (laszip_create(&writer))
@@ -28,8 +30,8 @@ namespace
         {
             header->version_major = 1;
             header->version_minor = 2;
-            header->point_data_format = 3;
-            header->point_data_record_length = 34;
+            header->point_data_format = with_rgb ? 3 : 1;
+            header->point_data_record_length = with_rgb ? 34 : 28;
             header->x_scale_factor = 0.001;
             header->y_scale_factor = 0.001;
             header->z_scale_factor = 0.001;
@@ -61,14 +63,14 @@ TEST_CASE("PointCloud::load_pc rejects a missing scan and an incomplete LAZ head
     PointCloud pc;
     CHECK_FALSE(pc.load_pc(path.string(), false));
 
-    REQUIRE(write_rgb_las(path, { { 1, 2, 3 } }, true));
+    REQUIRE(write_las(path, { { 1, 2, 3 } }, true, true));
     std::filesystem::resize_file(path, 227); // Keep the LAS 1.2 header but omit the LASzip variable-length record.
     CHECK_FALSE(pc.load_pc(path.string(), false));
     CHECK(std::filesystem::remove(path));
     CHECK(std::filesystem::remove(folder));
 }
 
-TEST_CASE("PointCloud::load_pc: LAS RGB loads as 0..1 and survives E57 export")
+TEST_CASE("PointCloud::load_pc: LAS RGB loads as 8-bit and survives E57 export")
 {
     // 8-bit value v stored as v << 8 (HDMapping's LazWriter) and as v * 257 (full 16-bit scale).
     const std::vector<std::array<uint16_t, 3>> rgb16 = {
@@ -86,14 +88,15 @@ TEST_CASE("PointCloud::load_pc: LAS RGB loads as 0..1 and survives E57 export")
     const std::filesystem::path las_path = folder / "hdmapping_test_point_cloud_las_colors.las";
     const std::filesystem::path e57_path = folder / "hdmapping_test_point_cloud_las_colors.e57";
 
-    REQUIRE(write_rgb_las(las_path, rgb16));
+    REQUIRE(write_las(las_path, rgb16, true));
 
     PointCloud pc;
     REQUIRE(pc.load_pc(las_path.string(), false));
+    CHECK_FALSE(pc.las_without_rgb);
     REQUIRE(pc.colors.size() == rgb8.size());
     for (size_t i = 0; i < rgb8.size(); ++i)
         for (int c = 0; c < 3; ++c)
-            CHECK(pc.colors[i][c] == doctest::Approx(rgb8[i][c] / 255.0));
+            CHECK(static_cast<int>(pc.colors[i][c]) == rgb8[i][c]);
 
     mandeye::e57io::E57WriteScan scan;
     scan.name = "scan";
@@ -112,4 +115,18 @@ TEST_CASE("PointCloud::load_pc: LAS RGB loads as 0..1 and survives E57 export")
 
     std::filesystem::remove(las_path);
     std::filesystem::remove(e57_path);
+}
+
+TEST_CASE("PointCloud::load_pc: LAS without RGB leaves colors empty")
+{
+    const std::filesystem::path las_path = std::filesystem::temp_directory_path() / "hdmapping_test_point_cloud_las_no_colors.las";
+    REQUIRE(write_las(las_path, { { 0, 0, 0 }, { 0, 0, 0 } }, false));
+
+    PointCloud pc;
+    REQUIRE(pc.load_pc(las_path.string(), false));
+    CHECK(pc.points_local.size() == 2);
+    CHECK(pc.colors.empty());
+    CHECK(pc.las_without_rgb);
+
+    std::filesystem::remove(las_path);
 }

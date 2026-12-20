@@ -81,6 +81,7 @@ jobs:
           ctest --test-dir build --no-tests=error --verbose
 
       - name: Memcheck on two chunks of calibration-room
+        id: step1_memcheck
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.lio.outcome == 'success' }}
         timeout-minutes: 30
         run: |
@@ -88,7 +89,27 @@ jobs:
           sample=$(mktemp -d)
           cp "$raw"/{imu000{0,1}.csv,lidar000{0,1}.{laz,sn},status000{0,1}.json} "$sample/"
           valgrind build/bin/lidar_odometry_step_1 "$sample"
-          test -s "$sample/lio_result_0/session.mjs"
+          session="$sample/lio_result_0/session.mjs"
+          test -s "$session"
+          echo "session=$session" >> "$GITHUB_OUTPUT"
+
+      - name: Memcheck on Step 2 session export
+        if: ${{ !cancelled() && steps.step1_memcheck.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          SESSION: ${{ steps.step1_memcheck.outputs.session }}
+        run: |
+          out=$(mktemp -d)
+          valgrind build/bin/multi_view_tls_registration_step_2 "$SESSION" --export "$out"
+          test -s "$out/all_step_2.laz"
+          # Step 1 writes a header per scan. Step 2 exports all poses without a header.
+          expected=$(awk 'FNR > 1 && NF {n++} END {print n+0}' "${SESSION%/*}"/trajectory_lio_*.csv)
+          awk -F, -v expected="$expected" '
+            NF != 9 {bad++}
+            END {
+              print NR, "poses, expected", expected, "invalid rows", bad+0
+              exit (!expected || NR != expected || bad)
+            }' "$out/trajectories.csv"
 
       # package.yml makes the Windows zip and the macOS DMG from these files instead of building again.
       # tar keeps the executable bits and symlinks that upload-artifact drops.

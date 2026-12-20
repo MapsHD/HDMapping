@@ -654,10 +654,10 @@ namespace mandeye::e57io
                             inten[k] = static_cast<double>((*s.intensities)[done + k]);
                         if (has_c)
                         {
-                            const Eigen::Vector3d& col = (*s.colors)[done + k];
-                            cr[k] = static_cast<uint16_t>(std::lround(std::clamp(col.x(), 0.0, 1.0) * 255.0));
-                            cg[k] = static_cast<uint16_t>(std::lround(std::clamp(col.y(), 0.0, 1.0) * 255.0));
-                            cb[k] = static_cast<uint16_t>(std::lround(std::clamp(col.z(), 0.0, 1.0) * 255.0));
+                            const std::array<uint8_t, 3>& col = (*s.colors)[done + k];
+                            cr[k] = col[0];
+                            cg[k] = col[1];
+                            cb[k] = col[2];
                         }
                         if (has_t)
                             tim[k] = (*s.timestamps)[done + k];

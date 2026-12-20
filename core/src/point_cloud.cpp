@@ -172,6 +172,7 @@ bool PointCloud::load_pc(const std::string& input_file_name, bool load_cache_mod
         {
             spdlog::error("DLL ERROR: reading point {}", p_count);
             laszip_close_reader(laszip_reader);
+            laszip_destroy(laszip_reader);
             return false;
         }
 

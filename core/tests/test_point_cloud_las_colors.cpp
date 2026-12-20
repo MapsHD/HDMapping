@@ -130,3 +130,23 @@ TEST_CASE("PointCloud::load_pc: LAS without RGB leaves colors empty")
 
     std::filesystem::remove(las_path);
 }
+
+TEST_CASE("PointCloud::load_pc rejects a truncated LAS point")
+{
+    const auto temp = std::filesystem::temp_directory_path();
+    std::filesystem::path folder;
+    unsigned index = 0;
+    do
+    {
+        folder = temp / ("hdmapping_truncated_point_" + std::to_string(index++));
+    } while (!std::filesystem::create_directory(folder));
+
+    const auto path = folder / "truncated.las";
+    REQUIRE(write_las(path, { { 1, 2, 3 }, { 4, 5, 6 } }, true));
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) - 1);
+
+    PointCloud pc;
+    CHECK_FALSE(pc.load_pc(path.string(), false));
+    CHECK(std::filesystem::remove(path));
+    CHECK(std::filesystem::remove(folder));
+}

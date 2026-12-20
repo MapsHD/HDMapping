@@ -833,8 +833,12 @@ Downsample::Base Downsample::analyze(const Params& params, Progress& progress)
     base.input = read_input_info(params.input);
     if (!base.input.ok)
         return fail({ Status::Error, base.input.error });
-    if (!(params.bucket_x > 0.0 && params.bucket_y > 0.0 && params.bucket_z > 0.0))
-        return fail({ Status::Error, "bucket size must be positive" });
+    const auto valid_edge = [](double edge)
+    {
+        return std::isfinite(edge) && edge > 0.0;
+    };
+    if (!valid_edge(params.bucket_x) || !valid_edge(params.bucket_y) || !valid_edge(params.bucket_z))
+        return fail({ Status::Error, "bucket edges must be positive and finite" });
 
     auto work = std::make_shared<Work>();
     work->extra_bytes = base.input.record_length - base_record_length(base.input.point_format);
@@ -936,18 +940,40 @@ Downsample::Base Downsample::analyze(const Params& params, Progress& progress)
         if (!work->parts.empty() && records.size() != work->parts[part].points)
             return fail({ Status::Error, "work file " + work->parts[part].file.string() + " has an unexpected size" });
         keys.resize(records.size());
+        const auto report = [&](double fraction)
+        {
+            progress.fraction = (static_cast<double>(part) + fraction) / static_cast<double>(part_count);
+        };
         for (size_t i = 0; i < records.size(); i++)
+        {
+            if (i % kCancelCheck == 0)
+            {
+                if (progress.cancel)
+                    return fail({ Status::Cancelled, "" });
+                report(0.25 * static_cast<double>(i) / static_cast<double>(records.size()));
+            }
             grid.key(records[i], keys[i]);
+        }
+        report(0.25);
         std::sort(keys.begin(), keys.end());
+        report(0.75);
+        size_t next_report = 0;
         for (size_t i = 0; i < keys.size();)
         {
+            if (i >= next_report)
+            {
+                if (progress.cancel)
+                    return fail({ Status::Cancelled, "" });
+                report(0.75 + 0.25 * static_cast<double>(i) / static_cast<double>(keys.size()));
+                next_report = i + kCancelCheck;
+            }
             size_t j = i + 1;
             while (j < keys.size() && keys[j] == keys[i])
                 j++;
             histogram[j - i]++;
             i = j;
         }
-        progress.fraction = static_cast<double>(part + 1) / static_cast<double>(part_count);
+        report(1.0);
     }
     fill_counts(histogram, base);
     if (base.points != base.input.points)
@@ -1283,6 +1309,7 @@ static bool open_writer(const Downsample::Params& params, const fs::path& path, 
     header.start_of_waveform_data_packet_record = 0;
     header.start_of_first_extended_variable_length_record = 0;
     header.number_of_extended_variable_length_records = 0;
+    header.min_x = header.max_x = header.min_y = header.max_y = header.min_z = header.max_z = 0.0;
     if (laszip_create(&writer.handle))
     {
         error = "cannot create the LAS writer";
@@ -1336,6 +1363,7 @@ static bool write_points(
         GroupMaker maker;
         maker.method = params.method;
         maker.even = params.even_median;
+        const uint64_t noise_max_count = Downsample::noise_max_count(params);
         for (int i = 0; i < 3; i++)
             maker.scale[i] = base.input.scale[i];
 
@@ -1353,23 +1381,45 @@ static bool write_points(
             const std::vector<Record>& records = *data.records;
             const std::vector<uint8_t>& extra = *data.extra;
             entries.resize(records.size());
+            const auto report = [&](double fraction)
+            {
+                progress.fraction = (static_cast<double>(part) + fraction) / static_cast<double>(part_count);
+            };
             for (size_t i = 0; i < records.size(); i++)
             {
+                if (i % kCancelCheck == 0)
+                {
+                    if (progress.cancel)
+                        return fail("", true);
+                    report(0.15 * static_cast<double>(i) / static_cast<double>(records.size()));
+                }
                 grid.key(records[i], entries[i].key);
                 entries[i].index = static_cast<uint32_t>(i);
             }
+            report(0.15);
             std::sort(entries.begin(), entries.end());
             order.resize(entries.size());
             for (size_t i = 0; i < entries.size(); i++)
                 order[i] = entries[i].index;
 
+            report(0.35);
+            size_t next_report = 0;
+            const auto report_processed = [&](size_t processed)
+            {
+                if (processed >= next_report)
+                {
+                    report(0.35 + 0.65 * static_cast<double>(processed) / static_cast<double>(entries.size()));
+                    next_report = processed + kCancelCheck;
+                }
+            };
             for (size_t i = 0; i < entries.size();)
             {
+                report_processed(i);
                 size_t j = i + 1;
                 while (j < entries.size() && entries[j].key == entries[i].key)
                     j++;
                 const uint64_t n = j - i;
-                const uint64_t k = Downsample::is_noise(n, base, params) ? 0 : Downsample::points_kept(n, params);
+                const uint64_t k = n <= noise_max_count ? 0 : Downsample::points_kept(n, params);
                 for (uint64_t g = 0; g < k; g++)
                 {
                     const uint64_t from = n * g / k;
@@ -1396,12 +1446,18 @@ static bool write_points(
                     if (laszip_write_point(writer.handle) || laszip_update_inventory(writer.handle))
                         return fail("cannot write " + params.output.string() + ": " + laszip_message(writer.handle), false);
                     written++;
+                    if (i + to >= next_report)
+                    {
+                        if (progress.cancel)
+                            return fail("", true);
+                        report_processed(i + to);
+                    }
                 }
                 if (progress.cancel)
                     return fail("", true);
                 i = j;
             }
-            progress.fraction = static_cast<double>(part + 1) / static_cast<double>(part_count);
+            report(1.0);
         }
         writer.open = false;
         if (laszip_close_writer(writer.handle))
@@ -1421,7 +1477,7 @@ Downsample::Result Downsample::save(const Params& params, const Base& base, Prog
         result.error = "the base was calculated for another bucket size";
         return result;
     }
-    result.error = divisors_error(params);
+    result.error = thinning_error(params);
     if (!result.error.empty())
         return result;
     if (params.output.empty())

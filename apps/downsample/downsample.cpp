@@ -14,10 +14,9 @@
 #include <Core/system_info.hpp>
 #include <Core/utils.hpp>
 
-#include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
-
 #include "downsample_console.h"
 #include "downsample_core.h"
+#include "downsample_version.h"
 
 #include <algorithm>
 #include <atomic>
@@ -26,8 +25,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -38,22 +39,7 @@
 
 namespace fs = std::filesystem;
 
-std::string winTitle = std::string("Downsample ") + HDMAPPING_CONFIGURE_PROJECT_VERSION;
-std::vector<std::string> infoLines = { "Thins a LAS/LAZ point cloud with buckets (voxels)",
-                                       "",
-                                       "Each bucket keeps n / divisor points (default 1 of 10), computed from groups of consecutive points",
-                                       "Buckets with far fewer points than the median bucket are removed as noise",
-                                       "Clouds larger than the memory limit are processed in parts through work files on disk",
-                                       "Command line: downsample <input.laz> <output.laz> [bucket size in m]" };
-static std::vector<ShortcutEntry> make_app_shortcuts()
-{
-    std::vector<ShortcutEntry> entries(80, { "", "", "" });
-    entries[29].description = "Load LAZ";
-    entries[38].description = "Save LAZ";
-    return entries;
-}
-
-static const std::vector<ShortcutEntry> appShortcuts = make_app_shortcuts();
+std::string winTitle = "Downsample " DOWNSAMPLE_VERSION;
 
 enum class WorkerTask
 {
@@ -86,24 +72,10 @@ static uint64_t available_disk = 0;
 static fs::path disk_checked_folder;
 static std::chrono::steady_clock::time_point resources_checked;
 
-static fs::path window_work_folder()
-{
-    if (!params.work_dir.empty() || params.input.empty())
-        return params.work_dir;
-    return fs::absolute(params.input).parent_path();
-}
-
-static Downsample::Params job_params()
-{
-    Downsample::Params p = params;
-    p.work_dir = window_work_folder();
-    return p;
-}
-
 static void refresh_resources()
 {
     const auto now = std::chrono::steady_clock::now();
-    const fs::path folder = window_work_folder();
+    const fs::path folder = Downsample::work_folder(params);
     if (total_ram != 0 && folder == disk_checked_folder && now - resources_checked < std::chrono::seconds(1))
         return;
     resources_checked = now;
@@ -153,7 +125,7 @@ static void start_job(WorkerTask job)
     }
     running = true;
     worker = std::thread(
-        [job, p = job_params(), b = base]()
+        [job, p = params, b = base]()
         {
             Downsample::Base analyzed = b;
             if (job != WorkerTask::Save)
@@ -228,26 +200,34 @@ static void save_laz()
     start_job(Downsample::base_matches(base, params) ? WorkerTask::Save : WorkerTask::AnalyzeAndSave);
 }
 
+static void bucket_edge_input(const char* label, double& edge)
+{
+    double value = edge;
+    if (ImGui::InputDouble(label, &value, 0.01, 0.1, "%.3f"))
+    {
+        const double snapped = std::round(value * 1000.0) / 1000.0;
+        if (std::isfinite(snapped))
+            edge = std::max(snapped, 0.001);
+    }
+}
+
 static void bucket_controls()
 {
     ImGui::SeparatorText("Bucket size [m]");
     ImGui::Checkbox("Cube", &cube_bucket);
     if (cube_bucket)
     {
-        ImGui::InputDouble("Edge", &params.bucket_x, 0.01, 0.1, "%.3f");
-        params.bucket_x = std::max(params.bucket_x, 0.001);
+        bucket_edge_input("Edge", params.bucket_x);
         params.bucket_y = params.bucket_x;
         params.bucket_z = params.bucket_x;
     }
     else
     {
-        ImGui::InputDouble("X", &params.bucket_x, 0.01, 0.1, "%.3f");
-        ImGui::InputDouble("Y", &params.bucket_y, 0.01, 0.1, "%.3f");
-        ImGui::InputDouble("Z", &params.bucket_z, 0.01, 0.1, "%.3f");
-        params.bucket_x = std::max(params.bucket_x, 0.001);
-        params.bucket_y = std::max(params.bucket_y, 0.001);
-        params.bucket_z = std::max(params.bucket_z, 0.001);
+        bucket_edge_input("X", params.bucket_x);
+        bucket_edge_input("Y", params.bucket_y);
+        bucket_edge_input("Z", params.bucket_z);
     }
+    ImGui::TextWrapped("A smaller bucket can keep more points at the same thinning settings.");
     if (!input_info.ok || running || Downsample::base_matches(base, params))
         return;
     if (ImGui::Button("Recalculate base"))
@@ -272,12 +252,10 @@ static void method_controls()
     switch (params.method)
     {
     case Downsample::Method::Median:
-        ImGui::TextWrapped(
-            "Median of each value separately (position, intensity, time, colour): the point is not one of the measured points.");
+        ImGui::TextWrapped("Median of each value separately (position, intensity, time, colour). The result can be a new point.");
         break;
     case Downsample::Method::Mean:
-        ImGui::TextWrapped(
-            "Mean of each value separately (position, intensity, time, colour): the point is not one of the measured points.");
+        ImGui::TextWrapped("Mean of each value separately (position, intensity, time, colour). The result can be a new point.");
         break;
     default:
         ImGui::TextWrapped(
@@ -300,18 +278,20 @@ static void method_controls()
 static void thinning_controls()
 {
     ImGui::SeparatorText("Noise and thinning");
-    const uint64_t step_one = 1;
-    const uint64_t step_ten = 10;
+    const int64_t step_one = 1;
+    const int64_t step_ten = 10;
     ImGui::Checkbox("Noise filter", &params.noise_filter);
     ImGui::BeginDisabled(!params.noise_filter);
-    ImGui::InputScalar("Noise divisor N", ImGuiDataType_U64, &params.noise_divisor, &step_ten, &step_ten);
-    params.noise_divisor = std::max<uint64_t>(params.noise_divisor, 1);
-    ImGui::TextWrapped("A bucket with fewer points than the median bucket / N is removed.");
+    int64_t noise_threshold = static_cast<int64_t>(params.noise_threshold);
+    if (ImGui::InputScalar("Noise threshold (points per bucket)", ImGuiDataType_S64, &noise_threshold, &step_one, &step_ten))
+        params.noise_threshold = static_cast<uint64_t>(std::max<int64_t>(noise_threshold, 1));
+    ImGui::TextWrapped("Removes buckets with this many points or fewer before thinning.");
     ImGui::EndDisabled();
     ImGui::Checkbox("One point per bucket", &params.one_per_bucket);
     ImGui::BeginDisabled(params.one_per_bucket);
-    ImGui::InputScalar("Divisor D", ImGuiDataType_U64, &params.divisor, &step_one, &step_ten);
-    params.divisor = std::max<uint64_t>(params.divisor, 1);
+    int64_t divisor = static_cast<int64_t>(params.divisor);
+    if (ImGui::InputScalar("Divisor D", ImGuiDataType_S64, &divisor, &step_one, &step_ten))
+        params.divisor = static_cast<uint64_t>(std::max<int64_t>(divisor, 1));
     int rounding = static_cast<int>(params.rounding);
     ImGui::Text("Rounding of n / D:");
     ImGui::RadioButton("Nearest (half up)", &rounding, static_cast<int>(Downsample::Rounding::Nearest));
@@ -321,8 +301,8 @@ static void thinning_controls()
     ImGui::RadioButton("Up", &rounding, static_cast<int>(Downsample::Rounding::Up));
     params.rounding = static_cast<Downsample::Rounding>(rounding);
     ImGui::TextWrapped(
-        "A bucket with n points keeps n / D points, each made from a group of consecutive points in the file. D = 1 keeps every "
-        "point unchanged.");
+        "A bucket with n points keeps n / D points, each made from a group of consecutive points in the file. D = 1 copies every "
+        "point in buckets that pass the noise filter.");
     ImGui::EndDisabled();
 }
 
@@ -335,8 +315,8 @@ static void histogram_tooltip()
     if (it == base_histogram.edges.begin() || it == base_histogram.edges.end())
         return;
     const size_t i = static_cast<size_t>(it - base_histogram.edges.begin()) - 1;
-    const uint64_t low = static_cast<uint64_t>(base_histogram.edges[i]);
-    const uint64_t high = static_cast<uint64_t>(base_histogram.edges[i + 1]) - 1;
+    const uint64_t low = static_cast<uint64_t>(base_histogram.edges[i] + 0.5);
+    const uint64_t high = static_cast<uint64_t>(base_histogram.edges[i + 1] + 0.5) - 1;
     ImGui::BeginTooltip();
     if (low == high)
         ImGui::Text("%llu points per bucket", static_cast<unsigned long long>(low));
@@ -360,6 +340,11 @@ static void base_controls()
             ImGui::TextWrapped("The base is not calculated for this bucket size. Use Recalculate base, or Save LAZ calculates it first.");
         return;
     }
+    if (base.buckets == 0)
+    {
+        ImGui::TextUnformatted("The input cloud has no points.");
+        return;
+    }
     ImGui::Text(
         "%llu buckets, points per bucket: min %llu, median %.1f, mean %.2f, max %llu",
         static_cast<unsigned long long>(base.buckets),
@@ -367,57 +352,56 @@ static void base_controls()
         base.median(),
         base.mean(),
         static_cast<unsigned long long>(base.max_count));
+    ImGui::SetItemTooltip(
+        "The median is the middle bucket count or the average of the two middle counts (%llu and %llu).",
+        static_cast<unsigned long long>(base.median_low),
+        static_cast<unsigned long long>(base.median_high));
 
     const Downsample::Estimate e = Downsample::estimate(base, params);
+    const ImVec4 noise_color(1.0f, 0.42f, 0.26f, 1.0f);
+    const ImVec4 rounding_color(1.0f, 0.83f, 0.28f, 1.0f);
     if (ImPlot::BeginPlot("##histogram", ImVec2(-1, 260)))
     {
-        ImPlot::SetupAxes("points in bucket", "buckets", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        ImPlot::SetupAxes("points in bucket", "buckets", ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_LockMin, ImPlotAxisFlags_AutoFit);
         ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Log10);
+        ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 1.0, std::numeric_limits<double>::infinity());
+        ImPlot::SetupAxisLimits(ImAxis_X1, 1.0, base_histogram.edges.back(), ImPlotCond_Once);
         ImPlot::PlotStairs(
             "buckets",
             base_histogram.edges.data(),
             base_histogram.plot_buckets.data(),
             static_cast<int>(base_histogram.edges.size()),
             ImPlotStairsFlags_Shaded);
-        const ImVec4 red(1.0f, 0.0f, 0.0f, 1.0f);
-        if (e.noise_active && e.noise_max_count > 0)
+        if (e.noise_active)
         {
-            const double line = static_cast<double>(e.noise_max_count) + 1.0;
-            ImPlot::SetNextLineStyle(red, 2.0f);
-            ImPlot::PlotInfLines("noise threshold", &line, 1);
+            const double line = static_cast<double>(e.noise_max_count) + 0.5;
+            const std::string label = fmt::format("Noise: <= {}###noise", e.noise_max_count);
+            ImPlot::SetNextLineStyle(noise_color, 5.0f);
+            ImPlot::PlotInfLines(label.c_str(), &line, 1);
         }
         if (e.rounding_active && e.rounding_max_count > 0)
         {
-            const double line = static_cast<double>(e.rounding_max_count) + 1.0;
-            ImPlot::SetNextLineStyle(red, 2.0f);
-            ImPlot::PlotInfLines("rounding threshold", &line, 1);
+            const double line = static_cast<double>(e.rounding_max_count) + 0.5;
+            const std::string label = fmt::format("Rounding: <= {}###rounding", e.rounding_max_count);
+            ImPlot::SetNextLineStyle(rounding_color, 2.0f);
+            ImPlot::PlotInfLines(label.c_str(), &line, 1);
         }
         histogram_tooltip();
         ImPlot::EndPlot();
     }
 
-    const ImVec4 red_text(1.0f, 0.4f, 0.4f, 1.0f);
-    if (e.noise_active && e.noise_max_count == 0)
+    if (e.noise_active)
         ImGui::TextColored(
-            red_text,
-            "Noise filter removes nothing: no bucket has fewer points than the median bucket (%.1f) / %llu",
-            base.median(),
-            static_cast<unsigned long long>(params.noise_divisor));
-    else if (e.noise_active)
-        ImGui::TextColored(
-            red_text,
-            "Noise (buckets with at most %llu points, below the median bucket (%.1f) / %llu): %llu buckets (%.2f %%), %llu points "
-            "(%.2f %%) removed",
+            noise_color,
+            "Noise (buckets with at most %llu points): %llu buckets (%.2f %%), %llu points (%.2f %%) removed",
             static_cast<unsigned long long>(e.noise_max_count),
-            base.median(),
-            static_cast<unsigned long long>(params.noise_divisor),
             static_cast<unsigned long long>(e.noise_buckets),
             percent(e.noise_buckets, base.buckets),
             static_cast<unsigned long long>(e.noise_points),
             percent(e.noise_points, base.points));
     if (e.rounding_active)
         ImGui::TextColored(
-            red_text,
+            rounding_color,
             "Rounding (buckets with at most %llu points): %llu buckets (%.2f %%), %llu points (%.2f %%) removed",
             static_cast<unsigned long long>(e.rounding_max_count),
             static_cast<unsigned long long>(e.rounding_buckets),
@@ -425,11 +409,12 @@ static void base_controls()
             static_cast<unsigned long long>(e.rounding_points),
             percent(e.rounding_points, base.points));
     ImGui::Text(
-        "Result: %llu points (%.2f %% of %llu) from %llu buckets",
+        "Result: %llu points (%.2f %% of %llu) from %llu buckets, %llu points removed",
         static_cast<unsigned long long>(e.points_out),
         percent(e.points_out, base.points),
         static_cast<unsigned long long>(base.points),
-        static_cast<unsigned long long>(e.buckets_out));
+        static_cast<unsigned long long>(e.buckets_out),
+        static_cast<unsigned long long>(base.points - e.points_out));
     ImGui::Text(
         "Estimated file size %.1f MB (input %.1f MB); a thinner cloud may compress worse",
         megabytes(e.bytes_out),
@@ -457,15 +442,14 @@ static void memory_controls()
     }
     else
     {
-        float value = static_cast<float>(params.memory_gb);
-        ImGui::SliderFloat("##gb", &value, 0.5f, std::max(static_cast<float>(gigabytes(total_ram)), 1.0f), "%.1f GB");
-        params.memory_gb = value;
+        double value = params.memory_gb;
+        if (ImGui::InputDouble("Limit [GB]", &value, 0.1, 1.0, "%.12g") && Downsample::valid_memory_gb(value))
+            params.memory_gb = value;
     }
-    ImGui::Text(
-        "Limit %.1f GB, available %.1f GB of %.1f GB",
-        gigabytes(Downsample::memory_budget_bytes(params)),
-        gigabytes(available_ram),
-        gigabytes(total_ram));
+    const std::string limit = params.memory_limit == Downsample::MemoryLimit::Gigabytes
+        ? fmt::format("{}", params.memory_gb)
+        : fmt::format("{:.2f}", gigabytes(Downsample::memory_budget_bytes(params)));
+    ImGui::Text("Limit %s GB, available %.1f GB of %.1f GB", limit.c_str(), gigabytes(available_ram), gigabytes(total_ram));
 }
 
 static void work_dir_controls()
@@ -474,7 +458,7 @@ static void work_dir_controls()
     if (params.input.empty() && params.work_dir.empty())
         ImGui::TextWrapped("Folder of the input file");
     else
-        ImGui::TextWrapped("%s", window_work_folder().string().c_str());
+        ImGui::TextWrapped("%s", Downsample::work_folder(params).string().c_str());
     ImGui::Text("Free space %.1f GB", gigabytes(available_disk));
     if (input_info.ok)
         ImGui::Text("Needed if the cloud does not fit in memory: up to %.1f GB", gigabytes(Downsample::work_bytes_needed(input_info)));
@@ -592,6 +576,74 @@ static void main_menu()
     ImGui::EndMainMenuBar();
 }
 
+static void downsample_info_window()
+{
+    if (!info_gui)
+        return;
+
+    ImGui::SetNextWindowSize(ImVec2(660.0f, 600.0f), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Downsample Help", &info_gui, ImGuiWindowFlags_NoDocking))
+    {
+        ImGui::TextWrapped("Downsample reduces the number of points in a LAS/LAZ point cloud using a fixed grid of 3D buckets (voxels).");
+        ImGui::SeparatorText("Open, check and save");
+        ImGui::TextWrapped(
+            "File > Load LAZ (Ctrl+O) reads a LAS/LAZ file. The histogram shows how many occupied buckets have a given number of "
+            "points. The logarithmic horizontal axis starts at 1 point per bucket. The orange noise line and yellow rounding line "
+            "mark their cutoffs and share a position when the cutoffs match. A cutoff of zero appears in the statistics below the "
+            "histogram. File size is an estimate because LAZ compression can change.");
+        ImGui::TextWrapped(
+            "The median describes the occupied bucket counts. For an even number of buckets it averages the two middle counts. "
+            "For example, the counts 1, 1, 2, 4 have a median of 1.5. Many single-point buckets can give a median of exactly 1.");
+        ImGui::TextWrapped(
+            "File > Save LAZ (Ctrl+S) writes the result to a separate file. This window shows statistics and the histogram. Open the "
+            "saved file in a point-cloud viewer to inspect it in 3D.");
+
+        ImGui::SeparatorText("Grid and number of points");
+        ImGui::TextWrapped(
+            "The grid starts at (0, 0, 0) in the file's coordinate system. Use Cube for equal edges (default 0.1 m), or set X, Y and "
+            "Z separately to keep different detail along each axis. A smaller edge (for example 0.01 m) can keep more points than "
+            "a larger edge at the same settings. The result always has at most as many points as the input. Recalculate base "
+            "updates the histogram after changing the grid. Saving also recalculates it when needed.");
+        ImGui::TextWrapped(
+            "Noise filter runs first. It removes every bucket whose original point count is at or below the noise threshold. "
+            "The default is 1, which removes single-point buckets. A threshold of 2 also removes buckets with exactly two points. "
+            "Turn the filter off to pass all occupied buckets to thinning.");
+        ImGui::TextWrapped(
+            "Each remaining bucket with n points keeps n / D points. D defaults to 10. Nearest rounds halves up. Down can remove "
+            "small buckets, while Up keeps at least one point in every remaining bucket. Use D = 1 to copy points from those buckets. "
+            "Use One point per bucket for uniform sampling of the occupied grid.");
+
+        ImGui::SeparatorText("How each output point is made");
+        ImGui::TextWrapped(
+            "With 94 points, D = 10 and Nearest rounding, a bucket gives 9 groups of 10 or 11 consecutive input records. Each group "
+            "gives one point. Median (default) handles extreme values. Mean averages each field. Either can create a synthetic "
+            "point. Measured point nearest to median preserves an original record, including its attributes.");
+        ImGui::TextWrapped(
+            "For example, one group with X values 0.02 and 0.06 m and identical Y and Z gives a median at X = 0.04 m. Nearest instead "
+            "keeps one of the measured points.");
+        ImGui::TextWrapped(
+            "For an even-sized group, use the mean of the two middle values (default) for a central median, or Lower middle value "
+            "to use an observed value for each median field. This choice also changes the target for the nearest measured point.");
+
+        ImGui::SeparatorText("Memory and work files");
+        ImGui::TextWrapped(
+            "Memory uses 80%% of available RAM by default. Select GB for a fixed budget (1 GB = 1024^3 bytes). A lower budget leaves "
+            "more RAM for other work. Larger clouds are processed in parts on disk. Use Choose folder to put work files on a disk with "
+            "space, or keep the input folder. The budget and folder apply when the base is next calculated.");
+
+        ImGui::SeparatorText("Command line");
+        ImGui::TextWrapped(
+            "downsample.exe input.laz output.laz 0.1 uses the default settings with a 0.1 m cube. Add --one-per-bucket for one "
+            "point per surviving bucket. Add --noise-threshold 2 to remove buckets with two points or fewer. Run "
+            "downsample.exe --help for the available options.");
+        ImGui::Separator();
+        ImGui::Text("Version: %s (%s)", DOWNSAMPLE_VERSION, __DATE__);
+        ImGui::TextUnformatted("Janusz Bedkowski & contributors");
+        ImGuiHyperlink("https://github.com/MapsHD/HDMapping");
+    }
+    ImGui::End();
+}
+
 void display()
 {
     collect_worker_results();
@@ -622,7 +674,7 @@ void display()
 
     main_menu();
     parameters_window();
-    info_window(infoLines, appShortcuts);
+    downsample_info_window();
 
 #ifdef _WIN32
     if (!running)
@@ -663,7 +715,7 @@ int main(int argc, char* argv[])
             print_usage(winTitle, argv[0]);
             return 0;
         }
-        if (argc > 2)
+        if (argc > 2 || (argc == 2 && std::string_view(argv[1]).starts_with("--")))
             return run_console(winTitle, argc, argv);
 
         if (!initGL(&argc, argv, winTitle, display, mouse))

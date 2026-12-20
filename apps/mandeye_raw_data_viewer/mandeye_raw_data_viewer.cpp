@@ -107,6 +107,7 @@ std::map<uint64_t, std::string> photo_files_ts;
 double filter_threshold_xy_inner = 0.0; // no filtering for raw viewing
 double filter_threshold_xy_outer = 300.0; // no filtering for raw viewing
 bool skip_first_file = true; // as step 1: the first LAZ file's points are dropped
+int load_decimation = 1; //!< read only every Nth point of each file on load; 1 keeps all
 bool fusionConventionNwu = true;
 bool fusionConventionEnu = false;
 bool fusionConventionNed = false;
@@ -1093,6 +1094,8 @@ void loadFiles(std::vector<std::string> input_file_names, const std::shared_ptr<
     if (input_file_names.empty() && !source)
         return;
 
+    if (source)
+        source->setKeepEvery(static_cast<size_t>(std::max(1, load_decimation)));
     const bool loaded = source ? load_data(source, params, pointsPerFile, imu_data, file_spans)
                                : load_data(input_file_names, params, pointsPerFile, imu_data, false, file_spans);
     if (loaded)
@@ -2211,6 +2214,14 @@ void display()
 
                 ImGui::EndPopup();
             }
+
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGuiNumberWidth);
+            ImGui::InputInt("Load every Nth point", &load_decimation, 1, 10);
+            if (load_decimation < 1)
+                load_decimation = 1;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Read only every Nth point of each file on the next load (1 keeps all): less memory, faster load");
 
             ImGui::SameLine();
             ImGui::Dummy(ImVec2(20, 0));

@@ -53,6 +53,17 @@ class RecordingSource
 public:
     virtual ~RecordingSource() = default;
 
+    //! Makes loadPoints read only every n-th point of a chunk, counted over the points as stored, before the
+    //! PointFilter; 1 (the default) reads all. Set it before loading.
+    void setKeepEvery(size_t n)
+    {
+        keep_every_ = n < 1 ? 1 : n;
+    }
+    size_t keepEvery() const
+    {
+        return keep_every_;
+    }
+
     //! Folder that receives preview/, cache/ and the default lio_result_*.
     virtual std::filesystem::path workingDirectory() const = 0;
     //! Number of point chunks.
@@ -66,4 +77,7 @@ public:
     //! Appends every IMU sample, unsorted, to imu_data; imuSpans receives one span per IMU input file. Calls progress
     //! with the fraction read so far (0 to 1) when reading takes long enough to report.
     virtual void loadImu(Imu& imu_data, std::vector<InputFileSpan>& imuSpans, const std::function<void(double)>& progress) const = 0;
+
+private:
+    size_t keep_every_ = 1;
 };

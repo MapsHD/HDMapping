@@ -89,12 +89,16 @@ std::vector<Point3Di> HesaiPcapSource::loadPoints(size_t i, const PointFilter& f
 {
     std::vector<Point3Di> points;
     size_t total = 0;
+    size_t index = 0; // of the point within the chunk, for keepEvery()
+    const size_t keep_every = this->keepEvery();
     HesaiDecoder decoder(correction_);
     decoder.onFrame = [&](std::vector<rosbags::McapPoint>&& frame)
     {
         total += frame.size();
         for (const auto& p : frame)
         {
+            if (index++ % keep_every != 0)
+                continue;
             if (filter.omit_timestamp_zero && p.timestamp == 0.0)
                 continue;
             const double r = std::sqrt(static_cast<double>(p.x) * p.x + static_cast<double>(p.y) * p.y);

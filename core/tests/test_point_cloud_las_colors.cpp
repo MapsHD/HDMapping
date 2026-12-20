@@ -6,6 +6,7 @@
 #include <laszip/laszip_api.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -13,9 +14,10 @@
 
 namespace
 {
-    //! Writes an uncompressed LAS 1.2 file, one point per entry of rgb16 (16-bit LAS RGB). Point format 3 when with_rgb,
+    //! Writes a LAS 1.2 file, one point per entry of rgb16 (16-bit LAS RGB). Point format 3 when with_rgb,
     //! else format 1 (rgb16 is then not stored).
-    bool write_las(const std::filesystem::path& path, const std::vector<std::array<uint16_t, 3>>& rgb16, bool with_rgb)
+    bool write_las(
+        const std::filesystem::path& path, const std::vector<std::array<uint16_t, 3>>& rgb16, bool with_rgb, bool compress = false)
     {
         laszip_POINTER writer = nullptr;
         if (laszip_create(&writer))
@@ -33,7 +35,7 @@ namespace
             header->x_scale_factor = 0.001;
             header->y_scale_factor = 0.001;
             header->z_scale_factor = 0.001;
-            ok = laszip_open_writer(writer, path.string().c_str(), 0) == 0 && laszip_get_point_pointer(writer, &point) == 0;
+            ok = laszip_open_writer(writer, path.string().c_str(), compress) == 0 && laszip_get_point_pointer(writer, &point) == 0;
         }
 
         for (size_t i = 0; ok && i < rgb16.size(); ++i)
@@ -50,6 +52,23 @@ namespace
         return ok;
     }
 } // namespace
+
+TEST_CASE("PointCloud::load_pc rejects a missing scan and an incomplete LAZ header")
+{
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto folder = std::filesystem::temp_directory_path() / ("hdmapping_open_scan_" + std::to_string(stamp));
+    REQUIRE(std::filesystem::create_directory(folder));
+    const auto path = folder / "scan.laz";
+
+    PointCloud pc;
+    CHECK_FALSE(pc.load_pc(path.string(), false));
+
+    REQUIRE(write_las(path, { { 1, 2, 3 } }, true, true));
+    std::filesystem::resize_file(path, 227); // Keep the LAS 1.2 header but omit the LASzip variable-length record.
+    CHECK_FALSE(pc.load_pc(path.string(), false));
+    CHECK(std::filesystem::remove(path));
+    CHECK(std::filesystem::remove(folder));
+}
 
 TEST_CASE("PointCloud::load_pc: LAS RGB loads as 8-bit and survives E57 export")
 {

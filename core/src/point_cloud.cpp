@@ -104,13 +104,18 @@ bool PointCloud::load_pc(const std::string& input_file_name, bool load_cache_mod
         return false;
     }
 
+    laszip_header* header = nullptr;
     laszip_BOOL is_compressed = 0;
     if (laszip_open_reader(laszip_reader, input_file_name.c_str(), &is_compressed))
     {
         spdlog::error(":DLL ERROR: opening laszip reader for '{}'", input_file_name);
+        // A failed open can leave unread VLR pointers uninitialized in LASzip 3.4.3.
+        // Free the table without walking entries whose initialization we cannot verify.
+        if (laszip_get_header_pointer(laszip_reader, &header) == 0)
+            header->number_of_variable_length_records = 0;
+        laszip_destroy(laszip_reader);
         return false;
     }
-    laszip_header* header;
 
     if (laszip_get_header_pointer(laszip_reader, &header))
     {

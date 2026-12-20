@@ -128,7 +128,7 @@ The executables and libraries in the DMG are signed locally using an **ad hoc si
 If you downloaded the DMG from the official HDMapping GitHub repository and macOS blocks it, try opening it once, then go to **System Settings → Privacy & Security**, click **Open Anyway** for the blocked item, and confirm. [Apple’s instructions](https://support.apple.com/en-us/102445)
 
 # Our datasets
-- [[HUMANOID-LIO-DATASET]](https://zenodo.org/records/21318128)
+- [[HUMANOID-LIO-DATASET]](https://zenodo.org/records/25446446)
 - [[Annotated ground truth for LiDAR SLAM loop closures]](https://zenodo.org/records/18527593)
 - [[Depth-Visual-Inertial Dataset for 3D Indoor Reconstruction - HD Mapping ground truths]](https://zenodo.org/records/23069933)
 - [[OmniWarsawDataset]](https://github.com/MapsHD/OmniWarsawDataset)

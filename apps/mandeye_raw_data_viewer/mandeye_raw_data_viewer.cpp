@@ -95,6 +95,48 @@ struct ImuData
 };
 ImuData imu_data_plot;
 
+//! Loaded points per second of each LiDAR, in 1 s bins on the same relative time axis as the IMU plots.
+struct PointRateData
+{
+    std::vector<double> binStartRel; //!< start of each bin, relative to ImuData::datasetStart [s]
+    std::map<int, std::vector<double>> countsPerLidar; //!< lidar id -> points in each bin
+    int decimation = 1; //!< every Nth point was loaded, so counts are 1/N of the recorded rate
+};
+PointRateData point_rate_plot;
+
+//! Counts the points of every LiDAR in 1 s bins starting at t0 (absolute LiDAR time [s]).
+PointRateData compute_point_rate(const std::vector<std::vector<Point3Di>>& points_per_file, double t0, int decimation)
+{
+    PointRateData out;
+    out.decimation = decimation;
+    std::map<int, std::map<int64_t, double>> sparse;
+    int64_t first_bin = std::numeric_limits<int64_t>::max();
+    int64_t last_bin = std::numeric_limits<int64_t>::lowest();
+    for (const auto& file : points_per_file)
+        for (const auto& p : file)
+        {
+            const int64_t bin = static_cast<int64_t>(std::floor(p.timestamp - t0));
+            sparse[p.lidarid][bin] += 1.0;
+            first_bin = std::min(first_bin, bin);
+            last_bin = std::max(last_bin, bin);
+        }
+    if (sparse.empty())
+        return out;
+    // dense bins, so a LiDAR that drops out shows as zero instead of a line bridging the gap
+    const size_t n = static_cast<size_t>(last_bin - first_bin + 1);
+    out.binStartRel.resize(n);
+    for (size_t i = 0; i < n; i++)
+        out.binStartRel[i] = static_cast<double>(first_bin + static_cast<int64_t>(i));
+    for (const auto& [lidar_id, bins] : sparse)
+    {
+        auto& counts = out.countsPerLidar[lidar_id];
+        counts.assign(n, 0.0);
+        for (const auto& [bin, count] : bins)
+            counts[static_cast<size_t>(bin - first_bin)] = count;
+    }
+    return out;
+}
+
 std::vector<std::string> laz_files;
 //! Time span of every LAZ and IMU file load_data read, drawn as lanes under the playback timeline.
 InputFileSpans file_spans;
@@ -1269,6 +1311,8 @@ void loadFiles(std::vector<std::string> input_file_names, const std::shared_ptr<
             poses.push_back(m);
         }
 
+        point_rate_plot = compute_point_rate(pointsPerFile, imu_data_plot.datasetStart, std::max(1, load_decimation));
+
         g_points_per_file = std::move(pointsPerFile);
         g_timestamps_cache = std::move(timestamps);
         g_poses_cache = std::move(poses);
@@ -1460,6 +1504,25 @@ void imu_data_gui()
                 ImPlot::PlotLine("yaw", ts, imu_data_plot.yaw.data(), ts_n);
                 ImPlot::PlotLine("pitch", ts, imu_data_plot.pitch.data(), ts_n);
                 ImPlot::PlotLine("roll", ts, imu_data_plot.roll.data(), ts_n);
+                if (has_annotation)
+                    ImPlot::TagX(annotation, ImVec4(1, 0, 0, 1));
+                ImPlot::EndPlot();
+            }
+
+            if (!point_rate_plot.binStartRel.empty() && ImPlot::BeginPlot("LiDAR - points per second", ImVec2(-1, 0)))
+            {
+                ImPlot::SetupAxisLimits(ImAxis_X1, x_min, x_max, ImGuiCond_Once);
+                ImPlot::SetupAxisLinks(ImAxis_X1, &x_min, &x_max);
+                ImPlot::SetupAxis(ImAxis_X1, "time since dataset start [s]");
+                const std::string y_label = point_rate_plot.decimation > 1
+                    ? "loaded points/s (every " + std::to_string(point_rate_plot.decimation) + "th)"
+                    : "points/s";
+                ImPlot::SetupAxis(ImAxis_Y1, y_label.c_str(), ImPlotAxisFlags_AutoFit);
+                for (const auto& [lidar_id, counts] : point_rate_plot.countsPerLidar)
+                {
+                    const std::string name = "lidar " + std::to_string(lidar_id);
+                    ImPlot::PlotStairs(name.c_str(), point_rate_plot.binStartRel.data(), counts.data(), static_cast<int>(counts.size()));
+                }
                 if (has_annotation)
                     ImPlot::TagX(annotation, ImVec4(1, 0, 0, 1));
                 ImPlot::EndPlot();

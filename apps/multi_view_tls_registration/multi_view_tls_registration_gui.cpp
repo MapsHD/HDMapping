@@ -3467,7 +3467,15 @@ void loadE57Files(const std::vector<std::string>& input_file_names, bool fillInS
             pc.e57_scan_index = static_cast<int>(si);
             pc.points_local = std::move(scan.points);
             pc.intensities = std::move(scan.intensities);
-            pc.colors = std::move(scan.colors);
+            pc.colors.reserve(scan.colors.size());
+            for (const Eigen::Vector3d& c : scan.colors)
+            {
+                pc.colors.push_back(
+                    { static_cast<uint8_t>(std::lround(std::clamp(c.x(), 0.0, 1.0) * 255.0)),
+                      static_cast<uint8_t>(std::lround(std::clamp(c.y(), 0.0, 1.0) * 255.0)),
+                      static_cast<uint8_t>(std::lround(std::clamp(c.z(), 0.0, 1.0) * 255.0)) });
+            }
+            std::vector<Eigen::Vector3d>().swap(scan.colors);
             pc.timestamps = std::move(scan.timestamps);
 
             // exportLaz() and PointCloud::decimate() index intensities/timestamps
@@ -3714,6 +3722,10 @@ void saveSessionAsE57()
 
     std::vector<mandeye::e57io::E57WriteScan> scans;
     scans.reserve(session.point_clouds_container.point_clouds.size());
+    // Black colours for clouds read from LAS without RGB, which used to be stored as black. Reserved up front so the
+    // pointers in `scans` stay valid.
+    std::vector<std::vector<std::array<uint8_t, 3>>> black_colors;
+    black_colors.reserve(session.point_clouds_container.point_clouds.size());
     for (const auto& pc : session.point_clouds_container.point_clouds)
     {
         mandeye::e57io::E57WriteScan s;
@@ -3724,6 +3736,8 @@ void saveSessionAsE57()
             s.intensities = &pc.intensities;
         if (pc.colors.size() == pc.points_local.size())
             s.colors = &pc.colors;
+        else if (pc.las_without_rgb)
+            s.colors = &black_colors.emplace_back(pc.points_local.size(), std::array<uint8_t, 3>{ 0, 0, 0 });
         if (pc.timestamps.size() == pc.points_local.size())
             s.timestamps = &pc.timestamps;
 

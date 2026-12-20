@@ -2291,13 +2291,11 @@ bool process_worker_step_update_rgd_after(
                 });
             return true;
         }
-        std::vector<Point3Di> points_global_new;
-        points_global_new.reserve(points_global.size() / 2 + 1);
-        for (int k = points_global.size() / 2; k < points_global.size(); k++)
-            points_global_new.emplace_back(points_global[k]);
+        // keep the second half, in place: no second buffer at the reset, and the capacity kept means refilling up to the
+        // previous size does not reallocate
+        points_global.erase(points_global.begin(), points_global.begin() + points_global.size() / 2);
 
         acc_distance = 0;
-        points_global = std::move(points_global_new);
 
         // decimate
         if (params.decimation > 0)

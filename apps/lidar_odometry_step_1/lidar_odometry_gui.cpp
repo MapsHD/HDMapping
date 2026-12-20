@@ -24,6 +24,7 @@
 #include <Core/export_laz.h>
 #include <Core/hash_utils.h>
 #include <Core/pfd_wrapper.hpp>
+#include <Core/processing_activity.h>
 #include <Core/raylib_render.hpp>
 #include <Core/raylib_utils.hpp>
 #include <Core/registration_plane_feature.h>
@@ -3319,6 +3320,7 @@ int main(int argc, char* argv[])
 
             params.publish_trajectory = publish_trajectory_preview;
             params.publish_processing_head = publish_processing_head;
+            [[maybe_unused]] ProcessingActivity activity;
             initGL(&argc, argv, winTitle, display, mouse);
             trajectory_renderer.init();
             if (force_gui && argc > 1)

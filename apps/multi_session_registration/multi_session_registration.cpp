@@ -26,6 +26,7 @@
 #include <Core/observation_picking.h>
 #include <Core/pair_wise_iterative_closest_point.h>
 #include <Core/pfd_wrapper.hpp>
+#include <Core/processing_activity.h>
 #include <Core/registration_plane_feature.h>
 #include <Core/session.h>
 
@@ -4537,6 +4538,7 @@ int main(int argc, char* argv[])
             return 0;
         }
 
+        [[maybe_unused]] ProcessingActivity activity;
         initGL(&argc, argv, winTitle, display, mouse);
 
         // --mjp / --mjs take the following non-flag arguments; bare arguments are classified by extension.

@@ -2567,9 +2567,9 @@ void display()
         Eigen::Vector3f(0, 0, 1),
         Eigen::Vector3f(1, 0, 1));
     if (show_reference_buckets_indoor)
-        drawPointVertices(indoor_bucket_cache.points, 1);
+        drawPointVertices(indoor_bucket_cache.points, point_size);
     if (show_reference_buckets_outdoor)
-        drawPointVertices(outdoor_bucket_cache.points, 1);
+        drawPointVertices(outdoor_bucket_cache.points, point_size);
     if (show_normal_vectors_indoor && (indoor_bucket_cache.built & 2))
         drawLineVertices(indoor_bucket_cache.normals);
     if (show_normal_vectors_outdoor && (outdoor_bucket_cache.built & 2))

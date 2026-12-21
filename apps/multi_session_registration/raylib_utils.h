@@ -7,19 +7,21 @@
 #include <Core/raylib_utils.hpp>
 #include <Core/session.h>
 
+#include "session_store.h"
+
 #include <string>
 #include <vector>
 
 //! Draws the active Intersections-menu grid overlays (10m/1m/0.1m, per xz/yz/xy plane).
-void drawIntersectionGrids(const std::vector<Session>& sessions);
+void drawIntersectionGrids(const SessionStore& sessions);
 //! Loop closure picking: sets the target scan if pick_target, else the source scan (and time_stamp_offset), from
 //! the trajectory point closest to the mouse ray.
 void getClosestTrajectoriesPoint(
-    std::vector<Session>& sessions,
+    const SessionStore& sessions,
     int x,
     int y,
-    const int first_session_index,
-    const int second_session_index,
+    const SessionID first_session_id,
+    const SessionID second_session_id,
     const int number_visible_sessions,
     int& index_loop_closure_source,
     int& index_loop_closure_target,
@@ -27,10 +29,10 @@ void getClosestTrajectoriesPoint(
     double& time_stamp_offset);
 //! Ctrl + middle/right click outside loop closure picking (like Step 2): moves the rotation center to the
 //! trajectory point of a visible session closest to the mouse ray, or to the z = 0 plane if there is none.
-void setNewRotationCenterToClosestTrajectoryPoint(const std::vector<Session>& sessions, int x, int y);
-//! Per-session GPU buffers (ScanRenderer). syncSessionRenderers() runs once per frame; it re-uploads after
-//! invalidateSessionRenderers() or when the number of sessions changes, else only scans whose pose changed.
-void syncSessionRenderers(const std::vector<Session>& sessions);
+void setNewRotationCenterToClosestTrajectoryPoint(const SessionStore& sessions, int x, int y);
+//! Per-session GPU buffers (ScanRenderer) of the loaded sessions. syncSessionRenderers() runs once per frame; it
+//! re-uploads after invalidateSessionRenderers() or when the loaded sessions change, else only scans whose pose changed.
+void syncSessionRenderers(const SessionStore& sessions);
 void invalidateSessionRenderers();
 //! Releases the per-session GPU buffers; call before shutdownGL(), while the GL context exists.
 void releaseSessionRenderers();
@@ -38,10 +40,10 @@ void releaseSessionRenderers();
 //! each frame after syncSessionRenderers(), which can recreate the renderers.
 void setSessionClipPlanes(const Eigen::Vector4d* planes, int count);
 //! Replaces PointClouds::render(): session.visible is checked by the caller.
-void renderSession(const Session& session, const ObservationPicking& observation_picking, int decimate, int reduce_trajectory);
-//! Replaces PointCloud::render(show_with_initial_pose, ...) for scan `index` of session `session_index`.
+void renderSession(SessionID session_id, const ObservationPicking& observation_picking, int decimate, int reduce_trajectory);
+//! Replaces PointCloud::render(show_with_initial_pose, ...) for scan `index` of session `session_id`.
 void renderScan(
-    int session_index,
+    SessionID session_id,
     int index,
     bool show_with_initial_pose,
     const ObservationPicking& observation_picking,
@@ -61,7 +63,7 @@ void renderScan(
 //! draw() applies (View > Intersections); off (the default) draws every point, for callers that
 //! want an unsliced preview regardless of the current global setting (e.g. the edge highlight).
 void renderScanAtPose(
-    int session_index,
+    SessionID session_id,
     int index,
     const Eigen::Affine3d& pose,
     int decimate,
@@ -78,5 +80,5 @@ void renderControlPoints(const ControlPoints& control_points, const PointClouds&
 
 //! View > Points color: ScanRenderer's shader color modes (default: session color shaded by intensity).
 void pointsColorMenu();
-//! After loading: red, blue, orange, ... for the first 8 sessions, then a random vivid hue (seeded by index).
-void assignDistinctSessionColors(std::vector<Session>& sessions);
+//! After loading: red, blue, orange, ... for the first 8 loaded sessions, then a random vivid hue (seeded by position).
+void assignDistinctSessionColors(SessionStore& sessions);

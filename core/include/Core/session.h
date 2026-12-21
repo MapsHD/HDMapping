@@ -49,6 +49,7 @@ public:
         std::string& error);
 };
 
-// Step 3 keeps sessions in a std::vector. A user-declared destructor in Session or any of its members removes the
-// implicit move, so every push_back and reallocation would copy all points of every session.
+// Step 3 moves sessions into its SessionStore when loading them, and into a std::vector for functions that take one. A
+// user-declared destructor in Session or any of its members removes the implicit move, so each of these would copy
+// all points of every session.
 static_assert(std::is_nothrow_move_constructible_v<Session>, "Session must stay cheaply movable");

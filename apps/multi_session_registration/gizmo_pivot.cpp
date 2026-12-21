@@ -13,16 +13,16 @@ namespace
     const ImVec4 kNoteColor(1.0f, 0.5f, 0.0f, 1.0f);
 } // namespace
 
-Eigen::Vector3d GizmoPivot::world(const std::vector<Session>& sessions, int gizmo_session) const
+Eigen::Vector3d GizmoPivot::world(const SessionStore& sessions, SessionID gizmo_session) const
 {
     const ScanPoint p = picked_.value_or(ScanPoint{ gizmo_session, 0, Eigen::Vector3d::Zero() });
 
-    if (p.session < 0 || p.session >= static_cast<int>(sessions.size()))
+    if (!sessions.isLoaded(p.session))
     {
         return Eigen::Vector3d::Zero();
     }
 
-    const auto& point_clouds = sessions[p.session].point_clouds_container.point_clouds;
+    const auto& point_clouds = sessions.at(p.session).point_clouds_container.point_clouds;
 
     if (p.scan < 0 || p.scan >= static_cast<int>(point_clouds.size()))
     {
@@ -32,9 +32,9 @@ Eigen::Vector3d GizmoPivot::world(const std::vector<Session>& sessions, int gizm
     return point_clouds[p.scan].m_pose * p.local;
 }
 
-void GizmoPivot::validate(const std::vector<Session>& sessions, int gizmo_session, bool all_sessions)
+void GizmoPivot::validate(const SessionStore& sessions, SessionID gizmo_session, bool all_sessions)
 {
-    if (gizmo_session < 0 || gizmo_session >= static_cast<int>(sessions.size()))
+    if (!sessions.isLoaded(gizmo_session))
     {
         picked_.reset();
         stopPicking();
@@ -45,8 +45,8 @@ void GizmoPivot::validate(const std::vector<Session>& sessions, int gizmo_sessio
         return;
     }
 
-    const bool exists = picked_->session < static_cast<int>(sessions.size()) &&
-        picked_->scan < static_cast<int>(sessions[picked_->session].point_clouds_container.point_clouds.size());
+    const bool exists = sessions.isLoaded(picked_->session) &&
+        picked_->scan < static_cast<int>(sessions.at(picked_->session).point_clouds_container.point_clouds.size());
 
     if (!exists || (!all_sessions && picked_->session != gizmo_session))
     {

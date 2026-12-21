@@ -127,6 +127,7 @@ if(BUILD_TESTING)
     add_subdirectory(core/tests)
     add_subdirectory(calib_core/tests)
     add_subdirectory(apps/lidar_odometry_step_1/tests)
+    add_subdirectory(apps/multi_session_registration/tests)
     add_subdirectory(rosbags/tests)
 endif()
 

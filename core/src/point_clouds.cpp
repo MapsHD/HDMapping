@@ -864,7 +864,7 @@ bool PointClouds::save_poses(const std::string file_name, bool is_subsession)
     }
     outfile.close();
 
-    return true;
+    return static_cast<bool>(outfile);
 }
 
 bool PointClouds::save_scans()

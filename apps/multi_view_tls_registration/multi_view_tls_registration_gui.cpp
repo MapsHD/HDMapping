@@ -3209,7 +3209,11 @@ std::string saveSession(std::string output_file_name = "")
         session.save(output_file_name, poses_file_name, initial_poses_file_name, false);
         writeGnssTumToSessionFile(output_file_name, tls_registration.gnss, tls_registration.tum);
         spdlog::info("Saving result to: '{}'", poses_file_name);
-        session.point_clouds_container.save_poses(poses_file_name, false);
+        if (!session.point_clouds_container.save_poses(poses_file_name, false))
+        {
+            pfd::message("Save session as", "Failed to write poses to:\n" + poses_file_name, pfd::choice::ok, pfd::icon::error).result();
+            return "";
+        }
 
         try
         {
@@ -3365,9 +3369,9 @@ void finalizeScanSession(const std::string& sourceDir, bool fillInSession)
                     }
                     outfile.close();
                 }
+                // call 2nd time to update filename of copied LAZes
+                saveSession(output_file_name);
             }
-            // call 2nd time to update filename of copied LAZes
-            saveSession(output_file_name);
 
             [[maybe_unused]] pfd::message message(
                 "Information",
@@ -3812,7 +3816,11 @@ void saveSubsession()
         session.save(fs::path(output_file_name).string(), poses_file_name, initial_poses_file_name, true);
         writeGnssTumToSessionFile(fs::path(output_file_name).string(), tls_registration.gnss, tls_registration.tum);
         spdlog::info("Saving poses to: '{}'", poses_file_name);
-        session.point_clouds_container.save_poses(fs::path(poses_file_name).string(), true);
+        if (!session.point_clouds_container.save_poses(fs::path(poses_file_name).string(), true))
+        {
+            pfd::message("Save subsession", "Failed to write poses to:\n" + poses_file_name, pfd::choice::ok, pfd::icon::error).result();
+            return;
+        }
 
         try
         {

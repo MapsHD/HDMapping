@@ -6,6 +6,7 @@ project(multi_session_registration_step_3)
 set(SOURCES
     multi_session_registration.cpp
     multi_session_factor_graph.cpp
+    gizmo_pivot.cpp
     raylib_utils.cpp
 )
 

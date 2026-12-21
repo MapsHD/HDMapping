@@ -20,13 +20,16 @@ namespace raylib_widgets
         //! Draws the window while `open`. The first time, places the planes around `center`.
         void gui(const Eigen::Vector3d& center);
         //! Draws the planes and the gizmo of the selected plane while `open`. Call inside the ImGui frame, with the
-        //! 3D projection and modelview still set.
-        void draw3D(const OrbitCamera& camera);
+        //! 3D projection and modelview still set. Without `gizmo_enabled` the gizmo is drawn disabled (grey) and
+        //! ignores the mouse, e.g. while a left click picks points.
+        void draw3D(const OrbitCamera& camera, bool gizmo_enabled = true);
         //! Writes the active planes as (normal, d): a point p is kept when normal.dot(p) + d >= 0. Returns their
         //! number, 0 while the window is closed or the section is disabled.
         int clipPlanes(Eigen::Vector4d out[kPlaneCount]) const;
         //! True if `p` is on the kept side of each of the `count` planes.
         static bool keeps(const Eigen::Vector4d* planes, int count, const Eigen::Vector3d& p);
+        //! True while the window is open and a plane, or both planes together, has the gizmo.
+        bool gizmoActive() const;
 
     private:
         static constexpr int kGizmoNone = -1;

@@ -30,17 +30,25 @@ namespace raylib_widgets
     {
     }
 
-    void RayPointPicker::test(const Eigen::Vector3d& p)
+    bool RayPointPicker::test(const Eigen::Vector3d& p)
     {
         const Eigen::Vector3d to_p = p - origin_;
         const double depth = to_p.dot(direction_);
+
         if ((!ortho_ && depth <= 0.0) || depth >= best_depth_)
-            return;
+        {
+            return false;
+        }
+
         if ((to_p - depth * direction_).squaredNorm() > radius_sq_)
-            return;
+        {
+            return false;
+        }
+
         best_depth_ = depth;
         point_ = p;
         found_ = true;
+        return true;
     }
 
     void MeasureTool::stopPicking()
@@ -49,6 +57,13 @@ namespace raylib_widgets
             SetMouseCursor(MOUSE_CURSOR_DEFAULT);
         picking_ = false;
         press_pending_ = false;
+    }
+
+    void MeasureTool::clear()
+    {
+        measurements_.clear();
+        has_pending_ = false;
+        selected_ = -1;
     }
 
     void MeasureTool::gui(std::string_view note)
@@ -73,11 +88,7 @@ namespace raylib_widgets
                 "Esc discards an unfinished first point");
         ImGui::SameLine();
         if (ImGui::Button("Clear all"))
-        {
-            measurements_.clear();
-            has_pending_ = false;
-            selected_ = -1;
-        }
+            clear();
 
         ImGui::PushItemWidth(kNumberWidth);
         ImGui::SliderFloat("Pick radius [m]", &pick_radius_m, 0.01f, 0.1f, "%.3f", ImGuiSliderFlags_AlwaysClamp);

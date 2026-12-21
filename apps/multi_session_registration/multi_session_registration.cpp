@@ -2,6 +2,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <map>
 #include <sstream>
@@ -56,6 +57,7 @@
 
 #endif
 
+#include "gizmo_pivot.h"
 #include "multi_session_factor_graph.h"
 #include "raylib_utils.h"
 
@@ -170,6 +172,10 @@ bool loaded_sessions = false;
 bool adding_to_loaded_sessions = false;
 bool optimized = false;
 bool gizmo_all_sessions = false;
+//! The mouse was over an interactive gizmo (session, edge or section) when the last frame was drawn. mouse() runs
+//! before display(), and ImGuizmo::IsOver() would answer for the last gizmo drawn, even a disabled one, or with stale
+//! state when none was drawn.
+bool gizmo_hovered = false;
 //!< Stashed Gizmo update when ImGuizmo::IsUsing(). index is sessionId
 std::map<size_t, std::vector<Eigen::Affine3d>> session_drag_preview_poses;
 bool is_ndt_gui = false;
@@ -244,56 +250,152 @@ bool gui_xy_grid_01x01 = false;
 
 raylib_widgets::MeasureTool measure_tool;
 raylib_widgets::SectionTool section_tool;
+GizmoPivot gizmo_pivot;
 
 TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 ///////////////////////////////////////////////////////////////////////////////////
 
-//! Measure tool picking: the front-most point under (x, y) among the visible sessions, skipping points that an
-//! active intersection or the section view hides (same tests as ScanRenderer's shader).
-bool pickSessionPoint(int x, int y, Eigen::Vector3d& out)
+//! The front-most point within `radius` of the ray through (x, y), among the visible sessions `pickable` accepts: a
+//! point cloud point, or if `trajectory` the point of the trajectory line (consecutive nodes joined, also across scans)
+//! closest to the ray. Skips points that an active intersection or the section view hides (same tests as
+//! ScanRenderer's shader); an intersection hides the trajectories altogether (ScanRenderer::drawTrajectories()), the
+//! section view doesn't, so trajectories stay pickable in full. `world` is where the point is drawn.
+bool pickSessionPoint(
+    int x, int y, double radius, bool trajectory, const std::function<bool(int session)>& pickable, ScanPoint& hit, Eigen::Vector3d& world)
 {
     const LaserBeam beam = GetLaserBeam(x, y);
-    raylib_widgets::RayPointPicker picker(beam.position, beam.direction, measure_tool.pick_radius_m, is_ortho);
+    const Eigen::Vector3d ray_dir = beam.direction.normalized();
+    raylib_widgets::RayPointPicker picker(beam.position, ray_dir, radius, is_ortho);
 
     Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
-    const int clip_count = section_tool.clipPlanes(clip_planes);
+    const int clip_count = trajectory ? 0 : section_tool.clipPlanes(clip_planes);
 
-    for (const auto& session : sessions)
+    for (size_t s = 0; s < sessions.size(); s++)
     {
-        if (!session.visible)
+        if (!sessions[s].visible || !pickable(static_cast<int>(s)))
             continue;
 
-        const PointClouds& pcc = session.point_clouds_container;
+        const PointClouds& pcc = sessions[s].point_clouds_container;
         const bool any_intersection = pcc.xz_intersection || pcc.yz_intersection || pcc.xy_intersection;
-        for (const auto& pc : pcc.point_clouds)
+        if (trajectory && any_intersection)
+            continue;
+
+        // True if world point `p` is shown and became the front-most candidate.
+        const auto test = [&](const Eigen::Vector3d& p)
         {
+            if (any_intersection &&
+                !((pcc.xz_intersection && std::abs(p.y()) < pcc.intersection_width) ||
+                  (pcc.yz_intersection && std::abs(p.x()) < pcc.intersection_width) ||
+                  (pcc.xy_intersection && std::abs(p.z()) < pcc.intersection_width)))
+            {
+                return false;
+            }
+            if (clip_count > 0 && !raylib_widgets::SectionTool::keeps(clip_planes, clip_count, p))
+            {
+                return false;
+            }
+            return picker.test(p);
+        };
+
+        bool has_prev_node = false; // the trajectory line breaks at a hidden scan
+        Eigen::Vector3d prev_node = Eigen::Vector3d::Zero();
+        for (size_t j = 0; j < pcc.point_clouds.size(); j++)
+        {
+            const PointCloud& pc = pcc.point_clouds[j];
             if (!pc.visible)
+            {
+                has_prev_node = false;
                 continue;
+            }
 
             const Eigen::Affine3d& pose = pcc.show_with_initial_pose ? pc.m_initial_pose : pc.m_pose;
-            for (const auto& p_local : pc.points_local)
+            if (!trajectory)
             {
-                const Eigen::Vector3d p = pose * p_local;
-                if (any_intersection &&
-                    !((pcc.xz_intersection && std::abs(p.y()) < pcc.intersection_width) ||
-                      (pcc.yz_intersection && std::abs(p.x()) < pcc.intersection_width) ||
-                      (pcc.xy_intersection && std::abs(p.z()) < pcc.intersection_width)))
-                    continue;
-                if (clip_count > 0 && !raylib_widgets::SectionTool::keeps(clip_planes, clip_count, p))
-                    continue;
-                picker.test(p);
+                for (const auto& p_local : pc.points_local)
+                {
+                    if (test(pose * p_local))
+                    {
+                        hit = { static_cast<int>(s), static_cast<int>(j), p_local };
+                    }
+                }
+                continue;
+            }
+
+            for (const auto& node : pc.local_trajectory)
+            {
+                const Eigen::Vector3d node_world = pose * node.m_pose.translation();
+                // Closest point to the ray on segment prev_node -> node_world (a lone first node: the node itself).
+                Eigen::Vector3d q = node_world;
+                if (has_prev_node)
+                {
+                    const Eigen::Vector3d u = node_world - prev_node;
+                    const Eigen::Vector3d w = prev_node - beam.position;
+                    const double du = ray_dir.dot(u);
+                    const double denom = u.squaredNorm() - du * du; // 0 when the segment is parallel to the ray
+                    const double t = denom > 1e-12 ? std::clamp((du * ray_dir.dot(w) - u.dot(w)) / denom, 0.0, 1.0) : 0.0;
+                    q = prev_node + t * u;
+                }
+
+                if (test(q))
+                {
+                    hit = { static_cast<int>(s), static_cast<int>(j), pose.inverse() * q };
+                }
+                prev_node = node_world;
+                has_prev_node = true;
             }
         }
     }
 
     if (!picker.found())
     {
+        return false;
+    }
+
+    world = picker.point();
+    return true;
+}
+
+//! Measure tool picking: a point of any visible session.
+bool pickMeasurePoint(int x, int y, Eigen::Vector3d& out)
+{
+    const auto any_session = [](int)
+    {
+        return true;
+    };
+    ScanPoint hit;
+    if (!pickSessionPoint(x, y, measure_tool.pick_radius_m, false, any_session, hit, out))
+    {
         spdlog::info("Measure: no visible point under cursor");
         return false;
     }
-    out = picker.point();
     spdlog::info("Measure point: {}, {}, {}", out.x(), out.y(), out.z());
     return true;
+}
+
+//! Gizmo pivot picking: a point cloud point or trajectory line point of the gizmo session, or of any visible session with
+//! "Gizmo all sessions".
+bool pickGizmoPivot(int x, int y, bool trajectory, ScanPoint& hit)
+{
+    const auto pickable = [](int session)
+    {
+        return gizmo_all_sessions || session == index_gizmo;
+    };
+
+    Eigen::Vector3d world;
+    if (!pickSessionPoint(x, y, gizmo_pivot.pick_radius_m, trajectory, pickable, hit, world))
+    {
+        spdlog::info("Gizmo point: nothing within the pick radius under the cursor");
+        return false;
+    }
+    spdlog::info("Gizmo point: {}, {}, {}", world.x(), world.y(), world.z());
+    return true;
+}
+
+//! True while a left click in the 3D view picks a point (measure tool or gizmo pivot); the session and section gizmos
+//! are drawn disabled meanwhile, so a click never both picks and drags.
+bool pointPickingActive()
+{
+    return measure_tool.isPicking() || gizmo_pivot.isPicking();
 }
 
 //! Gives every session's point clouds the current point_size (View > Points size, keys 1-9).
@@ -2080,6 +2182,7 @@ void finishLoadingSessions()
     sessions = std::move(sessions_reorder);
     project_settings.session_file_names = session_file_names_reordered;
     project_settings.row_ids = std::move(row_ids);
+    gizmo_pivot.reset(); // holds a session index
 
     for (auto& e : edges)
     {
@@ -2191,6 +2294,7 @@ void removeSessions(const std::vector<bool>& marked)
     old_index_gizmo = index_gizmo;
 
     session_drag_preview_poses.clear();
+    gizmo_pivot.reset();
     invalidateSessionRenderers();
 }
 
@@ -2731,22 +2835,6 @@ void settings_gui()
                     old_index_gt = index_gt;
                     old_index_gizmo = index_gizmo;
                 }
-
-                // Skipped while index_gizmo's gizmo is mid-drag: that session's m_pose is
-                // deliberately left untouched until the drag ends (see session_drag_preview_poses),
-                // so resetting m_gizmo from it here every frame would feed ImGuizmo::Manipulate()
-                // the frozen pre-drag pose instead of its own last output, breaking the drag.
-                if (index_gizmo != -1 && index_gizmo < sessions.size() &&
-                    session_drag_preview_poses.find(static_cast<size_t>(index_gizmo)) == session_drag_preview_poses.end())
-                {
-                    HDMAPPING_ASSERT(index_gizmo < sessions.size());
-                    HDMAPPING_ASSERT(!sessions[index_gizmo].point_clouds_container.point_clouds.empty());
-                    // sessions[index_gizmo].is_gizmo = true;
-                    // Column-major 4x4, matching the Eigen::Map<const Eigen::Matrix4f>(m_gizmo)
-                    // reads elsewhere in this file -- this is just that assignment reversed.
-                    Eigen::Map<Eigen::Matrix4f> gizmo_map(m_gizmo);
-                    gizmo_map = sessions[index_gizmo].point_clouds_container.point_clouds[0].m_pose.matrix().cast<float>();
-                }
             }
 
             ImGui::BeginDisabled((project_settings.session_file_names.size() < 2) || (index_gizmo == -1));
@@ -2756,6 +2844,22 @@ void settings_gui()
                     ImGui::SetTooltip("Gizmo will move all sessions except ground truth one");
             }
             ImGui::EndDisabled();
+
+            if (sessions_ready && index_gizmo != -1)
+            {
+                Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
+                const bool picking_turned_on = gizmo_pivot.gui(
+                    gizmo_pivot.world(sessions, index_gizmo),
+                    section_tool.open,
+                    section_tool.clipPlanes(clip_planes) > 0,
+                    section_tool.gizmoActive());
+                // One left-click picking tool at a time; stopping the measure tool resets the cursor.
+                if (picking_turned_on && measure_tool.isPicking())
+                {
+                    measure_tool.stopPicking();
+                    SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
+                }
+            }
 
             ImGui::Separator();
 
@@ -3327,12 +3431,12 @@ void display()
 
     ShowMainDockSpace();
 
+    // Before the loop closure check: opening loop closure clears the gizmo session, which also stops pivot picking.
+    gizmo_pivot.validate(sessions, index_gizmo, gizmo_all_sessions);
+    gizmo_hovered = false;
+
     if (!is_loop_closure_gui)
     {
-        Eigen::Affine3d prev_pose_manipulated = Eigen::Affine3d::Identity();
-        Eigen::Affine3d prev_pose_after_gismo = Eigen::Affine3d::Identity();
-        bool gizmo_dragging_this_frame = false;
-
         // Commits `candidate_poses` into session i's point clouds for real: writes m_pose,
         // pose and the gui_translation/gui_rotation mirrors. This is the only place that
         // mutates the session data model, so it's the only frame syncSessionRenderers()
@@ -3353,125 +3457,100 @@ void display()
             }
         };
 
-        for (size_t i = 0; i < sessions.size(); i++)
+        const bool session_gizmo = index_gizmo >= 0 && index_gizmo < static_cast<int>(sessions.size()) && sessions[index_gizmo].is_gizmo &&
+            !sessions[index_gizmo].is_ground_truth && !sessions[index_gizmo].point_clouds_container.point_clouds.empty();
+
+        // While a section plane has its gizmo, the session gizmo is hidden so the two don't compete for the same drag.
+        if (session_gizmo && !section_tool.gizmoActive())
         {
-            // guizmo_all_sessions;
-            if (sessions[i].is_gizmo && !sessions[i].is_ground_truth)
+            // Gizmo frame: the pivot with world axes, rounded to float as m_gizmo stores it, so an untouched gizmo
+            // gives exactly delta = identity below.
+            Eigen::Affine3d pivot_frame = Eigen::Affine3d::Identity();
+            pivot_frame.translation() = gizmo_pivot.world(sessions, index_gizmo).cast<float>().cast<double>();
+
+            // Not while dragging: m_gizmo then holds ImGuizmo's in-progress result, and the sessions' m_pose (so the
+            // pivot) stay as they were when the drag started (see session_drag_preview_poses).
+            Eigen::Map<Eigen::Matrix4f> gizmo_map(m_gizmo);
+            if (session_drag_preview_poses.empty())
+                gizmo_map = pivot_frame.matrix().cast<float>();
+
+            // While a left click picks a point, the gizmo is drawn disabled (grey) and never drags.
+            const bool gizmo_enabled = !pointPickingActive();
+            ImGuizmo::BeginFrame();
+            ImGuizmo::Enable(gizmo_enabled);
+            ImGuizmo::SetRect(0, 0, io.DisplaySize.x, io.DisplaySize.y);
+
+            if (!is_ortho)
             {
-                if (sessions[i].point_clouds_container.point_clouds.size() > 0)
-                {
-                    prev_pose_manipulated = sessions[i].point_clouds_container.point_clouds[0].m_pose;
-                    std::vector<Eigen::Affine3d> all_m_poses;
-                    for (size_t j = 0; j < sessions[i].point_clouds_container.point_clouds.size(); j++)
-                        all_m_poses.push_back(sessions[i].point_clouds_container.point_clouds[j].m_pose);
+                float projection[16];
+                getProjectionMatrix(projection);
 
-                    ImGuiIO& io = ImGui::GetIO();
+                float modelview[16];
+                getModelviewMatrix(modelview);
 
-                    ImGuizmo::BeginFrame();
-                    ImGuizmo::Enable(true);
-                    ImGuizmo::SetRect(0, 0, io.DisplaySize.x, io.DisplaySize.y);
-
-                    if (!is_ortho)
-                    {
-                        float projection[16];
-                        getProjectionMatrix(projection);
-
-                        float modelview[16];
-                        getModelviewMatrix(modelview);
-
-                        ImGuizmo::Manipulate(
-                            modelview,
-                            projection,
-                            ImGuizmo::TRANSLATE | ImGuizmo::ROTATE_Z | ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Y,
-                            ImGuizmo::WORLD,
-                            m_gizmo,
-                            NULL);
-                    }
-                    else
-                        ImGuizmo::Manipulate(
-                            m_ortho_gizmo_view,
-                            m_ortho_projection,
-                            ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y | ImGuizmo::ROTATE_Z,
-                            ImGuizmo::WORLD,
-                            m_gizmo,
-                            NULL);
-
-                    gizmo_dragging_this_frame = ImGuizmo::IsUsing();
-
-                    // Candidate pose chain from this frame's gizmo value. Computed either way
-                    // (cheap, CPU-only) but only ever written into the session data model --
-                    // which is what triggers ScanRenderer's GPU re-upload -- once the drag ends.
-                    const Eigen::Affine3d new_pose0(Eigen::Map<const Eigen::Matrix4f>(m_gizmo).cast<double>());
-                    prev_pose_after_gismo = new_pose0;
-
-                    std::vector<Eigen::Affine3d> candidate_poses(sessions[i].point_clouds_container.point_clouds.size());
-                    candidate_poses[0] = new_pose0;
-                    Eigen::Affine3d curr_m_pose = new_pose0;
-                    for (size_t j = 1; j < all_m_poses.size(); j++)
-                    {
-                        curr_m_pose = curr_m_pose * (all_m_poses[j - 1].inverse() * all_m_poses[j]);
-                        candidate_poses[j] = curr_m_pose;
-                    }
-
-                    if (gizmo_dragging_this_frame)
-                    {
-                        // Actively being dragged this frame: don't touch the session's pose --
-                        // that's what used to force ScanRenderer::syncPoses() to tear down and
-                        // re-upload every scan's full GPU buffer every single frame. The render
-                        // loop draws this session's preview from this entry instead.
-                        session_drag_preview_poses[i] = std::move(candidate_poses);
-                    }
-                    else
-                    {
-                        const bool was_dragging = session_drag_preview_poses.erase(i) > 0;
-                        if (was_dragging)
-                        {
-                            // Drag just ended: commit the final pose for real, exactly once --
-                            // the only frame this session's GPU buffers actually get rebuilt.
-                            commit_session_poses(i, candidate_poses);
-                        }
-                        // else: gizmo is merely selected, not being dragged -- leave the
-                        // session's pose untouched, so selecting a gizmo doesn't by itself
-                        // cause any per-frame GPU churn.
-                    }
-                }
+                ImGuizmo::Manipulate(
+                    modelview,
+                    projection,
+                    ImGuizmo::TRANSLATE | ImGuizmo::ROTATE_Z | ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Y,
+                    ImGuizmo::WORLD,
+                    m_gizmo,
+                    NULL);
             }
-        }
-        if (gizmo_all_sessions)
-        {
+            else
+                ImGuizmo::Manipulate(
+                    m_ortho_gizmo_view,
+                    m_ortho_projection,
+                    ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y | ImGuizmo::ROTATE_Z,
+                    ImGuizmo::WORLD,
+                    m_gizmo,
+                    NULL);
+
+            const bool dragging = ImGuizmo::IsUsing();
+            gizmo_hovered = gizmo_enabled && ImGuizmo::IsOver();
+
+            // World-frame motion of the gizmo. Applied on the left of a scan's pose, it moves the scan as if attached
+            // to the gizmo, so rotations turn about the pivot.
+            const Eigen::Affine3d delta = Eigen::Affine3d(gizmo_map.cast<double>()) * pivot_frame.inverse();
+
+            // Single-session mode moves the gizmo session, "Gizmo all sessions" every session but ground truth.
             for (size_t i = 0; i < sessions.size(); i++)
             {
-                // guizmo_all_sessions;
-                if (!sessions[i].is_gizmo && !sessions[i].is_ground_truth && !sessions[i].point_clouds_container.point_clouds.empty())
+                const auto& point_clouds = sessions[i].point_clouds_container.point_clouds;
+                const bool moved = static_cast<int>(i) == index_gizmo || (gizmo_all_sessions && !sessions[i].is_ground_truth);
+                if (!moved || point_clouds.empty())
+                    continue;
+
+                // Computed every frame (cheap, CPU-only) but only written into the session data model -- which is
+                // what triggers ScanRenderer's GPU re-upload -- once the drag ends.
+                std::vector<Eigen::Affine3d> candidate_poses;
+                candidate_poses.reserve(point_clouds.size());
+                for (const auto& pc : point_clouds)
+                    candidate_poses.push_back(delta * pc.m_pose);
+
+                if (dragging)
                 {
-                    std::vector<Eigen::Affine3d> all_m_poses;
-                    for (size_t j = 0; j < sessions[i].point_clouds_container.point_clouds.size(); j++)
-                        all_m_poses.push_back(sessions[i].point_clouds_container.point_clouds[j].m_pose);
+                    // Actively being dragged: leave the session's pose untouched; the render loop draws this
+                    // session's preview from this entry instead.
+                    session_drag_preview_poses[i] = std::move(candidate_poses);
+                }
+                else if (session_drag_preview_poses.erase(i) > 0)
+                {
+                    // Drag just ended: commit the final pose for real, exactly once -- the only frame this
+                    // session's GPU buffers actually get rebuilt.
+                    commit_session_poses(i, candidate_poses);
 
-                    Eigen::Affine3d m_rel_org = prev_pose_manipulated.inverse() * all_m_poses[0];
-                    Eigen::Affine3d m_new = prev_pose_after_gismo * m_rel_org;
-
-                    std::vector<Eigen::Affine3d> candidate_poses(all_m_poses.size());
-                    candidate_poses[0] = m_new;
-                    Eigen::Affine3d curr_m_pose = m_new;
-                    for (size_t j = 1; j < all_m_poses.size(); j++)
+                    if (delta.matrix() != Eigen::Matrix4d::Identity())
                     {
-                        curr_m_pose = curr_m_pose * (all_m_poses[j - 1].inverse() * all_m_poses[j]);
-                        candidate_poses[j] = curr_m_pose;
-                    }
-
-                    if (gizmo_dragging_this_frame)
-                    {
-                        session_drag_preview_poses[i] = std::move(candidate_poses);
-                    }
-                    else
-                    {
-                        const bool was_dragging = session_drag_preview_poses.erase(i) > 0;
-                        if (was_dragging)
-                            commit_session_poses(i, candidate_poses);
+                        measure_tool.clear();
                     }
                 }
+                // else: the gizmo is only shown, not dragged -- no per-frame GPU churn.
             }
+        }
+        else
+        {
+            // No session gizmo drawn: drop a drag preview that would otherwise stay on screen.
+            session_drag_preview_poses.clear();
         }
     }
     else // if (is_loop_closure_gui)
@@ -3507,6 +3586,7 @@ void display()
                     ImGuizmo::WORLD,
                     m_gizmo,
                     NULL);
+            gizmo_hovered = ImGuizmo::IsOver();
 
             Eigen::Affine3d m_g = Eigen::Affine3d::Identity();
 
@@ -4481,8 +4561,16 @@ void display()
         else if (gui_xz_intersection || gui_yz_intersection || gui_xy_intersection)
             note = "Intersection active: only points inside the intersection are picked";
         measure_tool.gui(note);
+        // One left-click picking tool at a time: the one switched on last wins; both use the crosshair cursor.
+        if (measure_tool.isPicking() && gizmo_pivot.isPicking())
+        {
+            gizmo_pivot.stopPicking();
+            SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
+        }
     }
-    section_tool.draw3D(camera);
+    const bool section_gizmo_enabled = !pointPickingActive();
+    section_tool.draw3D(camera, section_gizmo_enabled);
+    gizmo_hovered = gizmo_hovered || (section_gizmo_enabled && section_tool.gizmoActive() && ImGuizmo::IsOver());
     for (const auto& label : measure_tool.labels())
     {
         const Eigen::Vector3f p = label.position.cast<float>();
@@ -4561,12 +4649,12 @@ void mouse(int glut_button, int state, int x, int y)
             }
         }
 
-        // A press on a gizmo moves the session, it doesn't place a point.
-        if (glut_button == GLUT_LEFT_BUTTON && measure_tool.isPicking() && !io.KeyCtrl && !io.KeyShift &&
-            !(state == GLUT_DOWN && ImGuizmo::IsOver()))
-        {
-            measure_tool.onLeftButton(state == GLUT_DOWN, x, y, pickSessionPoint);
-        }
+        // A press on a gizmo moves the session, it doesn't pick a point.
+        const bool pick_click = glut_button == GLUT_LEFT_BUTTON && !io.KeyCtrl && !io.KeyShift && !(state == GLUT_DOWN && gizmo_hovered);
+        if (pick_click && measure_tool.isPicking())
+            measure_tool.onLeftButton(state == GLUT_DOWN, x, y, pickMeasurePoint);
+        if (pick_click && gizmo_pivot.isPicking())
+            gizmo_pivot.onLeftButton(state == GLUT_DOWN, x, y, pickGizmoPivot);
 
         if (state == GLUT_DOWN)
         {

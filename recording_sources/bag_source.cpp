@@ -207,12 +207,16 @@ std::vector<Point3Di> BagSource<Reader>::loadPoints(size_t i, const PointFilter&
     }
 
     size_t total = 0;
+    size_t index = 0; // of the point within the chunk, for keepEvery()
+    const size_t keep_every = this->keepEvery();
     typename Reader::Callbacks callbacks;
     callbacks.onPointCloud = [&](uint64_t, std::vector<rosbags::McapPoint>&& cloud)
     {
         total += cloud.size();
         for (const auto& p : cloud)
         {
+            if (index++ % keep_every != 0)
+                continue;
             if (filter.omit_timestamp_zero && p.timestamp == 0.0)
                 continue;
             const double r = std::sqrt(static_cast<double>(p.x) * p.x + static_cast<double>(p.y) * p.y);

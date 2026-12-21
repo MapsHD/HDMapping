@@ -472,6 +472,8 @@ void rotate_imu(
 //! @param calibrations - map of calibrations for each scanner key is scanner id.
 //! @param rings - if not null, receives each returned point's laser ring, read from the
 //! uint16 LAS extra-bytes attribute "ring" (0 for every point when the file has none)
+//! @param keep_every - only every keep_every-th point record of the file is considered, the others are skipped
+//! before any other filter; 1 keeps all
 //! @return vector of points of @ref Point3Di type
 std::vector<Point3Di> load_point_cloud(
     const std::string& lazFile,
@@ -479,7 +481,8 @@ std::vector<Point3Di> load_point_cloud(
     double filter_threshold_xy_inner,
     double filter_threshold_xy_outer,
     const std::unordered_map<int, Eigen::Affine3d>& calibrations,
-    std::vector<uint16_t>* rings = nullptr);
+    std::vector<uint16_t>* rings = nullptr,
+    size_t keep_every = 1);
 
 //! A stretch of time without LiDAR points, in seconds.
 struct LidarGap

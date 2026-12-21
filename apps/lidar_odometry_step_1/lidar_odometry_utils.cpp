@@ -640,7 +640,8 @@ std::vector<Point3Di> load_point_cloud(
     double filter_threshold_xy_inner,
     double filter_threshold_xy_outer,
     const std::unordered_map<int, Eigen::Affine3d>& calibrations,
-    std::vector<uint16_t>* rings)
+    std::vector<uint16_t>* rings,
+    size_t keep_every)
 {
     std::vector<Point3Di> points;
     laszip_POINTER laszip_reader;
@@ -681,6 +682,8 @@ std::vector<Point3Di> load_point_cloud(
     if (rings)
         rings->clear();
     const int ring_offset = rings ? find_u16_extra_bytes_attribute(header, "ring") : -1;
+    if (keep_every < 1)
+        keep_every = 1;
 
     for (laszip_U32 j = 0; j < header->number_of_point_records; j++)
     {
@@ -691,6 +694,13 @@ std::vector<Point3Di> load_point_cloud(
             laszip_destroy(laszip_reader);
             return points;
             // std::abort();
+        }
+
+        // the record still has to be read (LAZ decodes sequentially), but it is not converted or stored
+        if (j % keep_every != 0)
+        {
+            counter_filtered_points++;
+            continue;
         }
 
         Point3Di p;

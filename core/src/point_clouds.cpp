@@ -7,7 +7,9 @@
 #include <GL/freeglut.h>
 #endif
 
+#include <iomanip>
 #include <laszip/laszip_api.h>
+#include <limits>
 #include <spdlog/spdlog.h>
 
 inline void split(std::string& str, char delim, std::vector<std::string>& out)
@@ -833,6 +835,7 @@ bool PointClouds::save_poses(const std::string file_name, bool is_subsession)
         return false;
     }
 
+    outfile << std::setprecision(std::numeric_limits<double>::max_digits10);
     outfile << number_pc << std::endl;
     for (size_t i = 0; i < this->point_clouds.size(); i++)
     {

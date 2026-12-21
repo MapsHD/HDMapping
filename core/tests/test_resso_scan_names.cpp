@@ -39,3 +39,21 @@ TEST_CASE("RESSO matches poses by the full scan name, including spaces")
     CHECK(fs::remove(file));
     CHECK(fs::remove(dir));
 }
+
+TEST_CASE("Saving and reloading poses preserves large translations")
+{
+    namespace fs = std::filesystem;
+    const auto dir = fs::temp_directory_path();
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto file = dir / ("poses-" + std::to_string(stamp) + ".reg");
+    PointClouds clouds;
+    auto& scan = clouds.point_clouds.emplace_back();
+    scan.file_name = (dir / "scan.laz").string();
+    scan.m_pose.setIdentity();
+    scan.m_pose.translation().x() = 456789.123;
+    REQUIRE(clouds.save_poses(file.string(), false));
+    scan.m_pose.setIdentity();
+    REQUIRE(clouds.update_poses_from_RESSO(dir.string(), file.string()));
+    CHECK(scan.m_pose.translation().x() - 456789.123 == 0.0);
+    CHECK(fs::remove(file));
+}

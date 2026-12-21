@@ -18,7 +18,8 @@ namespace raylib_widgets
         //! @param ortho with an orthographic camera, points behind the ray origin are kept.
         RayPointPicker(const Eigen::Vector3d& origin, const Eigen::Vector3d& direction, double radius, bool ortho);
 
-        void test(const Eigen::Vector3d& p);
+        //! Returns true if `p` became the front-most point so far.
+        bool test(const Eigen::Vector3d& p);
         bool found() const
         {
             return found_;
@@ -71,6 +72,8 @@ namespace raylib_widgets
         {
             return open && picking_;
         }
+        //! Turns picking off (e.g. when another tool takes the left click); resets the cursor if it was on.
+        void stopPicking();
         //! Left button press (down) or release in the 3D view. A release close to the press picks a point.
         void onLeftButton(bool down, int x, int y, const PickFn& pick);
         //! Draws the measurements in the current 3D mode; does nothing while the window is closed.
@@ -79,8 +82,6 @@ namespace raylib_widgets
         std::vector<Label> labels() const;
 
     private:
-        void stopPicking();
-
         bool picking_ = false;
         std::vector<Measurement> measurements_;
         bool has_pending_ = false;

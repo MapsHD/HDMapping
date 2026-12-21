@@ -94,7 +94,7 @@ namespace raylib_widgets
         ImGui::End();
     }
 
-    void SectionTool::draw3D(const OrbitCamera& camera)
+    void SectionTool::draw3D(const OrbitCamera& camera, bool gizmo_enabled)
     {
         if (!open)
             return;
@@ -145,7 +145,7 @@ namespace raylib_widgets
 
         const ImGuiIO& io = ImGui::GetIO();
         ImGuizmo::BeginFrame();
-        ImGuizmo::Enable(true);
+        ImGuizmo::Enable(gizmo_enabled);
         ImGuizmo::SetRect(0, 0, io.DisplaySize.x, io.DisplaySize.y);
         ImGuizmo::PushID("section_plane");
 
@@ -205,5 +205,14 @@ namespace raylib_widgets
                 return false;
         }
         return true;
+    }
+
+    bool SectionTool::gizmoActive() const
+    {
+        if (!open)
+        {
+            return false;
+        }
+        return gizmo_plane_ == kGizmoSlab || (gizmo_plane_ >= 0 && gizmo_plane_ < kPlaneCount && planes_[gizmo_plane_].used);
     }
 } // namespace raylib_widgets

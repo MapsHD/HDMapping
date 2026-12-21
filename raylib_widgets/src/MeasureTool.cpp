@@ -30,17 +30,25 @@ namespace raylib_widgets
     {
     }
 
-    void RayPointPicker::test(const Eigen::Vector3d& p)
+    bool RayPointPicker::test(const Eigen::Vector3d& p)
     {
         const Eigen::Vector3d to_p = p - origin_;
         const double depth = to_p.dot(direction_);
+
         if ((!ortho_ && depth <= 0.0) || depth >= best_depth_)
-            return;
+        {
+            return false;
+        }
+
         if ((to_p - depth * direction_).squaredNorm() > radius_sq_)
-            return;
+        {
+            return false;
+        }
+
         best_depth_ = depth;
         point_ = p;
         found_ = true;
+        return true;
     }
 
     void MeasureTool::stopPicking()

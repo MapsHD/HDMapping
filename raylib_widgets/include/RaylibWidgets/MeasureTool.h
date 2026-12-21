@@ -74,6 +74,8 @@ namespace raylib_widgets
         }
         //! Turns picking off (e.g. when another tool takes the left click); resets the cursor if it was on.
         void stopPicking();
+        //! Removes all measurements and an unfinished first point ("Clear all"), e.g. when the measured clouds moved.
+        void clear();
         //! Left button press (down) or release in the 3D view. A release close to the press picks a point.
         void onLeftButton(bool down, int x, int y, const PickFn& pick);
         //! Draws the measurements in the current 3D mode; does nothing while the window is closed.

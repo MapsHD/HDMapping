@@ -59,6 +59,13 @@ namespace raylib_widgets
         press_pending_ = false;
     }
 
+    void MeasureTool::clear()
+    {
+        measurements_.clear();
+        has_pending_ = false;
+        selected_ = -1;
+    }
+
     void MeasureTool::gui(std::string_view note)
     {
         if (!open)
@@ -81,11 +88,7 @@ namespace raylib_widgets
                 "Esc discards an unfinished first point");
         ImGui::SameLine();
         if (ImGui::Button("Clear all"))
-        {
-            measurements_.clear();
-            has_pending_ = false;
-            selected_ = -1;
-        }
+            clear();
 
         ImGui::PushItemWidth(kNumberWidth);
         ImGui::SliderFloat("Pick radius [m]", &pick_radius_m, 0.01f, 0.1f, "%.3f", ImGuiSliderFlags_AlwaysClamp);

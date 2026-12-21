@@ -3538,6 +3538,11 @@ void display()
                     // Drag just ended: commit the final pose for real, exactly once -- the only frame this
                     // session's GPU buffers actually get rebuilt.
                     commit_session_poses(i, candidate_poses);
+
+                    if (delta.matrix() != Eigen::Matrix4d::Identity())
+                    {
+                        measure_tool.clear();
+                    }
                 }
                 // else: the gizmo is only shown, not dragged -- no per-frame GPU churn.
             }

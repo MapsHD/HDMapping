@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 4.0.0)
 
 project(downsample)
 
+set(DOWNSAMPLE_VERSION "${CMAKE_PROJECT_VERSION}")
+string(REPLACE "." "," DOWNSAMPLE_VERSION_RESOURCE "${DOWNSAMPLE_VERSION}.0")
+configure_file(downsample_version.h.in downsample_version.h @ONLY)
+
 set(SOURCES
     downsample.cpp
     downsample_console.cpp
@@ -19,6 +23,7 @@ add_executable(downsample ${SOURCES})
 target_include_directories(
   downsample
   PRIVATE include
+  ${CMAKE_CURRENT_BINARY_DIR}
   ${REPOSITORY_DIRECTORY}/core/include
   ${REPOSITORY_DIRECTORY}/core_hd_mapping/include
   ${THIRDPARTY_DIRECTORY}

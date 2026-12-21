@@ -60,7 +60,7 @@ struct Downsample
         Method method = Method::Median;
         EvenMedian even_median = EvenMedian::MeanOfMiddle;
         bool noise_filter = true;
-        uint64_t noise_divisor = 20;
+        uint64_t noise_threshold = 1;
         bool one_per_bucket = false;
         uint64_t divisor = 10;
         Rounding rounding = Rounding::Nearest;
@@ -240,6 +240,11 @@ struct Downsample
         return true;
     }
 
+    static bool valid_memory_gb(double gb)
+    {
+        return gb >= 1.0 / kBytesPerGB && gb < 0x1p64 / kBytesPerGB;
+    }
+
     static uint64_t memory_budget_bytes(const Params& params)
     {
         if (params.memory_limit == MemoryLimit::Gigabytes)
@@ -251,15 +256,15 @@ struct Downsample
     {
         if (!params.work_dir.empty())
             return params.work_dir;
-        const std::filesystem::path& next_to = params.output.empty() ? params.input : params.output;
-        const std::filesystem::path folder = std::filesystem::absolute(next_to).parent_path();
-        return folder.empty() ? std::filesystem::path(".") : folder;
+        if (params.input.empty())
+            return {};
+        return std::filesystem::absolute(params.input).parent_path();
     }
 
-    static std::string divisors_error(const Params& params)
+    static std::string thinning_error(const Params& params)
     {
-        if (params.noise_filter && params.noise_divisor < 1)
-            return "the noise divisor must be a whole number of at least 1";
+        if (params.noise_filter && params.noise_threshold < 1)
+            return "the noise threshold must be a whole number of at least 1";
         if (!params.one_per_bucket && params.divisor < 1)
             return "the divisor D must be a whole number of at least 1";
         return {};
@@ -290,15 +295,9 @@ struct Downsample
         return !params.one_per_bucket && params.divisor == 1;
     }
 
-    static bool is_noise(uint64_t count, const Base& base, const Params& params)
+    static uint64_t noise_max_count(const Params& params)
     {
-        const uint64_t noise_divisor = params.noise_divisor;
-        if (!params.noise_filter || noise_divisor == 0 || base.buckets == 0)
-            return false;
-        const uint64_t median_sum = base.median_low + base.median_high;
-        if (count > median_sum / 2 / noise_divisor + 1)
-            return false;
-        return 2 * count * noise_divisor < median_sum;
+        return params.noise_filter ? params.noise_threshold : 0;
     }
 
     static uint64_t points_kept(uint64_t count, const Params& params)
@@ -313,22 +312,21 @@ struct Downsample
         case Rounding::Up:
             return count / d + (count % d != 0 ? 1 : 0);
         default:
-            return count / d + (2 * (count % d) >= d ? 1 : 0);
+            return count / d + (count % d >= d / 2 + d % 2 ? 1 : 0);
         }
     }
 
     static Estimate estimate(const Base& base, const Params& params)
     {
         Estimate e;
-        e.noise_active = params.noise_filter && params.noise_divisor != 0;
-        const uint64_t median_sum = base.median_low + base.median_high;
-        e.noise_max_count = e.noise_active && median_sum > 0 ? (median_sum - 1) / (2 * params.noise_divisor) : 0;
+        e.noise_max_count = noise_max_count(params);
+        e.noise_active = e.noise_max_count > 0;
         const uint64_t d = params.divisor == 0 ? 1 : params.divisor;
         e.rounding_active = !params.one_per_bucket && params.rounding != Rounding::Up && d > 1;
         e.rounding_max_count = !e.rounding_active ? 0 : (params.rounding == Rounding::Down ? d - 1 : (d - 1) / 2);
         for (const auto& [count, buckets] : base.buckets_by_count)
         {
-            if (is_noise(count, base, params))
+            if (count <= e.noise_max_count)
             {
                 e.noise_buckets += buckets;
                 e.noise_points += count * buckets;

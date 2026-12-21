@@ -9,6 +9,7 @@
 #include <csignal>
 #include <filesystem>
 #include <iostream>
+#include <string_view>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -34,13 +35,13 @@ Histogram make_histogram(const Downsample::Base& base, double ratio)
             points += counts[i].first * counts[i].second;
             i++;
         }
-        h.edges.push_back(static_cast<double>(low));
+        h.edges.push_back(std::max(1.0, static_cast<double>(low) - 0.5));
         h.buckets.push_back(buckets);
         h.points.push_back(points);
         h.plot_buckets.push_back(static_cast<double>(buckets));
         low = high;
     }
-    h.edges.push_back(static_cast<double>(low));
+    h.edges.push_back(static_cast<double>(low) - 0.5);
     h.plot_buckets.push_back(0.0);
     return h;
 }
@@ -73,6 +74,11 @@ void print_usage(const std::string& title, const char* program)
               << "   <input.laz>                 Point cloud to thin (LAS or LAZ, point formats 0-3 and 6-8)\n"
               << "   <output.laz>                Thinned point cloud to write (LAS or LAZ, by extension)\n"
               << "   [bucket size]               Edge of a cubic bucket in metres (default 0.1)\n\n"
+              << "Buckets are anchored at (0, 0, 0). After noise removal, each bucket is split into\n"
+              << "groups of consecutive input records. Median and mean can create new points.\n"
+              << "Example: 94 points with divisor 10 and nearest rounding give 9 groups and 9 points.\n"
+              << "Use --one-per-bucket for one point per bucket that passes the noise filter.\n"
+              << "If the input folder is read-only, set --work-dir to a writable folder for large clouds.\n\n"
               << "options\n"
               << "   --bucket-xyz <x> <y> <z>    Bucket edges in metres, one per axis\n"
               << "   --method median|mean|nearest\n"
@@ -81,18 +87,18 @@ void print_usage(const std::string& title, const char* program)
               << "                               nearest to the median position\n"
               << "   --even-median mean|lower    Median of an even number of values: mean of the two middle values\n"
               << "                               (default) or the lower one\n"
-              << "   --noise-divisor <N>         Remove buckets with fewer points than the median bucket / N\n"
-              << "                               (whole number >= 1, default 20)\n"
+              << "   --noise-threshold <N>       Remove buckets with N or fewer points before thinning\n"
+              << "                               (whole number >= 1, default 1).\n"
               << "   --no-noise-filter           Skip the noise filter (it is on by default)\n"
               << "   --divisor <D>               A bucket with n points keeps n / D points (whole number >= 1,\n"
-              << "                               default 10; D = 1 keeps every point unchanged)\n"
+              << "                               default 10; D = 1 copies points in surviving buckets)\n"
               << "   --rounding nearest|down|up  Rounding of n / D (default nearest, half up)\n"
               << "   --one-per-bucket            Keep one point per bucket instead of n / D\n"
               << "   --analyze                   Only print the bucket statistics and the estimate, write nothing\n"
               << "   --memory-percent <p>        Memory limit in % of the available RAM (default 80)\n"
-              << "   --memory-gb <g>             Memory limit in GB instead of %\n"
-              << "   --work-dir <folder>         Folder for work files (default: folder of the output file)\n"
-              << "   --max-points-in-memory <n>  Upper limit of points held at once, below the memory limit\n"
+              << "   --memory-gb <g>             Fixed memory limit (1 GB = 1024^3 bytes)\n"
+              << "   --work-dir <folder>         Folder for work files (default: folder of the input file)\n"
+              << "   --max-points-in-memory <n>  Additional cap on points in a part (0 disables this cap)\n"
               << "   -h, /h, --help, /?          Show this help and exit\n\n";
 }
 
@@ -124,7 +130,7 @@ static bool parse_uint(const std::string& text, uint64_t& value)
     }
 }
 
-static bool parse_command_line(int argc, char** argv, Downsample::Params& p, bool& analyze_only)
+static std::string parse_command_line(int argc, char** argv, Downsample::Params& p, bool& analyze_only)
 {
     analyze_only = false;
     std::vector<std::string> positional;
@@ -135,29 +141,33 @@ static bool parse_command_line(int argc, char** argv, Downsample::Params& p, boo
         {
             return i + needed < argc;
         };
+        const auto invalid = [&]()
+        {
+            return "invalid or missing value for " + arg;
+        };
         if (arg == "--bucket-xyz")
         {
             if (!value(3) || !parse_double(argv[i + 1], p.bucket_x) || !parse_double(argv[i + 2], p.bucket_y) ||
-                !parse_double(argv[i + 3], p.bucket_z))
-                return false;
+                !parse_double(argv[i + 3], p.bucket_z) || p.bucket_x <= 0.0 || p.bucket_y <= 0.0 || p.bucket_z <= 0.0)
+                return invalid();
             i += 3;
         }
         else if (arg == "--method")
         {
             if (!value(1) || !Downsample::parse_method(argv[i + 1], p.method))
-                return false;
+                return invalid();
             i += 1;
         }
         else if (arg == "--even-median")
         {
             if (!value(1) || !Downsample::parse_even_median(argv[i + 1], p.even_median))
-                return false;
+                return invalid();
             i += 1;
         }
-        else if (arg == "--noise-divisor")
+        else if (arg == "--noise-threshold")
         {
-            if (!value(1) || !parse_uint(argv[i + 1], p.noise_divisor) || p.noise_divisor == 0)
-                return false;
+            if (!value(1) || !parse_uint(argv[i + 1], p.noise_threshold) || p.noise_threshold == 0)
+                return invalid();
             i += 1;
         }
         else if (arg == "--no-noise-filter")
@@ -165,13 +175,13 @@ static bool parse_command_line(int argc, char** argv, Downsample::Params& p, boo
         else if (arg == "--divisor")
         {
             if (!value(1) || !parse_uint(argv[i + 1], p.divisor) || p.divisor == 0)
-                return false;
+                return invalid();
             i += 1;
         }
         else if (arg == "--rounding")
         {
             if (!value(1) || !Downsample::parse_rounding(argv[i + 1], p.rounding))
-                return false;
+                return invalid();
             i += 1;
         }
         else if (arg == "--one-per-bucket")
@@ -180,66 +190,77 @@ static bool parse_command_line(int argc, char** argv, Downsample::Params& p, boo
             analyze_only = true;
         else if (arg == "--memory-percent")
         {
-            if (!value(1) || !parse_double(argv[i + 1], p.memory_percent))
-                return false;
+            if (!value(1) || !parse_double(argv[i + 1], p.memory_percent) || p.memory_percent <= 0.0 || p.memory_percent > 100.0)
+                return invalid();
             p.memory_limit = Downsample::MemoryLimit::PercentOfAvailable;
             i += 1;
         }
         else if (arg == "--memory-gb")
         {
-            if (!value(1) || !parse_double(argv[i + 1], p.memory_gb))
-                return false;
+            if (!value(1) || !parse_double(argv[i + 1], p.memory_gb) || !Downsample::valid_memory_gb(p.memory_gb))
+                return invalid();
             p.memory_limit = Downsample::MemoryLimit::Gigabytes;
             i += 1;
         }
         else if (arg == "--work-dir")
         {
-            if (!value(1))
-                return false;
+            if (!value(1) || !*argv[i + 1] || std::string_view(argv[i + 1]).starts_with("--"))
+                return invalid();
             p.work_dir = fs::path(argv[i + 1]);
             i += 1;
         }
         else if (arg == "--max-points-in-memory")
         {
             if (!value(1) || !parse_uint(argv[i + 1], p.max_points_in_memory))
-                return false;
+                return invalid();
             i += 1;
         }
         else if (arg.rfind("--", 0) == 0)
-            return false;
+            return "unknown option " + arg;
         else
             positional.push_back(arg);
     }
     const size_t files = analyze_only ? 1 : 2;
-    if (positional.size() < files || positional.size() > files + 1)
-        return false;
+    if (positional.size() < files)
+        return "missing input or output file";
+    if (positional.size() > files + 1)
+        return "unexpected argument " + positional[files + 1];
+    if (positional[0].empty())
+        return "empty input file";
+    if (!analyze_only && positional[1].empty())
+        return "empty output file";
     p.input = fs::path(positional[0]);
     if (!analyze_only)
         p.output = fs::path(positional[1]);
     if (positional.size() == files + 1)
     {
-        if (!parse_double(positional[files], p.bucket_x))
-            return false;
+        if (!parse_double(positional[files], p.bucket_x) || p.bucket_x <= 0.0)
+            return "invalid bucket size: " + positional[files];
         p.bucket_y = p.bucket_x;
         p.bucket_z = p.bucket_x;
     }
-    return p.bucket_x > 0.0 && p.bucket_y > 0.0 && p.bucket_z > 0.0 && p.memory_percent > 0.0 && p.memory_percent <= 100.0 &&
-        p.memory_gb > 0.0;
+    return {};
 }
 
 static void report_progress(const std::atomic<bool>& done)
 {
     int reported_stage = -1;
+    bool reported_partial = false;
     auto reported_at = std::chrono::steady_clock::now();
     while (!done)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
         const int stage = console_progress_state.stage.load();
+        const double fraction = console_progress_state.fraction.load();
         const auto now = std::chrono::steady_clock::now();
-        if (stage != reported_stage || now - reported_at >= std::chrono::seconds(10))
+        if (stage != reported_stage)
+            reported_partial = false;
+        const bool partial = fraction > 0.0 && fraction < 1.0;
+        if (!done && (stage != reported_stage || (partial && !reported_partial) || now - reported_at >= std::chrono::seconds(2)))
         {
-            spdlog::info("{}: {:.0f}%", Downsample::stage_name(stage), 100.0 * console_progress_state.fraction.load());
+            spdlog::info("{}: {:.1f}%", Downsample::stage_name(stage), 100.0 * fraction);
             reported_stage = stage;
+            reported_partial |= partial;
             reported_at = now;
         }
     }
@@ -263,8 +284,8 @@ static void print_base(const Downsample::Base& b, const Downsample::Params& p)
     {
         if (h.buckets[i] == 0)
             continue;
-        const uint64_t low = static_cast<uint64_t>(h.edges[i]);
-        const uint64_t high = static_cast<uint64_t>(h.edges[i + 1]) - 1;
+        const uint64_t low = static_cast<uint64_t>(h.edges[i] + 0.5);
+        const uint64_t high = static_cast<uint64_t>(h.edges[i + 1] + 0.5) - 1;
         spdlog::info(
             "  {:>8} - {:<8} points: {:>12} buckets ({:5.1f}%), {:>14} points ({:5.1f}%)",
             low,
@@ -280,15 +301,10 @@ static void print_base(const Downsample::Base& b, const Downsample::Params& p)
         spdlog::info("{} part(s), {:.1f} GB of work files", b.parts, gigabytes(b.work_bytes));
 
     const Downsample::Estimate e = Downsample::estimate(b, p);
-    if (e.noise_active && e.noise_max_count == 0)
+    if (e.noise_active)
         spdlog::info(
-            "noise filter removes nothing: no bucket has fewer points than the median bucket ({}) / {}", b.median(), p.noise_divisor);
-    else if (e.noise_active)
-        spdlog::info(
-            "noise (buckets with at most {} points, below the median bucket ({}) / {}): {} buckets ({:.2f}%), {} points ({:.2f}%) removed",
+            "noise (buckets with at most {} points): {} buckets ({:.2f}%), {} points ({:.2f}%) removed",
             e.noise_max_count,
-            b.median(),
-            p.noise_divisor,
             e.noise_buckets,
             percent(e.noise_buckets, b.buckets),
             e.noise_points,
@@ -321,22 +337,26 @@ int run_console(const std::string& title, int argc, char** argv)
 {
     Downsample::Params p;
     bool analyze_only = false;
-    if (!parse_command_line(argc, argv, p, analyze_only))
+    const std::string argument_error = parse_command_line(argc, argv, p, analyze_only);
+    if (!argument_error.empty())
     {
+        std::cerr << "Error: " << argument_error << '\n';
         print_usage(title, argv[0]);
         return 2;
     }
     std::signal(SIGINT, cancel_on_signal);
     spdlog::info(
-        "{}, bucket {} x {} x {} m, method {}, even median {}, noise filter {}, memory limit {:.1f} GB, work files in {}",
+        "{}, bucket {} x {} x {} m, method {}, even median {}, noise filter {}, memory limit {}, work files in {}",
         p.input.string(),
         p.bucket_x,
         p.bucket_y,
         p.bucket_z,
         Downsample::method_name(p.method),
         Downsample::even_median_name(p.even_median),
-        p.noise_filter ? "divisor " + std::to_string(p.noise_divisor) : std::string("off"),
-        gigabytes(Downsample::memory_budget_bytes(p)),
+        p.noise_filter ? "threshold " + std::to_string(p.noise_threshold) : std::string("off"),
+        p.memory_limit == Downsample::MemoryLimit::Gigabytes
+            ? fmt::format("{} GB", p.memory_gb)
+            : fmt::format("{}% (currently {:.2f} GB)", p.memory_percent, gigabytes(Downsample::memory_budget_bytes(p))),
         Downsample::work_folder(p).string());
 
     if (!analyze_only)

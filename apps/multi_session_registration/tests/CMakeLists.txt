@@ -33,3 +33,15 @@ endif()
 
 include(CTest)
 add_test(NAME multi_session_registration_tests COMMAND multi_session_registration_tests)
+
+# The sanitizer job runs the headless Step 3 entry point on sessions produced by Step 1.
+add_executable(step3_session_test EXCLUDE_FROM_ALL
+    ../multi_session_registration_no_gui.cpp
+    ../project_file.cpp
+    ../session_store.cpp
+)
+target_compile_definitions(step3_session_test PRIVATE WITH_GUI=0)
+target_include_directories(step3_session_test PRIVATE
+    $<TARGET_PROPERTY:multi_session_registration_step_3,INCLUDE_DIRECTORIES>)
+target_link_libraries(step3_session_test PRIVATE core_no_gui core_pfd vqf
+    ${PLATFORM_LASZIP_LIB} ${PLATFORM_MISCELLANEOUS_LIBS} spdlog::spdlog)

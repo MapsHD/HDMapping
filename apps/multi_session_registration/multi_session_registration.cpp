@@ -2997,7 +2997,7 @@ void display()
                             active_session_from,
                             i,
                             m_src,
-                            viewer_decimate_point_cloud,
+                            /*decimate=*/1,
                             viewer_reduce_rendered_trajectory,
                             sessions.at(active_session_from).point_clouds_container.point_clouds.at(i).render_color,
                             /*useSceneColorMode=*/false,
@@ -3027,7 +3027,7 @@ void display()
                             active_session_to,
                             i,
                             m_trg,
-                            viewer_decimate_point_cloud,
+                            /*decimate=*/1,
                             viewer_reduce_rendered_trajectory,
                             sessions.at(active_session_to).point_clouds_container.point_clouds.at(i).render_color,
                             /*useSceneColorMode=*/false,
@@ -3072,7 +3072,7 @@ void display()
                         i,
                         false,
                         observation_picking,
-                        viewer_decimate_point_cloud,
+                        /*decimate=*/1,
                         viewer_reduce_rendered_trajectory,
                         sessions.at(first_session_id).point_clouds_container.xz_intersection,
                         sessions.at(first_session_id).point_clouds_container.yz_intersection,
@@ -3111,7 +3111,7 @@ void display()
                         i,
                         false,
                         observation_picking,
-                        viewer_decimate_point_cloud,
+                        /*decimate=*/1,
                         viewer_reduce_rendered_trajectory,
                         sessions.at(second_session_id).point_clouds_container.xz_intersection,
                         sessions.at(second_session_id).point_clouds_container.yz_intersection,
@@ -3251,7 +3251,7 @@ void display()
                 int index_point_clouds = -1;
                 int index_local_trajectory = -1;
                 bool found = false;
-                for (size_t a = 0; a < session.point_clouds_container.point_clouds.size(); a++)
+                for (size_t a = 0; a < session.point_clouds_container.point_clouds.size() && !found; a++)
                 {
                     for (size_t b = 0; b < session.point_clouds_container.point_clouds[a].local_trajectory.size(); b++)
                     {

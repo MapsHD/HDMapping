@@ -55,6 +55,7 @@ void renderScan(
     double intersection_width,
     bool visible_imu_diff);
 //! Replaces PointCloud::render(pose, ...): points drawn at `pose`, trajectory at the scan's m_pose.
+//! decimate: draws every n-th point, as in renderSession(); 1 draws all of them.
 //! useSceneColorMode: shade points the same way the live render does (View > Points color's
 //! color_mode, with the current scene's elevation/distance bounds) instead of flat `color` -- for
 //! a gizmo-drag preview that should otherwise look identical to the real render. Off (the default)

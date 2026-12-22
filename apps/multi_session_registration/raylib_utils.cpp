@@ -352,7 +352,7 @@ void renderScanAtPose(
     SessionID session_id,
     int index,
     const Eigen::Affine3d& pose,
-    int,
+    int decimate,
     int reduce_trajectory,
     const float color[3],
     bool useSceneColorMode,
@@ -382,7 +382,8 @@ void renderScanAtPose(
         xzIntersection,
         yzIntersection,
         xyIntersection,
-        static_cast<float>(intersectionWidth));
+        static_cast<float>(intersectionWidth),
+        decimate);
 
     const size_t stride = std::max(1, reduce_trajectory);
     rlBegin(RL_LINES);

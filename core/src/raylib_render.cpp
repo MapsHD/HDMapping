@@ -420,7 +420,8 @@ void ScanRenderer::drawCachedWithTransform(
     bool xzIntersection,
     bool yzIntersection,
     bool xyIntersection,
-    float intersectionWidth) const
+    float intersectionWidth,
+    int decimateStride) const
 {
     if (!shaderValid_ || index >= clouds_.size())
     {
@@ -470,19 +471,21 @@ void ScanRenderer::drawCachedWithTransform(
     if (clipPlaneCount_ > 0)
         rlSetUniform(locClipPlanes_, clipPlanes_, RL_SHADER_UNIFORM_VEC4, clipPlaneCount_);
 
+    const int stride = std::max(1, decimateStride);
+    const int byteStride = kVertexStride * stride;
+
     for (const auto& part : gpu.parts)
     {
         rlEnableVertexArray(part.vao);
         // Explicitly re-specified (not just inherited from the VAO's last
-        // binding) since draw() rebinds this same VAO's attributes with a
-        // decimation-widened stride every frame -- this draw always wants every
-        // cached point, independent of the current "sparse drawing" setting.
+        // binding) since draw() and this function rebind the same VAO's
+        // attributes with the stride of their own decimation.
         rlEnableVertexBuffer(part.vbo);
-        rlSetVertexAttribute(0, 3, RL_FLOAT, false, kVertexStride, 0);
+        rlSetVertexAttribute(0, 3, RL_FLOAT, false, byteStride, 0);
         rlEnableVertexAttribute(0);
-        rlSetVertexAttribute(1, 1, RL_FLOAT, false, kVertexStride, 3 * sizeof(float));
+        rlSetVertexAttribute(1, 1, RL_FLOAT, false, byteStride, 3 * sizeof(float));
         rlEnableVertexAttribute(1);
-        glDrawArrays(GL_POINTS, 0, part.count);
+        glDrawArrays(GL_POINTS, 0, (part.count + stride - 1) / stride);
     }
     rlDisableVertexArray();
     rlDisableShader();

@@ -107,7 +107,7 @@ public:
     // points within intersectionWidth of the corresponding plane through the
     // world origin (Z=0 for xy, Y=0 for xz, X=0 for yz) are drawn; with all
     // three false (the default), every point draws, matching today's
-    // behavior. Applied in the fragment shader (a discard), not a CPU-side
+    // behavior. Applied in the vertex shader, not a CPU-side
     // filter -- see raylib_render_shaders.hpp.
     //
     // useInitialPose draws every scan at its m_initial_pose instead of its
@@ -219,6 +219,7 @@ public:
     // filter draw() applies (see its own doc comment); off by default, so a caller that doesn't
     // pass these draws every point regardless of the current global setting.
     // The clip planes from setClipPlanes() apply here as in draw().
+    // decimateStride: draws every n-th point, as in draw(); 1 (the default) draws all of them.
     void drawCachedWithTransform(
         size_t index,
         const Eigen::Affine3d& extraTransform,
@@ -232,7 +233,8 @@ public:
         bool xzIntersection = false,
         bool yzIntersection = false,
         bool xyIntersection = false,
-        float intersectionWidth = 0.1f) const;
+        float intersectionWidth = 0.1f,
+        int decimateStride = 1) const;
 
     // A caller-owned GPU buffer for an arbitrary world-space point set drawn
     // via drawPoints() below -- for overlays that aren't part of any

@@ -2774,7 +2774,7 @@ int main(int argc, char* argv[])
             // ortho projection + gizmo-view lookAt lives in
             // OrbitCamera::updateOrtho(). viewPose is documented as
             // perspective-only, so ortho mode ignores it same as before.
-            s.viewLocal.rotate(Eigen::AngleAxisf((s.orbit.euler.rotateX + s.orbit.euler.rotateY) * DEG2RAD, Eigen::Vector3f::UnitZ()));
+            s.viewLocal.rotate(s.orbit.orthoViewRotation());
             s.orbit.updateOrtho(ratio);
         }
 

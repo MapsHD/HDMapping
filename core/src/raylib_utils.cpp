@@ -341,7 +341,7 @@ void updateCameraTransition()
 void updateOrthoView()
 {
     const ImGuiIO& io = ImGui::GetIO();
-    viewLocal.rotate(Eigen::AngleAxisf((camera.euler.rotateX + camera.euler.rotateY) * DEG_TO_RAD, Eigen::Vector3f::UnitZ()));
+    viewLocal.rotate(camera.orthoViewRotation());
     camera.updateOrtho(io.DisplaySize.x / io.DisplaySize.y);
 }
 

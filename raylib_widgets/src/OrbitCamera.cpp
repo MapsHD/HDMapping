@@ -297,6 +297,15 @@ namespace raylib_widgets
         Vector3 center = { -orthoShiftX, orthoShiftY, orthoZCenterH };
         float ka = -(euler.rotateX + euler.rotateY) * DEG2RAD;
         Vector3 up = { -std::sin(ka), std::cos(ka), 0.f };
+        orthoLookAtUsed = true;
+        if (orthoSideView)
+        {
+            // Same center, seen horizontally with Z up; the viewing direction is the perspective view's for this
+            // rotateY at rotateX = -90 (see orthoViewRotation()).
+            const float azimuth = euler.rotateY * DEG2RAD;
+            eye = { center.x - 10.f * std::sin(azimuth), center.y - 10.f * std::cos(azimuth), center.z };
+            up = { 0.f, 0.f, 1.f };
+        }
 
         Matrix lookat = MatrixLookAt(eye, center, up);
         float16 flat = MatrixToFloatV(lookat);
@@ -313,6 +322,23 @@ namespace raylib_widgets
 
         rlMatrixMode(RL_MODELVIEW);
         rlLoadIdentity();
+    }
+
+    Eigen::Matrix3f OrbitCamera::orthoViewRotation() const
+    {
+        if (!orthoSideView)
+            return Eigen::AngleAxisf((euler.rotateX + euler.rotateY) * DEG2RAD, Eigen::Vector3f::UnitZ()).toRotationMatrix();
+        return (Eigen::AngleAxisf(-90.f * DEG2RAD, Eigen::Vector3f::UnitX()) *
+                Eigen::AngleAxisf(euler.rotateY * DEG2RAD, Eigen::Vector3f::UnitZ()))
+            .toRotationMatrix();
+    }
+
+    int OrbitCamera::orthoViewAxis() const
+    {
+        if (!orthoSideView)
+            return 2;
+        const float azimuth = euler.rotateY * DEG2RAD;
+        return std::fabs(std::sin(azimuth)) > std::fabs(std::cos(azimuth)) ? 0 : 1;
     }
 
     void OrbitCamera::captureFrameMatrices()
@@ -340,9 +366,21 @@ namespace raylib_widgets
 
     void OrbitCamera::dragOrbit(float dx, float dy)
     {
+        if (isOrtho && orthoLookAtUsed && orthoSideView)
+        {
+            // A side view stays horizontal: the drag only turns it about Z.
+            euler.rotateY += dx * 0.2f;
+            breakEulerTransition();
+            return;
+        }
         euler.rotateX += dy * 0.2f;
         euler.rotateY += dx * 0.2f;
         breakEulerTransition();
+
+        // Switching to ortho keeps the kind of view: a side view when the perspective view looks within 30 degrees of
+        // horizontal (rotateX = -90), else the top view.
+        if (!isOrtho)
+            orthoSideView = lockZ || std::fabs(std::remainder(euler.rotateX + 90.f, 360.f)) < 30.f;
     }
 
     void OrbitCamera::dragPanPerspective(float dx, float dy)
@@ -360,6 +398,16 @@ namespace raylib_widgets
         float ratio = displayW / displayH;
         float vx = dx * (orthoZoom / displayW * 2.f);
         float vy = dy * (orthoZoom / displayH * 2.f / ratio);
+
+        if (orthoLookAtUsed && orthoSideView)
+        {
+            // Screen right is the horizontal direction across the view, screen up is Z.
+            const float azimuth = euler.rotateY * DEG2RAD;
+            orthoShiftX += std::cos(azimuth) * vx;
+            orthoShiftY += std::sin(azimuth) * vx;
+            orthoZCenterH += vy;
+            return;
+        }
 
         // Rotate the pan vector by the current in-plane rotation (rotateX +
         // rotateY), matching the original's TaitBryan-yaw-only rotation
@@ -458,6 +506,10 @@ namespace raylib_widgets
             triggered = false;
             break;
         }
+
+        // Also in the perspective view, so that switching to ortho afterwards keeps the chosen side.
+        orthoSideView =
+            preset == EulerPreset::Front || preset == EulerPreset::Back || preset == EulerPreset::Left || preset == EulerPreset::Right;
 
         if (triggered)
         {

@@ -1,0 +1,10 @@
+name: Set up uv
+description: Install uv and use the repository's .python-version across HDMapping jobs.
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: latest-known
+        require-checksums: true
+        enable-cache: false

@@ -3,10 +3,6 @@ description: Restore, verify and extract the trial-1 recording.
 runs:
   using: composite
   steps:
-    - uses: actions/setup-python@v5
-      with:
-        python-version: "3.12"
-
     - name: Restore calibration-room dataset
       id: dataset-cache
       uses: actions/cache@v4
@@ -26,7 +22,7 @@ runs:
       shell: bash
       run: |
         archive="${{ runner.temp }}/lio-dataset/calibration-room.7z"
-        python - "$archive" <<'EOF'
+        uv run --locked --no-dev python - "$archive" <<'EOF'
         import hashlib, sys
         h = hashlib.md5()
         with open(sys.argv[1], "rb") as f:

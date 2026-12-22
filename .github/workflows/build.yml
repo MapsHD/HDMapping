@@ -42,6 +42,12 @@ jobs:
         with:
           submodules: true
 
+      - &setup-uv
+        uses: ./.github/actions/setup-uv
+
+      - name: Test Python scripts
+        run: uv run --locked pytest
+
       - &linux-dependencies
         name: Install dependencies (Linux)
         if: runner.os == 'Linux'
@@ -154,6 +160,7 @@ jobs:
       LSAN_OPTIONS: exitcode=23
     steps:
       - *checkout
+      - *setup-uv
       - *linux-dependencies
       - *build-tools
 

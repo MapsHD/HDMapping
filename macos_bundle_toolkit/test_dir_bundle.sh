@@ -53,6 +53,17 @@ pack
 lipo build/HDMapping/lib/libanswer.dylib -verify_arch "$native"
 [[ $(build/HDMapping/bin/a) == 2 ]]
 
+# A checkout missing uv.lock must fail before removing the previous bundle.
+mkdir -p incomplete/macos_bundle_toolkit
+cp "$packager" "${packager%/*}/bundle_macho.py" incomplete/macos_bundle_toolkit/
+cp "${packager%/*}/../"{pyproject.toml,.python-version} incomplete/
+if bash incomplete/macos_bundle_toolkit/create_dir_bundle.sh > package.log 2>&1; then exit 1; fi
+grep -F 'uv.lock' package.log
+[[ -x build/HDMapping/bin/a && $(build/HDMapping/bin/a) == 2 ]] || {
+    echo "Missing or broken previous bundle after uv setup failed" >&2
+    exit 1
+}
+
 mkdir tools
 ln -s /usr/bin/false tools/create-dmg
 echo previous > build/HDMapping.dmg

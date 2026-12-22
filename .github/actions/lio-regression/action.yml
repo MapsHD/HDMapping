@@ -34,8 +34,8 @@ runs:
         result="${{ runner.temp }}/lio-run/calibration-room/trial-1/hdmapping-raw/lio_result_0"
         mkdir -p "${{ runner.temp }}/lio-artifact"
         cp "$result"/HDMapping_results_*.json "$result"/HDMapping_params_*.toml "$result"/session_ini_poses.mri "${{ runner.temp }}/lio-artifact/"
-        python "${{ github.workspace }}/scripts/lio_to_tum.py" "$result" "${{ runner.temp }}/lio-artifact/calibration-room-trial-1.tum"
-        python "${{ github.workspace }}/scripts/lio_ate.py" "${{ github.workspace }}/tests/golden/calibration-room-trial-1-${{ runner.os }}.tum" \
+        uv run --locked --no-dev python "${{ github.workspace }}/scripts/lio_to_tum.py" "$result" "${{ runner.temp }}/lio-artifact/calibration-room-trial-1.tum"
+        uv run --locked --no-dev python "${{ github.workspace }}/scripts/lio_ate.py" "${{ github.workspace }}/tests/golden/calibration-room-trial-1-${{ runner.os }}.tum" \
           "${{ runner.temp }}/lio-artifact/calibration-room-trial-1.tum" --max-ate-m "${{ inputs.max-ate-m }}"
 
     - name: Upload trajectory

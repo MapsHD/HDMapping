@@ -8,7 +8,6 @@ permissions:
 
 env:
   BUILD_TYPE: Release
-  PYTHON_VERSION: "3.12"
 
 jobs:
   build:
@@ -28,10 +27,7 @@ jobs:
         with:
           submodules: true
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: ./.github/actions/setup-uv
 
       - name: Install dependencies (Linux)
         if: runner.os == 'Linux'
@@ -43,16 +39,21 @@ jobs:
         uses: ./.github/actions/setup-build-tools
 
       - name: Configure
-        run: cmake -B build_pybind -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_WITH_UTILITY_APPLICATION=ON -DBUILD_WITH_PYBIND=ON
+        shell: bash
+        run: |
+          # pybind11 and HDMapping use different CMake variables for the interpreter.
+          python_exe=$(uv run --locked --no-dev python -c "import sys; from pathlib import Path; print(Path(sys.executable).as_posix(), end='')")
+          cmake -B build_pybind -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DBUILD_WITH_UTILITY_APPLICATION=ON -DBUILD_WITH_PYBIND=ON \
+            -DPython_EXECUTABLE="$python_exe" -DPYTHON_EXECUTABLE="$python_exe"
 
       - name: Build
         run: cmake --build build_pybind --config ${{ env.BUILD_TYPE }} --target pybind_all --parallel 2
 
       # The modules are written to bin/<build type> (pybind/CMakeLists.txt)
-      - name: Test Python imports
+      - name: Test each Python binding in a fresh interpreter
         working-directory: build_pybind/bin/${{ env.BUILD_TYPE }}
         shell: bash
         run: |
-          python -c "import sys; sys.path.insert(0, '.'); import core_py; print('core_py imported successfully')"
-          python -c "import sys; sys.path.insert(0, '.'); import lidar_odometry_py; print('lidar_odometry_py imported successfully')"
-          python -c "import sys; sys.path.insert(0, '.'); import multi_view_tls_registration_py; print('multi_view_tls_registration_py imported successfully')"
+          for module in core_py lidar_odometry_py multi_view_tls_registration_py multi_session_registration_py; do
+            uv run --locked --no-dev python -c "import $module"
+          done

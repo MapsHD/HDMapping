@@ -25,8 +25,12 @@ git submodule update --init --recursive
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_UTILITY_APPLICATION=ON -DBUILD_TESTING=ON
 cmake --build build -j
 ctest --test-dir build --output-on-failure
-python3 scripts/run_check_clang_format.py  # needs clang-format 21 (same as CI); reformats files in place
+uv run --locked pytest
+uv run --locked --only-group cpp-format python scripts/run_check_clang_format.py  # reformats files in place
 ```
+
+Use [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python tools. Keep dependency groups in the
+root `pyproject.toml` and commit `uv.lock` with dependency changes. See [scripts/README.md](scripts/README.md).
 
 Ubuntu packages are listed in `ubuntu-24.04-apt-requirements.sh`. CI (`.github/workflows/`) builds Linux, Windows,
 macOS, the Debian package and the Python bindings. It fails on any clang-format difference.

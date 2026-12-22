@@ -1,0 +1,14 @@
+[project]
+name = "hdmapping-tools"
+version = "0"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = ["pytest>=9"]
+plots = ["laspy[lazrs]", "matplotlib", "numpy", "pandas"]
+bags = ["lz4", "mcap", "rosbags", "zstandard"]
+cpp-format = ["clang-format==21.1.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+pythonpath = ["."]

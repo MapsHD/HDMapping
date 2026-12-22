@@ -56,6 +56,9 @@ jobs:
         with:
           files: ${{ github.workspace }}/deploy/*.zip
 
+      - uses: ./.github/actions/setup-uv
+        if: runner.os == 'macOS'
+
       - name: Test macOS dependency relocation
         if: runner.os == 'macOS'
         run: bash macos_bundle_toolkit/test_dir_bundle.sh

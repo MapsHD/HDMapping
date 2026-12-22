@@ -9,10 +9,10 @@ Reads the CSV of any --method (point_to_point, point_to_plane, monte_carlo) and 
 px, py, pz are the node's global position, so the x-y block of the covariance is drawn as is in the top view.
 Nodes whose uncertainty was not computed (inf, nan) are drawn as grey crosses.
 
-Needs numpy and matplotlib (pip install numpy matplotlib).
+Run from the repository root with the plots group:
 
-  python3 scripts/plot_session_uncertainty.py uncertainty.csv
-  python3 scripts/plot_session_uncertainty.py uncertainty.csv --ellipse-scale 100 --output uncertainty.png
+  uv run --locked --only-group plots python scripts/plot_session_uncertainty.py uncertainty.csv
+  uv run --locked --only-group plots python scripts/plot_session_uncertainty.py uncertainty.csv --ellipse-scale 100 --output uncertainty.png
 """
 
 import argparse
@@ -76,7 +76,10 @@ def main():
         from matplotlib.collections import EllipseCollection
         from matplotlib.colors import LogNorm, Normalize
     except ImportError as error:
-        sys.exit(f"{error}: install with 'pip install numpy matplotlib'")
+        sys.exit(
+            f"{error}. From the repository root, run "
+            "'uv run --locked --only-group plots python scripts/plot_session_uncertainty.py' with the same arguments."
+        )
 
     columns = read_csv(args.csv)
     if not columns.get("x"):

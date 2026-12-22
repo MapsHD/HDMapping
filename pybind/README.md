@@ -4,6 +4,22 @@ Here, Python bindings for the general registration process are available. To com
 
 **Make sure to set the same Python interpreter that you plan to use in your project where you require bindings.**
 
+From the repository root, [install uv](https://docs.astral.sh/uv/getting-started/installation/) and use the same
+interpreter for pybind11 and HDMapping. The following commands work in Bash, including Git Bash on Windows.
+
+```sh
+python_exe=$(uv run --locked --no-dev python -c "import sys; from pathlib import Path; print(Path(sys.executable).as_posix(), end='')")
+cmake -B build_pybind -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_PYBIND=ON \
+  -DPython_EXECUTABLE="$python_exe" -DPYTHON_EXECUTABLE="$python_exe"
+cmake --build build_pybind --config Release --target pybind_all --parallel
+(
+  cd build_pybind/bin/Release || exit 1
+  for module in core_py lidar_odometry_py multi_view_tls_registration_py multi_session_registration_py; do
+    uv run --locked --no-dev python -c "import $module" || exit 1
+  done
+)
+```
+
 The bindings can be freely imported to Python after compilation and used to speed up the processing once the suitable parameters for the given dataset are known and GUI is not anymore required for the experimentation. See usage example below (same as `example.py`). Lidar odometry:
 
 ```

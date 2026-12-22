@@ -27,10 +27,19 @@ if [ ! -d "$BUILD_BIN_DIR" ]; then
     exit 1
 fi
 
+if ! command -v uv >/dev/null; then
+    echo "Install uv with 'brew install uv' before packaging." >&2
+    exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORK_DIR=$(mktemp -d "$PWD/build/.hdmapping-bundle.XXXXXX")
+trap 'rm -rf "$WORK_DIR"' EXIT
+# Prepare Python before removing the old bundle. Keep the checkout's .venv untouched.
+UV_PROJECT_ENVIRONMENT="$WORK_DIR/venv" uv sync --project "$SCRIPT_DIR/.." --locked --no-dev
+
 echo -e "${YELLOW}Step 1: Creating bundle directory structure...${NC}"
 rm -rf "$OUTPUT_DIR"
-WORK_DIR=$(mktemp -d build/.hdmapping-bundle.XXXXXX)
-trap 'rm -rf "$WORK_DIR"' EXIT
 BUNDLE_DIR="$WORK_DIR/$BUNDLE_NAME"
 mkdir -p "$BUNDLE_DIR/bin"
 mkdir -p "$BUNDLE_DIR/lib"
@@ -54,8 +63,7 @@ fi
 echo "  Total: $BINARY_COUNT executables copied"
 
 echo -e "${YELLOW}Step 3: Relocating and signing dynamic libraries...${NC}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-python3 "$SCRIPT_DIR/bundle_macho.py" "$BUILD_BIN_DIR" "$BUNDLE_DIR"
+"$WORK_DIR/venv/bin/python" "$SCRIPT_DIR/bundle_macho.py" "$BUILD_BIN_DIR" "$BUNDLE_DIR"
 
 # Count bundled dylibs
 shopt -s nullglob

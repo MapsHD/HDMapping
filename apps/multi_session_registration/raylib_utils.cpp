@@ -4,12 +4,14 @@
 #include <limits>
 #include <memory>
 #include <random>
+#include <unordered_map>
 
 namespace
 {
-    std::vector<std::unique_ptr<ScanRenderer>> renderers;
+    std::unordered_map<SessionID, std::unique_ptr<ScanRenderer>> renderers;
     bool renderers_valid = false;
-    const Session* renderers_base = nullptr;
+    //! The store the renderers were built from; renderSession()/renderScan()/renderScanAtPose() read scans from it.
+    const SessionStore* renderers_store = nullptr;
     PointClouds::PointCloudDimensions scene_dims{ 0, 0, 0, 0, 0, 1, 1, 1, 1 };
     ScanColorMode color_mode = ScanColorMode::FlatIntensity;
 
@@ -18,9 +20,10 @@ namespace
         return Vector3{ static_cast<float>(v.x()), static_cast<float>(v.y()), static_cast<float>(v.z()) };
     }
 
-    ScanRenderer* rendererOf(int session_index)
+    ScanRenderer* rendererOf(SessionID session_id)
     {
-        return session_index >= 0 && session_index < static_cast<int>(renderers.size()) ? renderers[session_index].get() : nullptr;
+        const auto it = renderers.find(session_id);
+        return it == renderers.end() ? nullptr : it->second.get();
     }
 
     // Ported from PointClouds::draw_grids() (core/src/point_clouds.cpp, legacy immediate-mode GL,
@@ -99,13 +102,14 @@ namespace
 // Draws whichever of the 9 grid-density/plane checkboxes (Intersections menu) are on, spanning
 // the whole scene's bounding box. Step 3 has no single active session, so -- same pattern as the
 // xz/yz/xy_intersection toggles -- the Intersections menu pushes these flags to every session
-// identically; sessions[0] is read here only as the (representative) place they live.
-void drawIntersectionGrids(const std::vector<Session>& sessions)
+// identically; the first loaded session is read here only as the (representative) place they live.
+void drawIntersectionGrids(const SessionStore& sessions)
 {
-    if (sessions.empty())
+    const std::vector<SessionID> ids = sessions.loadedIds();
+    if (ids.empty())
         return;
 
-    const auto& pcc = sessions[0].point_clouds_container;
+    const auto& pcc = sessions.at(ids.front()).point_clouds_container;
     const Color light = ColorFromNormalized(Vector4{ 0.7f, 0.7f, 0.7f, 1.0f });
     const Color dark = ColorFromNormalized(Vector4{ 0.3f, 0.3f, 0.3f, 1.0f });
 
@@ -134,11 +138,11 @@ void drawIntersectionGrids(const std::vector<Session>& sessions)
 // pick_target picks the loop closure target, otherwise the source (and time_stamp_offset);
 // with more than two visible sessions all visible ones are searched. Moves the rotation center to the pick.
 void getClosestTrajectoriesPoint(
-    std::vector<Session>& sessions,
+    const SessionStore& sessions,
     int x,
     int y,
-    const int first_session_index,
-    const int second_session_index,
+    const SessionID first_session_id,
+    const SessionID second_session_id,
     const int number_visible_sessions,
     int& index_loop_closure_source,
     int& index_loop_closure_target,
@@ -149,11 +153,11 @@ void getClosestTrajectoriesPoint(
     double min_distance = std::numeric_limits<double>::max();
     Vector3 center = camera.eulerGoal.rotationCenter;
 
-    auto visit = [&](int s, bool source_target)
+    auto visit = [&](SessionID s, bool source_target)
     {
-        if (s < 0 || s >= static_cast<int>(sessions.size()))
+        if (!sessions.isLoaded(s))
             return;
-        const auto& pcs = sessions[s].point_clouds_container.point_clouds;
+        const auto& pcs = sessions.at(s).point_clouds_container.point_clouds;
         for (size_t i = 0; i < pcs.size(); i++)
             for (size_t j = 0; j < pcs[i].local_trajectory.size(); j++)
             {
@@ -175,25 +179,26 @@ void getClosestTrajectoriesPoint(
     };
 
     if (number_visible_sessions == 1)
-        visit(first_session_index, true);
+        visit(first_session_id, true);
     else if (number_visible_sessions == 2)
-        visit(pick_target ? second_session_index : first_session_index, true);
+        visit(pick_target ? second_session_id : first_session_id, true);
     else
-        for (size_t s = 0; s < sessions.size(); s++)
-            if (sessions[s].visible)
-                visit(static_cast<int>(s), false);
+        for (const SessionID s : sessions.loadedIds())
+            if (sessions.at(s).visible)
+                visit(s, false);
 
     camera.moveEulerRotationCenterTo(center);
 }
 
-void setNewRotationCenterToClosestTrajectoryPoint(const std::vector<Session>& sessions, int x, int y)
+void setNewRotationCenterToClosestTrajectoryPoint(const SessionStore& sessions, int x, int y)
 {
     const auto laser_beam = GetLaserBeam(x, y);
     double min_distance = std::numeric_limits<double>::max();
     Eigen::Vector3d center;
 
-    for (const auto& session : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
+        const Session& session = sessions.at(id);
         if (!session.visible)
             continue;
         for (const auto& pc : session.point_clouds_container.point_clouds)
@@ -215,23 +220,30 @@ void setNewRotationCenterToClosestTrajectoryPoint(const std::vector<Session>& se
         setNewRotationCenter(center);
 }
 
-void syncSessionRenderers(const std::vector<Session>& sessions)
+void syncSessionRenderers(const SessionStore& sessions)
 {
-    if (renderers_valid && renderers.size() == sessions.size() && renderers_base == sessions.data())
+    const std::vector<SessionID> ids = sessions.loadedIds();
+    const auto has_renderer = [](SessionID id)
     {
-        for (size_t i = 0; i < sessions.size(); i++)
-            renderers[i]->syncPoses(sessions[i].point_clouds_container.point_clouds);
+        return renderers.contains(id);
+    };
+    if (renderers_valid && renderers_store == &sessions && renderers.size() == ids.size() &&
+        std::all_of(ids.begin(), ids.end(), has_renderer))
+    {
+        for (const SessionID id : ids)
+            renderers.at(id)->syncPoses(sessions.at(id).point_clouds_container.point_clouds);
         return;
     }
 
     renderers.clear();
     bool first = true;
-    for (const auto& s : sessions)
+    for (const SessionID id : ids)
     {
+        const Session& s = sessions.at(id);
         auto renderer = std::make_unique<ScanRenderer>();
         renderer->init();
         renderer->rebuildAll(s.point_clouds_container.point_clouds);
-        renderers.push_back(std::move(renderer));
+        renderers.emplace(id, std::move(renderer));
 
         if (s.point_clouds_container.point_clouds.empty())
             continue;
@@ -249,7 +261,7 @@ void syncSessionRenderers(const std::vector<Session>& sessions)
     scene_dims.length = scene_dims.x_max - scene_dims.x_min;
     scene_dims.width = scene_dims.y_max - scene_dims.y_min;
     scene_dims.height = scene_dims.z_max - scene_dims.z_min;
-    renderers_base = sessions.data();
+    renderers_store = &sessions;
     renderers_valid = true;
 }
 
@@ -266,15 +278,17 @@ void releaseSessionRenderers()
 
 void setSessionClipPlanes(const Eigen::Vector4d* planes, int count)
 {
-    for (auto& renderer : renderers)
+    for (auto& [id, renderer] : renderers)
         renderer->setClipPlanes(planes, count);
 }
 
-void renderSession(const Session& session, const ObservationPicking&, int decimate, int reduce_trajectory)
+void renderSession(SessionID session_id, const ObservationPicking&, int decimate, int reduce_trajectory)
 {
-    ScanRenderer* r = rendererOf(static_cast<int>(&session - renderers_base));
-    const auto& pcc = session.point_clouds_container;
-    if (!r || pcc.point_clouds.empty())
+    ScanRenderer* r = rendererOf(session_id);
+    if (!r)
+        return;
+    const auto& pcc = renderers_store->at(session_id).point_clouds_container;
+    if (pcc.point_clouds.empty())
         return;
 
     const Vector3 rc = camera.euler.rotationCenter;
@@ -304,7 +318,7 @@ void renderSession(const Session& session, const ObservationPicking&, int decima
 }
 
 void renderScan(
-    int session_index,
+    SessionID session_id,
     int index,
     bool show_with_initial_pose,
     const ObservationPicking&,
@@ -316,12 +330,12 @@ void renderScan(
     double intersection_width,
     bool)
 {
-    ScanRenderer* r = rendererOf(session_index);
-    if (!r || index < 0 || index >= static_cast<int>(renderers_base[session_index].point_clouds_container.point_clouds.size()))
+    ScanRenderer* r = rendererOf(session_id);
+    if (!r || index < 0 || index >= static_cast<int>(renderers_store->at(session_id).point_clouds_container.point_clouds.size()))
         return;
-    const PointCloud& pc = renderers_base[session_index].point_clouds_container.point_clouds[index];
+    const PointCloud& pc = renderers_store->at(session_id).point_clouds_container.point_clouds[index];
     renderScanAtPose(
-        session_index,
+        session_id,
         index,
         show_with_initial_pose ? pc.m_initial_pose : pc.m_pose,
         decimate,
@@ -335,7 +349,7 @@ void renderScan(
 }
 
 void renderScanAtPose(
-    int session_index,
+    SessionID session_id,
     int index,
     const Eigen::Affine3d& pose,
     int,
@@ -347,10 +361,10 @@ void renderScanAtPose(
     bool xyIntersection,
     double intersectionWidth)
 {
-    ScanRenderer* r = rendererOf(session_index);
-    if (!r || index < 0 || index >= static_cast<int>(renderers_base[session_index].point_clouds_container.point_clouds.size()))
+    ScanRenderer* r = rendererOf(session_id);
+    if (!r || index < 0 || index >= static_cast<int>(renderers_store->at(session_id).point_clouds_container.point_clouds.size()))
         return;
-    const PointCloud& pc = renderers_base[session_index].point_clouds_container.point_clouds[index];
+    const PointCloud& pc = renderers_store->at(session_id).point_clouds_container.point_clouds[index];
     if (!pc.visible)
         return;
 
@@ -443,7 +457,7 @@ void pointsColorMenu()
     ImGui::EndMenu();
 }
 
-void assignDistinctSessionColors(std::vector<Session>& sessions)
+void assignDistinctSessionColors(SessionStore& sessions)
 {
     static const float palette[][3] = {
         { 0.90f, 0.10f, 0.10f }, // red
@@ -457,8 +471,10 @@ void assignDistinctSessionColors(std::vector<Session>& sessions)
     };
     const size_t n = sizeof(palette) / sizeof(palette[0]);
 
-    for (size_t i = 0; i < sessions.size(); i++)
+    const std::vector<SessionID> ids = sessions.loadedIds();
+    for (size_t i = 0; i < ids.size(); i++)
     {
+        Session& session = sessions.at(ids[i]);
         float c[3];
         if (i < n)
             std::copy(palette[i], palette[i] + 3, c);
@@ -470,8 +486,8 @@ void assignDistinctSessionColors(std::vector<Session>& sessions)
             c[1] = rgb.g / 255.f;
             c[2] = rgb.b / 255.f;
         }
-        std::copy(c, c + 3, sessions[i].render_color);
-        for (auto& pc : sessions[i].point_clouds_container.point_clouds)
+        std::copy(c, c + 3, session.render_color);
+        for (auto& pc : session.point_clouds_container.point_clouds)
         {
             std::copy(c, c + 3, pc.render_color);
             std::copy(c, c + 3, pc.traj_color);

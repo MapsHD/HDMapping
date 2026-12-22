@@ -90,6 +90,8 @@ target_sources(multi_view_tls_registration_py
 target_sources(multi_session_registration_py
     PRIVATE
         ${CMAKE_SOURCE_DIR}/apps/multi_session_registration/multi_session_registration_no_gui.cpp
+        ${CMAKE_SOURCE_DIR}/apps/multi_session_registration/project_file.cpp
+        ${CMAKE_SOURCE_DIR}/apps/multi_session_registration/session_store.cpp
         ${CMAKE_SOURCE_DIR}/core/src/pfd_wrapper.cpp
 )
 

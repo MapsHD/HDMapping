@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Core/session.h>
+#include "session_store.h"
 
 #include <Eigen/Geometry>
 
@@ -11,7 +11,7 @@
 //! A point in the local frame of scan `scan` of session `session`.
 struct ScanPoint
 {
-    int session = -1;
+    SessionID session = InvalidSessionID;
     int scan = -1;
     Eigen::Vector3d local = Eigen::Vector3d::Zero();
 };
@@ -29,11 +29,11 @@ public:
     float pick_radius_m = 0.05f;
 
     //! World position of the pivot; the origin of `gizmo_session`'s first scan while nothing is picked.
-    Eigen::Vector3d world(const std::vector<Session>& sessions, int gizmo_session) const;
+    Eigen::Vector3d world(const SessionStore& sessions, SessionID gizmo_session) const;
     //! Call each frame. Drops the picked point when it no longer fits (in single-session mode, a point of another
     //! session) and turns picking off while there is no gizmo session.
-    void validate(const std::vector<Session>& sessions, int gizmo_session, bool all_sessions);
-    //! Back to the default pivot; call when session indices change.
+    void validate(const SessionStore& sessions, SessionID gizmo_session, bool all_sessions);
+    //! Back to the default pivot.
     void reset()
     {
         picked_.reset();

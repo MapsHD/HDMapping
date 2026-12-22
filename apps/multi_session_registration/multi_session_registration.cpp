@@ -59,7 +59,9 @@
 
 #include "gizmo_pivot.h"
 #include "multi_session_factor_graph.h"
+#include "project_file.h"
 #include "raylib_utils.h"
+#include "session_store.h"
 
 std::string winTitle = std::string("Step 3 (Multi session registration) ") + HDMAPPING_CONFIGURE_PROJECT_VERSION;
 
@@ -165,19 +167,19 @@ bool calculate_offset = false;
 ObservationPicking observation_picking;
 int index_loop_closure_source = -1;
 int index_loop_closure_target = -1;
-int first_session_index = -1;
-int second_session_index = -1;
+//! The two visible sessions a new loop closure edge goes from and to (the same session when only one is visible).
+SessionID first_session_id = InvalidSessionID;
+SessionID second_session_id = InvalidSessionID;
 double search_radius = 0.3;
 bool loaded_sessions = false;
-bool adding_to_loaded_sessions = false;
 bool optimized = false;
 bool gizmo_all_sessions = false;
 //! The mouse was over an interactive gizmo (session, edge or section) when the last frame was drawn. mouse() runs
 //! before display(), and ImGuizmo::IsOver() would answer for the last gizmo drawn, even a disabled one, or with stale
 //! state when none was drawn.
 bool gizmo_hovered = false;
-//!< Stashed Gizmo update when ImGuizmo::IsUsing(). index is sessionId
-std::map<size_t, std::vector<Eigen::Affine3d>> session_drag_preview_poses;
+//!< Stashed Gizmo update when ImGuizmo::IsUsing(), per session.
+std::map<SessionID, std::vector<Eigen::Affine3d>> session_drag_preview_poses;
 bool is_ndt_gui = false;
 bool is_instrument_offset_gui = false;
 bool is_loop_closure_gui = false;
@@ -190,27 +192,13 @@ bool update_rotation_center = false;
 bool is_settings_gui = true;
 
 int number_visible_sessions = 0;
-std::set<int> visible_sessions;
-int index_gt = -1;
-int old_index_gt = -1;
-int index_gizmo = -1;
-int old_index_gizmo = -1;
+std::set<SessionID> visible_sessions;
+SessionID gt_session_id = InvalidSessionID;
+SessionID old_gt_session_id = InvalidSessionID;
+SessionID gizmo_session_id = InvalidSessionID;
+SessionID old_gizmo_session_id = InvalidSessionID;
 
 double time_stamp_offset = 0.0;
-
-struct ProjectSettings
-{
-    std::vector<std::string> session_file_names;
-    // ImGui IDs follow individual entries, including duplicate paths, through reordering.
-    std::vector<int> row_ids;
-    int next_row_id = 0;
-
-    void ensureRowIds()
-    {
-        while (row_ids.size() < session_file_names.size())
-            row_ids.push_back(next_row_id++);
-    }
-};
 
 // Project file opened or last saved; empty until then (Save project falls back to Save project as).
 std::string project_file_name;
@@ -222,8 +210,8 @@ int edge_list_scrolled_to = -1;
 bool manipulate_active_edge = false;
 bool edge_gizmo = false;
 
-ProjectSettings project_settings;
-std::vector<Session> sessions;
+//! The project's sessions, added (file name only) or loaded.
+SessionStore sessions;
 
 int viewer_reduce_rendered_trajectory = 1;
 namespace fs = std::filesystem;
@@ -261,7 +249,13 @@ TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 //! ScanRenderer's shader); an intersection hides the trajectories altogether (ScanRenderer::drawTrajectories()), the
 //! section view doesn't, so trajectories stay pickable in full. `world` is where the point is drawn.
 bool pickSessionPoint(
-    int x, int y, double radius, bool trajectory, const std::function<bool(int session)>& pickable, ScanPoint& hit, Eigen::Vector3d& world)
+    int x,
+    int y,
+    double radius,
+    bool trajectory,
+    const std::function<bool(SessionID session)>& pickable,
+    ScanPoint& hit,
+    Eigen::Vector3d& world)
 {
     const LaserBeam beam = GetLaserBeam(x, y);
     const Eigen::Vector3d ray_dir = beam.direction.normalized();
@@ -270,12 +264,12 @@ bool pickSessionPoint(
     Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
     const int clip_count = trajectory ? 0 : section_tool.clipPlanes(clip_planes);
 
-    for (size_t s = 0; s < sessions.size(); s++)
+    for (const SessionID s : sessions.loadedIds())
     {
-        if (!sessions[s].visible || !pickable(static_cast<int>(s)))
+        if (!sessions.at(s).visible || !pickable(s))
             continue;
 
-        const PointClouds& pcc = sessions[s].point_clouds_container;
+        const PointClouds& pcc = sessions.at(s).point_clouds_container;
         const bool any_intersection = pcc.xz_intersection || pcc.yz_intersection || pcc.xy_intersection;
         if (trajectory && any_intersection)
             continue;
@@ -315,7 +309,7 @@ bool pickSessionPoint(
                 {
                     if (test(pose * p_local))
                     {
-                        hit = { static_cast<int>(s), static_cast<int>(j), p_local };
+                        hit = { s, static_cast<int>(j), p_local };
                     }
                 }
                 continue;
@@ -338,7 +332,7 @@ bool pickSessionPoint(
 
                 if (test(q))
                 {
-                    hit = { static_cast<int>(s), static_cast<int>(j), pose.inverse() * q };
+                    hit = { s, static_cast<int>(j), pose.inverse() * q };
                 }
                 prev_node = node_world;
                 has_prev_node = true;
@@ -358,7 +352,7 @@ bool pickSessionPoint(
 //! Measure tool picking: a point of any visible session.
 bool pickMeasurePoint(int x, int y, Eigen::Vector3d& out)
 {
-    const auto any_session = [](int)
+    const auto any_session = [](SessionID)
     {
         return true;
     };
@@ -376,9 +370,9 @@ bool pickMeasurePoint(int x, int y, Eigen::Vector3d& out)
 //! "Gizmo all sessions".
 bool pickGizmoPivot(int x, int y, bool trajectory, ScanPoint& hit)
 {
-    const auto pickable = [](int session)
+    const auto pickable = [](SessionID session)
     {
-        return gizmo_all_sessions || session == index_gizmo;
+        return gizmo_all_sessions || session == gizmo_session_id;
     };
 
     Eigen::Vector3d world;
@@ -401,8 +395,8 @@ bool pointPickingActive()
 //! Gives every session's point clouds the current point_size (View > Points size, keys 1-9).
 void applyPointSizeToSessions()
 {
-    for (auto& session : sessions)
-        for (auto& point_cloud : session.point_clouds_container.point_clouds)
+    for (const SessionID id : sessions.loadedIds())
+        for (auto& point_cloud : sessions.at(id).point_clouds_container.point_clouds)
             point_cloud.point_size = point_size;
 }
 
@@ -431,16 +425,20 @@ void ndt_gui()
 
         if (ImGui::Button("NDT optimization"))
         {
-            for (auto& s : sessions)
+            for (const SessionID id : sessions.loadedIds())
             {
-                s.is_gizmo = false;
+                sessions.at(id).is_gizmo = false;
             }
 
             double rms_initial = 0.0;
             double rms_final = 0.0;
             double mui = 0.0;
 
-            ndt.optimize(sessions, false, compute_mean_and_cov_for_bucket);
+            sessions.withLoadedVector(
+                [](std::vector<Session>& loaded)
+                {
+                    ndt.optimize(loaded, false, compute_mean_and_cov_for_bucket);
+                });
         }
         ImGui::End();
     }
@@ -588,8 +586,8 @@ void ndt_gui()
 //! lidar session) on the same rig, fitted from their paths (instrument_offset::estimate).
 void instrument_offset_gui()
 {
-    static int reference_index = 0;
-    static int instrument_index = 1;
+    static SessionID reference_id = InvalidSessionID;
+    static SessionID instrument_id = InvalidSessionID;
     static double time_shift_s = 0.0;
     static instrument_offset::Options options;
     static instrument_offset::Result result;
@@ -604,43 +602,47 @@ void instrument_offset_gui()
         return;
     }
 
-    const int n = static_cast<int>(sessions.size());
-    reference_index = std::clamp(reference_index, 0, std::max(n - 1, 0));
-    instrument_index = std::clamp(instrument_index, 0, std::max(n - 1, 0));
-    const auto session_label = [](int i)
+    const std::vector<SessionID> loaded = sessions.loadedIds();
+    const int n = static_cast<int>(loaded.size());
+    // By default the first two sessions; a removed session falls back to them.
+    if (!sessions.isLoaded(reference_id))
+        reference_id = n > 0 ? loaded[0] : InvalidSessionID;
+    if (!sessions.isLoaded(instrument_id))
+        instrument_id = n > 1 ? loaded[1] : reference_id;
+    const auto session_label = [](SessionID id)
     {
-        const fs::path p(sessions[i].session_file_name);
-        return std::to_string(i) + ": " + (p.parent_path().filename() / p.filename()).string();
+        const fs::path p(sessions.at(id).session_file_name);
+        return std::to_string(id) + ": " + (p.parent_path().filename() / p.filename()).string();
     };
-    const auto session_combo = [&](const char* label, int& index)
+    const auto session_combo = [&](const char* label, SessionID& selected)
     {
-        if (ImGui::BeginCombo(label, n > 0 ? session_label(index).c_str() : ""))
+        if (ImGui::BeginCombo(label, n > 0 ? session_label(selected).c_str() : ""))
         {
-            for (int i = 0; i < n; i++)
-                if (ImGui::Selectable(session_label(i).c_str(), i == index))
-                    index = i;
+            for (const SessionID id : loaded)
+                if (ImGui::Selectable(session_label(id).c_str(), id == selected))
+                    selected = id;
             ImGui::EndCombo();
         }
     };
 
     ImGui::Text("frame * instrument(t) = reference(t + time shift) * offset");
-    session_combo("Reference (e.g. lidar)", reference_index);
-    session_combo("Instrument (e.g. camera)", instrument_index);
+    session_combo("Reference (e.g. lidar)", reference_id);
+    session_combo("Instrument (e.g. camera)", instrument_id);
     ImGui::InputDouble("Instrument time shift [s]", &time_shift_s, 0.001, 0.01, "%.4f");
     ImGui::Checkbox("Estimate time shift", &options.estimate_time_shift);
     ImGui::Checkbox("Estimate frame (sessions not registered)", &options.estimate_frame);
     ImGui::Checkbox("Estimate scale of the instrument path", &options.estimate_scale);
 
-    ImGui::BeginDisabled(n < 2 || reference_index == instrument_index);
+    ImGui::BeginDisabled(n < 2 || reference_id == instrument_id);
     if (ImGui::Button("Compute"))
     {
         result = instrument_offset::estimate(
-            instrument_offset::session_trajectory(sessions[reference_index]),
-            instrument_offset::session_trajectory(sessions[instrument_index]),
+            instrument_offset::session_trajectory(sessions.at(reference_id)),
+            instrument_offset::session_trajectory(sessions.at(instrument_id)),
             time_shift_s,
             options);
-        reference_name = session_label(reference_index);
-        instrument_name = session_label(instrument_index);
+        reference_name = session_label(reference_id);
+        instrument_name = session_label(instrument_id);
         status = result.valid ? "" : "No result: the instrument path does not overlap the reference path in time";
         if (result.valid)
         {
@@ -767,9 +769,8 @@ void instrument_offset_gui()
         ImGui::Separator();
 
         nlohmann::json j;
-        j["reference_session"] = sessions.size() > static_cast<size_t>(reference_index) ? sessions[reference_index].session_file_name : "";
-        j["instrument_session"] =
-            sessions.size() > static_cast<size_t>(instrument_index) ? sessions[instrument_index].session_file_name : "";
+        j["reference_session"] = sessions.isLoaded(reference_id) ? sessions.at(reference_id).session_file_name : "";
+        j["instrument_session"] = sessions.isLoaded(instrument_id) ? sessions.at(instrument_id).session_file_name : "";
         j["model"] = "frame * instrument(t) = reference(t + time_shift) * offset, instrument translation scaled by scale";
         j["time_shift_s"] = result.time_shift_s;
         j["scale"] = result.scale;
@@ -829,10 +830,10 @@ void setGizmoFromActiveEdge()
     HDMAPPING_ASSERT(index_active_edge < edges.size(), "requested edge outside edges");
     const Edge& e = edges[index_active_edge];
 
-    HDMAPPING_ASSERT(e.index_session_from < sessions.size(), "requested session from outside session vector");
+    HDMAPPING_ASSERT(sessions.isLoaded(e.session_id_from), "requested session from is not loaded");
     HDMAPPING_ASSERT(
-        e.index_from < sessions[e.index_session_from].point_clouds_container.point_clouds.size(), "scan index outside session");
-    const Eigen::Affine3d m_to = sessions[e.index_session_from].point_clouds_container.point_clouds[e.index_from].m_pose *
+        e.index_from < sessions.at(e.session_id_from).point_clouds_container.point_clouds.size(), "scan index outside session");
+    const Eigen::Affine3d m_to = sessions.at(e.session_id_from).point_clouds_container.point_clouds[e.index_from].m_pose *
         affine_matrix_from_pose_tait_bryan(e.relative_pose_tb);
     Eigen::Map<Eigen::Matrix4f> gizmo(m_gizmo);
     gizmo = m_to.matrix().cast<float>();
@@ -845,10 +846,10 @@ bool canEdgeBeActivated(const int i)
         return false;
     }
     const auto& e = edges[i];
-    return e.is_valid && visible_sessions.contains(e.index_session_from) && visible_sessions.contains(e.index_session_to);
+    return e.is_valid && visible_sessions.contains(e.session_id_from) && visible_sessions.contains(e.session_id_to);
 }
 
-// Makes edge `i` active. The manipulate-edge view draws the scans picked by first/second_session_index and
+// Makes edge `i` active. The manipulate-edge view draws the scans picked by first/second_session_id and
 // index_loop_closure_source/target, so these follow the edge; a gizmo that is on is moved to the new edge,
 // otherwise it would write the previous edge's pose into this one.
 void setActiveEdge(const int i)
@@ -865,23 +866,23 @@ void setActiveEdge(const int i)
 
     const Edge& e = edges[i];
 
-    HDMAPPING_ASSERT(e.index_session_from < (int)sessions.size(), "First session outside");
-    HDMAPPING_ASSERT(e.index_session_to < (int)sessions.size(), "Second session outside");
+    HDMAPPING_ASSERT(sessions.isLoaded(e.session_id_from), "First session not loaded");
+    HDMAPPING_ASSERT(sessions.isLoaded(e.session_id_to), "Second session not loaded");
 
-    HDMAPPING_ASSERT(visible_sessions.contains(e.index_session_from), "Cannot edit edge in hidden session");
-    HDMAPPING_ASSERT(visible_sessions.contains(e.index_session_to), "Cannot edit edge in hidden session");
+    HDMAPPING_ASSERT(visible_sessions.contains(e.session_id_from), "Cannot edit edge in hidden session");
+    HDMAPPING_ASSERT(visible_sessions.contains(e.session_id_to), "Cannot edit edge in hidden session");
 
     index_active_edge = i;
-    first_session_index = e.index_session_from;
-    second_session_index = e.index_session_to;
+    first_session_id = e.session_id_from;
+    second_session_id = e.session_id_to;
     index_loop_closure_source = e.index_from;
     index_loop_closure_target = e.index_to;
 
     HDMAPPING_ASSERT(
-        e.index_from < (int)sessions[e.index_session_from].point_clouds_container.point_clouds.size(),
+        e.index_from < (int)sessions.at(e.session_id_from).point_clouds_container.point_clouds.size(),
         "Edge index_from outside its session's point clouds");
     HDMAPPING_ASSERT(
-        e.index_to < (int)sessions[e.index_session_to].point_clouds_container.point_clouds.size(),
+        e.index_to < (int)sessions.at(e.session_id_to).point_clouds_container.point_clouds.size(),
         "Edge index_to outside its session's point clouds");
 
     if (edge_gizmo)
@@ -895,28 +896,28 @@ void setActiveEdge(const int i)
 // true. Returns false if neither/both sessions are ground truth -- caller handles that case.
 bool ground_truth_icp_source_target(std::vector<Eigen::Vector3d>& source_out, std::vector<Eigen::Vector3d>& target_out)
 {
-    bool is_with_ground_truth = sessions[edges[index_active_edge].index_session_from].is_ground_truth ||
-        sessions[edges[index_active_edge].index_session_to].is_ground_truth;
+    bool is_with_ground_truth = sessions.at(edges[index_active_edge].session_id_from).is_ground_truth ||
+        sessions.at(edges[index_active_edge].session_id_to).is_ground_truth;
 
     if (!is_with_ground_truth)
         return false;
 
-    int index_session_from = -1;
-    int index_session_to = -1;
+    SessionID index_session_from = InvalidSessionID;
+    SessionID index_session_to = InvalidSessionID;
     int index_from = -1;
     int index_to = -1;
 
-    if (sessions[edges[index_active_edge].index_session_from].is_ground_truth)
+    if (sessions.at(edges[index_active_edge].session_id_from).is_ground_truth)
     {
-        index_session_from = edges[index_active_edge].index_session_from;
-        index_session_to = edges[index_active_edge].index_session_to;
+        index_session_from = edges[index_active_edge].session_id_from;
+        index_session_to = edges[index_active_edge].session_id_to;
         index_from = edges[index_active_edge].index_from;
         index_to = edges[index_active_edge].index_to;
     }
     else
     {
-        index_session_from = edges[index_active_edge].index_session_to;
-        index_session_to = edges[index_active_edge].index_session_from;
+        index_session_from = edges[index_active_edge].session_id_to;
+        index_session_to = edges[index_active_edge].session_id_from;
         index_from = edges[index_active_edge].index_to;
         index_to = edges[index_active_edge].index_from;
     }
@@ -928,7 +929,7 @@ bool ground_truth_icp_source_target(std::vector<Eigen::Vector3d>& source_out, st
     double y_max = -1000000000000.0;
     double z_max = -1000000000000.0;
 
-    auto& points_to = sessions[index_session_to].point_clouds_container.point_clouds[index_to];
+    auto& points_to = sessions.at(index_session_to).point_clouds_container.point_clouds[index_to];
 
     for (const auto& p : points_to.points_local)
     {
@@ -947,7 +948,7 @@ bool ground_truth_icp_source_target(std::vector<Eigen::Vector3d>& source_out, st
         if (pg.z() > z_max)
             z_max = pg.z();
     }
-    auto& points_from = sessions[index_session_from].point_clouds_container.point_clouds[index_from];
+    auto& points_from = sessions.at(index_session_from).point_clouds_container.point_clouds[index_from];
     std::vector<Eigen::Vector3d> ground_truth;
     for (const auto& p : points_from.points_local)
     {
@@ -966,7 +967,7 @@ bool ground_truth_icp_source_target(std::vector<Eigen::Vector3d>& source_out, st
     // get swapped above when the *target* (not source) side of the edge is the ground
     // truth session, and source must track that swap too, or it silently ends up
     // aligning the ground-truth scan against a filtered copy of itself.
-    source_out = sessions[index_session_to].point_clouds_container.point_clouds[index_to].points_local;
+    source_out = sessions.at(index_session_to).point_clouds_container.point_clouds[index_to].points_local;
     target_out = std::move(ground_truth);
     return true;
 }
@@ -976,8 +977,8 @@ bool ground_truth_icp_source_target(std::vector<Eigen::Vector3d>& source_out, st
 void icp_active_edge(float search_radius, int number_of_iterations = 30)
 {
     std::cout << "Iterative Closest Point" << std::endl;
-    if (sessions[edges[index_active_edge].index_session_from].is_ground_truth &&
-        sessions[edges[index_active_edge].index_session_to].is_ground_truth)
+    if (sessions.at(edges[index_active_edge].session_id_from).is_ground_truth &&
+        sessions.at(edges[index_active_edge].session_id_to).is_ground_truth)
     {
         std::cout << "Two sessions are ground truth!!! ICP is disabled" << std::endl;
         return;
@@ -991,10 +992,10 @@ void icp_active_edge(float search_radius, int number_of_iterations = 30)
 
     if (!ground_truth_icp_source_target(source, target))
     {
-        source = sessions[edges[index_active_edge].index_session_to]
+        source = sessions.at(edges[index_active_edge].session_id_to)
                      .point_clouds_container.point_clouds[edges[index_active_edge].index_to]
                      .points_local;
-        target = sessions[edges[index_active_edge].index_session_from]
+        target = sessions.at(edges[index_active_edge].session_id_from)
                      .point_clouds_container.point_clouds[edges[index_active_edge].index_from]
                      .points_local;
     }
@@ -1006,12 +1007,12 @@ void icp_active_edge(float search_radius, int number_of_iterations = 30)
 void on_loop_closure_gui_open()
 {
     // Session gizmos are not drawn in this mode and would block the edge gizmo, so drop the selection.
-    if (index_gizmo != -1)
+    if (gizmo_session_id != InvalidSessionID)
     {
-        index_gizmo = -1;
-        old_index_gizmo = -1;
-        for (auto& s : sessions)
-            s.is_gizmo = false;
+        gizmo_session_id = InvalidSessionID;
+        old_gizmo_session_id = InvalidSessionID;
+        for (const SessionID id : sessions.loadedIds())
+            sessions.at(id).is_gizmo = false;
     }
     manipulate_active_edge = false;
 }
@@ -1047,8 +1048,13 @@ void loop_closure_gui()
         ImGui::Checkbox("update_rotation_center", &update_rotation_center);
 
         // visible session
-        const auto& firstSessionRef = sessions[first_session_index];
-        const auto& secondSessionRef = sessions[second_session_index];
+        if (!sessions.isLoaded(first_session_id) || !sessions.isLoaded(second_session_id))
+        {
+            ImGui::End();
+            return;
+        }
+        const auto& firstSessionRef = sessions.at(first_session_id);
+        const auto& secondSessionRef = sessions.at(second_session_id);
         HDMAPPING_ASSERT(!firstSessionRef.point_clouds_container.point_clouds.empty(), "First session should have at least one cloud");
         HDMAPPING_ASSERT(!secondSessionRef.point_clouds_container.point_clouds.empty(), "Second session should have at least one cloud");
 
@@ -1067,7 +1073,10 @@ void loop_closure_gui()
                 applyPointSizeToSessions();
         }
 
-        ImGui::Text("Manualy adding edges from session %d to %d", first_session_index, second_session_index);
+        ImGui::Text(
+            "Manualy adding edges from session %lld to %lld",
+            static_cast<long long>(first_session_id),
+            static_cast<long long>(second_session_id));
         ImGui::Text("Num edge extended:");
 
         ImGui::Text("before: ");
@@ -1108,36 +1117,36 @@ void loop_closure_gui()
                 "##index_loop_closure_source_slider",
                 &index_loop_closure_source,
                 0,
-                static_cast<int>(sessions[first_session_index].point_clouds_container.point_clouds.size() - 1));
+                static_cast<int>(sessions.at(first_session_id).point_clouds_container.point_clouds.size() - 1));
             ImGui::SameLine();
             ImGui::InputInt("index_loop_closure_source", &index_loop_closure_source);
             if (index_loop_closure_source < 0)
                 index_loop_closure_source = 0;
-            if (index_loop_closure_source >= sessions[first_session_index].point_clouds_container.point_clouds.size() - 1)
-                index_loop_closure_source = sessions[first_session_index].point_clouds_container.point_clouds.size() - 1;
+            if (index_loop_closure_source >= sessions.at(first_session_id).point_clouds_container.point_clouds.size() - 1)
+                index_loop_closure_source = sessions.at(first_session_id).point_clouds_container.point_clouds.size() - 1;
             ImGui::SliderInt(
                 "##index_loop_closure_target_slider",
                 &index_loop_closure_target,
                 0,
-                static_cast<int>(sessions[second_session_index].point_clouds_container.point_clouds.size() - 1));
+                static_cast<int>(sessions.at(second_session_id).point_clouds_container.point_clouds.size() - 1));
             ImGui::SameLine();
             ImGui::InputInt("index_loop_closure_target", &index_loop_closure_target);
             if (index_loop_closure_target < 0)
                 index_loop_closure_target = 0;
-            if (index_loop_closure_target >= sessions[second_session_index].point_clouds_container.point_clouds.size() - 1)
-                index_loop_closure_target = sessions[second_session_index].point_clouds_container.point_clouds.size() - 1;
+            if (index_loop_closure_target >= sessions.at(second_session_id).point_clouds_container.point_clouds.size() - 1)
+                index_loop_closure_target = sessions.at(second_session_id).point_clouds_container.point_clouds.size() - 1;
         }
         if (ImGui::Button("Add edge"))
         {
             Edge edge;
             edge.index_from = index_loop_closure_source;
             edge.index_to = index_loop_closure_target;
-            edge.index_session_from = first_session_index;
-            edge.index_session_to = second_session_index;
+            edge.session_id_from = first_session_id;
+            edge.session_id_to = second_session_id;
 
             edge.relative_pose_tb = pose_tait_bryan_from_affine_matrix(
-                sessions[first_session_index].point_clouds_container.point_clouds[index_loop_closure_source].m_pose.inverse() *
-                sessions[second_session_index].point_clouds_container.point_clouds[index_loop_closure_target].m_pose);
+                sessions.at(first_session_id).point_clouds_container.point_clouds[index_loop_closure_source].m_pose.inverse() *
+                sessions.at(second_session_id).point_clouds_container.point_clouds[index_loop_closure_target].m_pose);
 
             edge.relative_pose_tb_weights.px = 1000000.0;
             edge.relative_pose_tb_weights.py = 1000000.0;
@@ -1156,8 +1165,8 @@ void loop_closure_gui()
 
         // Switching edges is blocked while a session gizmo is on, as for the index_active_edge input below.
         bool is_session_gizmo = false;
-        for (const auto& s : sessions)
-            is_session_gizmo |= s.is_gizmo;
+        for (const SessionID id : sessions.loadedIds())
+            is_session_gizmo |= sessions.at(id).is_gizmo;
 
         ImGui::BeginDisabled(is_session_gizmo);
         int delete_edge_index = -1;
@@ -1174,12 +1183,12 @@ void loop_closure_gui()
             const auto& e = edges[i];
             // session:scan -> session:scan
             ImGui::Text(
-                "%s edge %d: %d:%d -> %d:%d%s",
+                "%s edge %d: %lld:%d -> %lld:%d%s",
                 (manipulate_active_edge && i == index_active_edge) ? ">" : " ",
                 i,
-                e.index_session_from,
+                static_cast<long long>(e.session_id_from),
                 e.index_from,
-                e.index_session_to,
+                static_cast<long long>(e.session_id_to),
                 e.index_to,
                 e.is_valid ? "" : " (session removed)");
             ImGui::SameLine();
@@ -1239,9 +1248,9 @@ void loop_closure_gui()
                 {
                     bool is_gizmo = false;
 
-                    for (const auto& s : sessions)
+                    for (const SessionID id : sessions.loadedIds())
                     {
-                        if (s.is_gizmo)
+                        if (sessions.at(id).is_gizmo)
                             is_gizmo = true;
                     }
 
@@ -1265,9 +1274,9 @@ void loop_closure_gui()
                     }
                 }
 
-                std::string txt = "index_session_from: " + std::to_string(edges[index_active_edge].index_session_from);
+                std::string txt = "session_id_from: " + std::to_string(edges[index_active_edge].session_id_from);
                 ImGui::Text(txt.c_str());
-                txt = "index_session_to: " + std::to_string(edges[index_active_edge].index_session_to);
+                txt = "session_id_to: " + std::to_string(edges[index_active_edge].session_id_to);
                 ImGui::Text(txt.c_str());
                 txt = "index_from: " + std::to_string(edges[index_active_edge].index_from);
                 ImGui::Text(txt.c_str());
@@ -1284,8 +1293,8 @@ void loop_closure_gui()
                     if (ImGui::Button("ICP"))
                     {
                         std::cout << "Iterative Closest Point" << std::endl;
-                        if (sessions[edges[index_active_edge].index_session_from].is_ground_truth &&
-                            sessions[edges[index_active_edge].index_session_to].is_ground_truth)
+                        if (sessions.at(edges[index_active_edge].session_id_from).is_ground_truth &&
+                            sessions.at(edges[index_active_edge].session_id_to).is_ground_truth)
                         {
                             std::cout << "Two sessions are ground truth!!! ICP is disabled" << std::endl;
                         }
@@ -1316,18 +1325,18 @@ void loop_closure_gui()
                                     int index_src = e.index_to + i;
                                     if (index_src >= 0 &&
                                         index_src <
-                                            sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds.size())
+                                            sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.size())
                                     {
-                                        Eigen::Affine3d m_src = sessions[edges[index_active_edge].index_session_to]
+                                        Eigen::Affine3d m_src = sessions.at(edges[index_active_edge].session_id_to)
                                                                     .point_clouds_container.point_clouds.at(index_src)
                                                                     .m_pose;
-                                        for (int k = 0; k < sessions[edges[index_active_edge].index_session_to]
+                                        for (int k = 0; k < sessions.at(edges[index_active_edge].session_id_to)
                                                                 .point_clouds_container.point_clouds[index_src]
                                                                 .points_local.size();
                                              k++)
                                         {
                                             Eigen::Vector3d p_g = m_src *
-                                                sessions[edges[index_active_edge].index_session_to]
+                                                sessions.at(edges[index_active_edge].session_id_to)
                                                     .point_clouds_container.point_clouds[index_src]
                                                     .points_local[k];
                                             source.push_back(p_g);
@@ -1341,19 +1350,19 @@ void loop_closure_gui()
                                 {
                                     int index_trg = e.index_from + i;
                                     if (index_trg >= 0 &&
-                                        index_trg < sessions[edges[index_active_edge].index_session_from]
+                                        index_trg < sessions.at(edges[index_active_edge].session_id_from)
                                                         .point_clouds_container.point_clouds.size())
                                     {
-                                        Eigen::Affine3d m_trg = sessions[edges[index_active_edge].index_session_from]
+                                        Eigen::Affine3d m_trg = sessions.at(edges[index_active_edge].session_id_from)
                                                                     .point_clouds_container.point_clouds.at(index_trg)
                                                                     .m_pose;
-                                        for (int k = 0; k < sessions[edges[index_active_edge].index_session_from]
+                                        for (int k = 0; k < sessions.at(edges[index_active_edge].session_id_from)
                                                                 .point_clouds_container.point_clouds[index_trg]
                                                                 .points_local.size();
                                              k++)
                                         {
                                             Eigen::Vector3d p_g = m_trg *
-                                                sessions[edges[index_active_edge].index_session_from]
+                                                sessions.at(edges[index_active_edge].session_id_from)
                                                     .point_clouds_container.point_clouds[index_trg]
                                                     .points_local[k];
                                             target.push_back(p_g);
@@ -1362,7 +1371,7 @@ void loop_closure_gui()
                                     }
                                 }
 
-                                Eigen::Affine3d m_src_inv = sessions[edges[index_active_edge].index_session_to]
+                                Eigen::Affine3d m_src_inv = sessions.at(edges[index_active_edge].session_id_to)
                                                                 .point_clouds_container.point_clouds[e.index_to]
                                                                 .m_pose.inverse();
 
@@ -1371,7 +1380,7 @@ void loop_closure_gui()
                                     p = m_src_inv * p;
                                 }
 
-                                Eigen::Affine3d m_trg_inv = sessions[edges[index_active_edge].index_session_from]
+                                Eigen::Affine3d m_trg_inv = sessions.at(edges[index_active_edge].session_id_from)
                                                                 .point_clouds_container.point_clouds[e.index_from]
                                                                 .m_pose.inverse();
 
@@ -1414,7 +1423,7 @@ void loop_closure_gui()
 
                         if (output_file_name.size() > 0)
                         {
-                            std::vector<Eigen::Vector3d> source = sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds[edges[index_active_edge].index_to].points_local;
+                            std::vector<Eigen::Vector3d> source = sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds[edges[index_active_edge].index_to].points_local;
                             std::vector<Eigen::Vector3d> pointcloud;
                             std::vector<unsigned short> intensity;
                             std::vector<double> timestamps;
@@ -1437,8 +1446,8 @@ void loop_closure_gui()
                         PairWiseICP icp;
                         auto m_pose = affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
 
-                        std::vector<Eigen::Vector3d> source = sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds[edges[index_active_edge].index_to].points_local;
-                        std::vector<Eigen::Vector3d> target = sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds[edges[index_active_edge].index_from].points_local;
+                        std::vector<Eigen::Vector3d> source = sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds[edges[index_active_edge].index_to].points_local;
+                        std::vector<Eigen::Vector3d> target = sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds[edges[index_active_edge].index_from].points_local;
 
                         if (icp.compute(source, target, sr, number_of_iterations, m_pose))
                         {
@@ -1556,11 +1565,11 @@ void save_trajectories_to_laz(
 // "Save all marked trajectories" above.
 void export_intersection_all_sessions(bool xz_intersection, bool yz_intersection, bool xy_intersection, const std::string& suffix)
 {
-    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+    for (const SessionID id : sessions.ids())
     {
-        const auto& session_path = project_settings.session_file_names[i];
+        const auto& session_path = sessions.at(id).session_file_name;
 
-        if (i >= sessions.size())
+        if (!sessions.isLoaded(id))
         {
             std::cerr << "No loaded session for: " << session_path << std::endl;
             continue;
@@ -1571,7 +1580,7 @@ void export_intersection_all_sessions(bool xz_intersection, bool yz_intersection
         std::string laz_path = (dir / (folder_name + suffix)).string();
 
         std::cout << "Saving intersection to LAZ: " << laz_path << std::endl;
-        save_intersection(sessions[i], laz_path, xz_intersection, yz_intersection, xy_intersection, gui_intersection_width);
+        save_intersection(sessions.at(id), laz_path, xz_intersection, yz_intersection, xy_intersection, gui_intersection_width);
     }
 
     std::cout << "Finished saving all intersections to .laz files." << std::endl;
@@ -1719,70 +1728,14 @@ void save_trajectories(
     }
 }
 
-bool save_project_settings(const std::string& file_name, const ProjectSettings& _project_settings)
-{
-    std::cout << "saving file: '" << file_name << "'" << std::endl;
-
-    nlohmann::json jj;
-
-    nlohmann::json jsession_file_names;
-    for (const auto& pc : _project_settings.session_file_names)
-    {
-        nlohmann::json jfn{ { "session_file_name", toSessionPath(pc, file_name) } };
-        jsession_file_names.push_back(jfn);
-    }
-    jj["session_file_names"] = jsession_file_names;
-
-    nlohmann::json jloop_closure_edges;
-    for (const auto& edge : edges)
-    {
-        if (!edge.is_valid)
-            continue;
-        nlohmann::json jloop_closure_edge{
-            { "px", edge.relative_pose_tb.px },
-            { "py", edge.relative_pose_tb.py },
-            { "pz", edge.relative_pose_tb.pz },
-            { "om", edge.relative_pose_tb.om },
-            { "fi", edge.relative_pose_tb.fi },
-            { "ka", edge.relative_pose_tb.ka },
-            { "w_px", edge.relative_pose_tb_weights.px },
-            { "w_py", edge.relative_pose_tb_weights.py },
-            { "w_pz", edge.relative_pose_tb_weights.pz },
-            { "w_om", edge.relative_pose_tb_weights.om },
-            { "w_fi", edge.relative_pose_tb_weights.fi },
-            { "w_ka", edge.relative_pose_tb_weights.ka },
-            { "index_from", edge.index_from },
-            { "index_to", edge.index_to },
-            { "is_fixed_px", edge.is_fixed_px },
-            { "is_fixed_py", edge.is_fixed_py },
-            { "is_fixed_pz", edge.is_fixed_pz },
-            { "is_fixed_om", edge.is_fixed_om },
-            { "is_fixed_fi", edge.is_fixed_fi },
-            { "is_fixed_ka", edge.is_fixed_ka },
-            { "index_session_from", edge.index_session_from },
-            { "index_session_to", edge.index_session_to },
-        };
-        jloop_closure_edges.push_back(jloop_closure_edge);
-    }
-    jj["loop_closure_edges"] = jloop_closure_edges;
-    jj["build_info"] = buildInfoJson();
-
-    std::ofstream fs(file_name);
-    if (!fs.good())
-        return false;
-    fs << jj.dump(2);
-    fs.close();
-
-    return true;
-}
-
 void update_timestamp_offset()
 {
     std::cout << "update_timestamp" << std::endl;
     time_stamp_offset = std::numeric_limits<double>::max();
 
-    for (const auto& s : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
+        const Session& s = sessions.at(id);
         if (!s.point_clouds_container.point_clouds.empty() && !s.point_clouds_container.point_clouds[0].local_trajectory.empty())
         {
             double ts = s.point_clouds_container.point_clouds[0].local_trajectory[0].timestamps.first;
@@ -1794,31 +1747,32 @@ void update_timestamp_offset()
     std::cout << "new time_stamp_offset = " << time_stamp_offset << std::endl;
 }
 
-bool revert(std::vector<Session>& sessions)
+bool revert(SessionStore& sessions)
 {
-    for (auto& session : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
-        for (auto& pc : session.point_clouds_container.point_clouds)
+        for (auto& pc : sessions.at(id).point_clouds_container.point_clouds)
             pc.m_pose = pc.m_pose_temp;
     }
     return true;
 }
 
-bool revert_to_initial(std::vector<Session>& sessions)
+bool revert_to_initial(SessionStore& sessions)
 {
-    for (auto& session : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
-        for (auto& pc : session.point_clouds_container.point_clouds)
+        for (auto& pc : sessions.at(id).point_clouds_container.point_clouds)
             pc.m_pose = pc.m_initial_pose;
     }
     return true;
 }
 
-bool save_results(std::vector<Session>& sessions)
+bool save_results(SessionStore& sessions)
 {
     std::string failed;
-    for (auto& session : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
+        Session& session = sessions.at(id);
         if (!session.is_ground_truth)
         {
             // Sessions loaded from a single point cloud live in memory only and have no poses file
@@ -1901,69 +1855,27 @@ Eigen::Vector3d GLWidgetGetOGLPos(int x, int y, const ObservationPicking& observ
     return pos;
 }
 
-bool loadProject(const std::string& file_name, ProjectSettings& _project_settings)
+bool loadProject(const std::string& file_name)
 {
-    std::cout << "Opening project file: '" << file_name << "'\n";
-
-    try
-    {
-        std::ifstream fs(file_name);
-        if (!fs.good())
-            return false;
-        nlohmann::json data = nlohmann::json::parse(fs);
-        fs.close();
-
-        _project_settings.row_ids.clear();
-        _project_settings.session_file_names.clear();
-        adding_to_loaded_sessions = false;
-
-        std::cout << "Contained sessions:\n";
-
-        for (const auto& fn_json : data["session_file_names"])
-        {
-            const std::string fn = resolveProjectPath(fn_json["session_file_name"].get<std::string>(), file_name);
-            _project_settings.session_file_names.push_back(fn);
-            std::cout << "'" << fn << "'";
-            if (!fs::exists(fn))
-                std::cout << "  (WARNING: session file does not exist! Please manually adapt path)";
-            std::cout << "\n";
-        }
-
-        edges.clear();
-        for (const auto& edge_json : data["loop_closure_edges"])
-        {
-            Edge edge;
-            edge.index_from = edge_json["index_from"];
-            edge.index_to = edge_json["index_to"];
-            edge.is_fixed_fi = edge_json["is_fixed_fi"];
-            edge.is_fixed_ka = edge_json["is_fixed_ka"];
-            edge.is_fixed_om = edge_json["is_fixed_om"];
-            edge.is_fixed_px = edge_json["is_fixed_px"];
-            edge.is_fixed_py = edge_json["is_fixed_py"];
-            edge.is_fixed_pz = edge_json["is_fixed_pz"];
-            edge.relative_pose_tb.fi = edge_json["fi"];
-            edge.relative_pose_tb.ka = edge_json["ka"];
-            edge.relative_pose_tb.om = edge_json["om"];
-            edge.relative_pose_tb.px = edge_json["px"];
-            edge.relative_pose_tb.py = edge_json["py"];
-            edge.relative_pose_tb.pz = edge_json["pz"];
-            edge.relative_pose_tb_weights.fi = edge_json["w_fi"];
-            edge.relative_pose_tb_weights.ka = edge_json["w_ka"];
-            edge.relative_pose_tb_weights.om = edge_json["w_om"];
-            edge.relative_pose_tb_weights.px = edge_json["w_px"];
-            edge.relative_pose_tb_weights.py = edge_json["w_py"];
-            edge.relative_pose_tb_weights.pz = edge_json["w_pz"];
-            edge.index_session_from = edge_json["index_session_from"];
-            edge.index_session_to = edge_json["index_session_to"];
-            edges.push_back(edge);
-        }
-
-        std::cout << "Found " << edges.size() << "edges\nOpening done\n";
-    } catch (std::exception& e)
-    {
-        std::cout << "can't load project settings: " << e.what() << std::endl;
+    if (!loadProjectFile(file_name, sessions, edges))
         return false;
-    }
+
+    // The selection and edge editing state named sessions of the previous project.
+    first_session_id = InvalidSessionID;
+    second_session_id = InvalidSessionID;
+    gt_session_id = InvalidSessionID;
+    old_gt_session_id = InvalidSessionID;
+    gizmo_session_id = InvalidSessionID;
+    old_gizmo_session_id = InvalidSessionID;
+    visible_sessions.clear();
+    number_visible_sessions = 0;
+    is_loop_closure_gui = false;
+    manipulate_active_edge = false;
+    edge_gizmo = false;
+    index_active_edge = -1;
+    edge_list_scrolled_to = -1;
+    session_drag_preview_poses.clear();
+    invalidateSessionRenderers();
 
     project_file_name = file_name;
     std::string newTitle = winTitle + " - " + truncPath(file_name);
@@ -1982,13 +1894,13 @@ void openProject()
 
     if (input_file_name.size() > 0)
     {
-        loadProject(fs::path(input_file_name).string(), project_settings);
+        loadProject(fs::path(input_file_name).string());
     }
 }
 
 void saveProjectTo(const std::string& output_file_name)
 {
-    if (save_project_settings(fs::path(output_file_name).string(), project_settings))
+    if (saveProjectFile(fs::path(output_file_name).string(), sessions, edges))
     {
         project_file_name = output_file_name;
         std::string newTitle = winTitle + " - " + truncPath(output_file_name);
@@ -2026,32 +1938,41 @@ void addSession()
         for (const auto& input_file_name : input_file_names)
         {
             std::cout << "Adding session file: '" << input_file_name << "'" << std::endl;
-            project_settings.session_file_names.push_back(input_file_name);
+            sessions.add(input_file_name);
         }
 
-        if (loaded_sessions)
-            adding_to_loaded_sessions = true;
         loaded_sessions = false;
         time_stamp_offset = 0.0;
     }
 }
 
-void appendSession(const std::string& ps);
+void appendSession(SessionID id);
 void finishLoadingSessions();
 void loadSessions();
 
-// Adds a session file to the project unless it is already there; returns whether it was added.
-bool addSessionFile(const std::string& path)
+//! True if a session of the project has this file name.
+bool hasSessionFile(const std::string& path)
 {
-    const auto& names = project_settings.session_file_names;
-    if (std::find(names.begin(), names.end(), path) != names.end())
+    const auto& ids = sessions.ids();
+    return std::any_of(
+        ids.begin(),
+        ids.end(),
+        [&](SessionID id)
+        {
+            return sessions.at(id).session_file_name == path;
+        });
+}
+
+// Adds a session file to the project unless it is already there; returns its ID, or InvalidSessionID if not added.
+SessionID addSessionFile(const std::string& path)
+{
+    if (hasSessionFile(path))
     {
         std::cout << "Session file already in project: '" << path << "'" << std::endl;
-        return false;
+        return InvalidSessionID;
     }
     std::cout << "Adding session file: '" << path << "'" << std::endl;
-    project_settings.session_file_names.push_back(path);
-    return true;
+    return sessions.add(path);
 }
 
 // Next file dialog opens in the folder of a file loaded without one (drag & drop, command line).
@@ -2082,12 +2003,12 @@ void loadDroppedFiles()
         if (ext_of(path) == ".mjp")
         {
             setLocationHintFromFile(path);
-            loadProject(path.string(), project_settings);
+            loadProject(path.string());
             return;
         }
     }
 
-    std::vector<std::string> added;
+    std::vector<SessionID> added;
     for (const auto& path : paths)
     {
         const std::string ext = ext_of(path);
@@ -2096,8 +2017,9 @@ void loadDroppedFiles()
             std::cout << "Ignoring dropped file: '" << path.string() << "'" << std::endl;
             continue;
         }
-        if (addSessionFile(path.string()))
-            added.push_back(path.string());
+        const SessionID id = addSessionFile(path.string());
+        if (id != InvalidSessionID)
+            added.push_back(id);
     }
 
     if (added.empty())
@@ -2109,12 +2031,12 @@ void loadDroppedFiles()
             pfd::icon::warning);
         return;
     }
-    setLocationHintFromFile(added.back());
+    setLocationHintFromFile(sessions.at(added.back()).session_file_name);
 
     if (loaded_sessions)
     {
-        for (const auto& ps : added)
-            appendSession(ps);
+        for (const SessionID id : added)
+            appendSession(id);
         finishLoadingSessions();
     }
     else
@@ -2124,11 +2046,14 @@ void loadDroppedFiles()
     }
 }
 
-void appendSession(const std::string& ps)
+//! Loads the point clouds of session `id`.
+void appendSession(SessionID id)
 {
     {
+        const std::string ps = sessions.at(id).session_file_name;
         Session session;
         session.load(fs::path(ps).string(), is_decimate, bucket_x, bucket_y, bucket_z, calculate_offset);
+        session.session_file_name = ps;
 
         // making sure irelevant session specific settings that could affect rendering are off
         session.point_clouds_container.xz_intersection = false;
@@ -2147,54 +2072,31 @@ void appendSession(const std::string& ps)
         for (auto& pc : session.point_clouds_container.point_clouds)
             pc.point_size = point_size;
 
-        sessions.push_back(std::move(session));
-        if (sessions.back().is_ground_truth)
-            index_gt = sessions.size() - 1;
+        const bool is_ground_truth = session.is_ground_truth;
+        sessions.at(id) = std::move(session);
+        sessions.setLoaded(id, true);
+        if (is_ground_truth)
+            gt_session_id = id;
     }
 }
 
 // Reorders (ground truth first), recolors and re-uploads the loaded sessions.
 void finishLoadingSessions()
 {
-    // reorder: ground truth sessions first. The order is decided before any session is moved, and each session is
-    // moved, not copied, so the points of all sessions are not held twice.
-    std::vector<size_t> order;
-    for (size_t i = 0; i < sessions.size(); i++)
-        if (sessions[i].is_ground_truth)
-            order.push_back(i);
-    for (size_t i = 0; i < sessions.size(); i++)
-        if (!sessions[i].is_ground_truth)
-            order.push_back(i);
-
-    std::vector<Session> sessions_reorder;
-    sessions_reorder.reserve(sessions.size());
-    std::vector<std::string> session_file_names_reordered;
-    project_settings.ensureRowIds();
-    std::vector<int> row_ids;
-    std::map<int, int> map_reorder;
-    for (size_t new_index = 0; new_index < order.size(); new_index++)
-    {
-        sessions_reorder.push_back(std::move(sessions[order[new_index]]));
-        session_file_names_reordered.push_back(project_settings.session_file_names[order[new_index]]);
-        row_ids.push_back(project_settings.row_ids[order[new_index]]);
-        map_reorder[static_cast<int>(order[new_index])] = static_cast<int>(new_index);
-    }
-    sessions = std::move(sessions_reorder);
-    project_settings.session_file_names = session_file_names_reordered;
-    project_settings.row_ids = std::move(row_ids);
-    gizmo_pivot.reset(); // holds a session index
-
-    for (auto& e : edges)
-    {
-        if (!e.is_valid)
-            continue;
-        e.index_session_from = map_reorder[e.index_session_from];
-        e.index_session_to = map_reorder[e.index_session_to];
-    }
+    // reorder: ground truth sessions first
+    std::vector<SessionID> order;
+    for (const SessionID id : sessions.ids())
+        if (sessions.at(id).is_ground_truth)
+            order.push_back(id);
+    for (const SessionID id : sessions.ids())
+        if (!sessions.at(id).is_ground_truth)
+            order.push_back(id);
+    sessions.setOrder(order);
 
     std::cout << "sessions reordered, ground truth should be in front" << std::endl;
-    for (const auto& s : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
+        const Session& s = sessions.at(id);
         std::cout << "session: '" << s.session_file_name << "' ground truth [" << int(s.is_ground_truth) << "]" << std::endl;
     }
 
@@ -2203,8 +2105,9 @@ void finishLoadingSessions()
 
     // update time_stamp_offset
     std::cout << "update time_stamp_offset" << std::endl;
-    for (const auto& s : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
+        const Session& s = sessions.at(id);
         if (s.point_clouds_container.point_clouds.size() > 0)
         {
             if (s.point_clouds_container.point_clouds[0].local_trajectory.size() > 0)
@@ -2220,130 +2123,91 @@ void finishLoadingSessions()
 
 void loadSessions()
 {
-    sessions.clear();
     session_drag_preview_poses.clear();
-    for (const auto& ps : project_settings.session_file_names)
-        appendSession(ps);
+    for (const SessionID id : sessions.ids())
+        appendSession(id);
     loaded_sessions = true;
-    adding_to_loaded_sessions = false;
 
     finishLoadingSessions();
 }
 
-//! Removes the sessions marked in `marked` (indexed like project_settings.session_file_names). Edges to a
-//! removed session are marked invalid and the others renumbered; state holding a session or edge index is reset.
-void removeSessions(const std::vector<bool>& marked)
+//! Removes the sessions in `marked`. Edges to a removed session are marked invalid; edge editing is closed.
+void removeSessions(const std::set<SessionID>& marked)
 {
-    HDMAPPING_ASSERT(marked.size() == project_settings.session_file_names.size());
-
-    std::vector<int> new_index(marked.size(), -1);
-    int next_index = 0;
-    for (size_t i = 0; i < marked.size(); i++)
-        if (!marked[i])
-            new_index[i] = next_index++;
-
-    for (size_t i = marked.size(); i > 0; --i)
+    for (const SessionID id : marked)
     {
-        const size_t idx = i - 1;
-        if (!marked[idx])
+        if (!sessions.contains(id))
             continue;
-
-        std::cout << "Removing session: " << project_settings.session_file_names[idx] << std::endl;
-        project_settings.session_file_names.erase(project_settings.session_file_names.begin() + idx);
-        if (idx < project_settings.row_ids.size())
-            project_settings.row_ids.erase(project_settings.row_ids.begin() + idx);
-        if (idx < sessions.size())
-            sessions.erase(sessions.begin() + idx);
+        std::cout << "Removing session: " << sessions.at(id).session_file_name << std::endl;
+        sessions.remove(id);
     }
 
     // Removing the last pending addition restores the current project without reloading unsaved poses.
-    if (adding_to_loaded_sessions && sessions.size() == project_settings.session_file_names.size())
-    {
-        loaded_sessions = !sessions.empty();
-        adding_to_loaded_sessions = false;
-    }
+    if (!loaded_sessions && sessions.allLoaded())
+        loaded_sessions = true;
 
     for (auto& e : edges)
     {
         if (!e.is_valid)
             continue;
-        HDMAPPING_ASSERT(e.index_session_from < (int)new_index.size() && e.index_session_to < (int)new_index.size());
-        e.index_session_from = new_index[e.index_session_from];
-        e.index_session_to = new_index[e.index_session_to];
-        e.is_valid = e.index_session_from >= 0 && e.index_session_to >= 0;
+        e.is_valid = sessions.contains(e.session_id_from) && sessions.contains(e.session_id_to);
     }
 
-    // Edge editing holds edge and session indices; leave it rather than renumber them.
-    is_loop_closure_gui = false;
-    manipulate_active_edge = false;
-    edge_gizmo = false;
-    index_active_edge = -1;
-    edge_list_scrolled_to = -1;
-
-    // The ground truth and gizmo flags moved with their sessions; take the indices from them.
-    index_gt = -1;
-    index_gizmo = -1;
-    for (size_t i = 0; i < sessions.size(); i++)
+    // IDs of the remaining sessions stay valid; only state that names a removed session is dropped.
+    if (index_active_edge >= 0 && (index_active_edge >= (int)edges.size() || !edges[index_active_edge].is_valid))
     {
-        if (sessions[i].is_ground_truth)
-            index_gt = static_cast<int>(i);
-        if (sessions[i].is_gizmo)
-            index_gizmo = static_cast<int>(i);
+        manipulate_active_edge = false;
+        edge_gizmo = false;
+        index_active_edge = -1;
     }
-    old_index_gt = index_gt;
-    old_index_gizmo = index_gizmo;
+    if (!sessions.contains(first_session_id) || !sessions.contains(second_session_id))
+        is_loop_closure_gui = false;
 
-    session_drag_preview_poses.clear();
-    gizmo_pivot.reset();
-    invalidateSessionRenderers();
+    if (!sessions.contains(gt_session_id))
+        gt_session_id = InvalidSessionID;
+    if (!sessions.contains(gizmo_session_id))
+        gizmo_session_id = InvalidSessionID;
+    old_gt_session_id = gt_session_id;
+    old_gizmo_session_id = gizmo_session_id;
+
+    for (const SessionID id : marked)
+        session_drag_preview_poses.erase(id);
 }
 
-void generate_loop_closures(const std::vector<Session>& sessions, std::vector<Edge>& edges)
+void generate_loop_closures(const SessionStore& sessions, std::vector<Edge>& edges)
 {
     edges.clear();
-    // Implementation for generating loop closures
 
-    // bool found_edge = false;
-
-    for (int i1 = 0; i1 < sessions.size(); i1++)
+    const std::vector<SessionID> ids = sessions.loadedIds();
+    for (size_t i1 = 0; i1 < ids.size(); i1++)
     {
-        for (int j1 = 0; j1 < sessions[i1].point_clouds_container.point_clouds.size(); j1++)
+        const auto& point_clouds_1 = sessions.at(ids[i1]).point_clouds_container.point_clouds;
+        for (int j1 = 0; j1 < point_clouds_1.size(); j1++)
         {
-            Eigen::Affine3d pose_i = sessions[i1].point_clouds_container.point_clouds[j1].m_pose;
+            Eigen::Affine3d pose_i = point_clouds_1[j1].m_pose;
 
-            for (int i2 = i1 + 1; i2 < sessions.size(); i2++)
+            for (size_t i2 = i1 + 1; i2 < ids.size(); i2++)
             {
-                for (int j2 = 0; j2 < sessions[i2].point_clouds_container.point_clouds.size(); j2++)
+                const auto& point_clouds_2 = sessions.at(ids[i2]).point_clouds_container.point_clouds;
+                for (int j2 = 0; j2 < point_clouds_2.size(); j2++)
                 {
-                    Eigen::Affine3d pose_j = sessions[i2].point_clouds_container.point_clouds[j2].m_pose;
+                    Eigen::Affine3d pose_j = point_clouds_2[j2].m_pose;
 
                     if ((pose_i.translation() - pose_j.translation()).norm() < 10.0) // Example threshold for proximity
                     {
-                        // found_edge = true;
-                        //  Create a loop closure edge between pose_i and pose_j
-                        /*Edge edge;
-                        edge.index_session_from = i1;
-                        edge.index_from = j1;
-                        edge.index_session_to = i2;
-                        edge.index_to = j2;
-
-                            // Initialize other edge parameters as needed
-                            edges.push_back(edge);*/
-
                         Edge edge;
 
-                        edge.index_session_from = i1;
-                        edge.index_session_to = i2;
+                        edge.session_id_from = ids[i1];
+                        edge.session_id_to = ids[i2];
 
                         edge.index_from = j1;
                         edge.index_to = j2;
 
-                        std::cout << "Found loop closure edge between session " << i1 << " (pose " << j1 << ") and session " << i2
+                        std::cout << "Found loop closure edge between session " << ids[i1] << " (pose " << j1 << ") and session " << ids[i2]
                                   << " (pose " << j2 << ")" << std::endl;
 
                         edge.relative_pose_tb = pose_tait_bryan_from_affine_matrix(
-                            sessions[edge.index_session_from].point_clouds_container.point_clouds[edge.index_from].m_pose.inverse() *
-                            sessions[edge.index_session_to].point_clouds_container.point_clouds[edge.index_to].m_pose);
+                            point_clouds_1[edge.index_from].m_pose.inverse() * point_clouds_2[edge.index_to].m_pose);
 
                         edge.relative_pose_tb_weights.px = 1.0;
                         edge.relative_pose_tb_weights.py = 1.0;
@@ -2353,17 +2217,14 @@ void generate_loop_closures(const std::vector<Session>& sessions, std::vector<Ed
                         edge.relative_pose_tb_weights.ka = 1.0;
 
                         edges.push_back(edge);
-
-                        // j1 += 20;
-                        // j2 += 20;
                     }
                 }
-            } // for(int i2 = i1 + 1; i2 < sessions.size(); i2++)
-        } // for(int j1 = 0; j1 < sessions[i1].point_clouds_container.point_clouds.size(); j1++)
-    } // for(int i1 = 0; i1 < sessions.size(); i1++)
+            }
+        }
+    }
 }
 
-void icp_all_edges(std::vector<Session>& sessions, std::vector<Edge>& edges, float sr)
+void icp_all_edges(SessionStore& sessions, std::vector<Edge>& edges, float sr)
 {
     std::cout << "icp_all_edges" << std::endl;
 
@@ -2382,16 +2243,16 @@ void icp_all_edges(std::vector<Session>& sessions, std::vector<Edge>& edges, flo
         {
             int index_src = e.index_to + i;
             if (index_src >= 0 &&
-                index_src < sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds.size())
+                index_src < sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.size())
             {
                 Eigen::Affine3d m_src =
-                    sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds.at(index_src).m_pose;
+                    sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.at(index_src).m_pose;
                 for (int k = 0; k <
-                     sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds[index_src].points_local.size();
+                     sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds[index_src].points_local.size();
                      k++)
                 {
                     Eigen::Vector3d p_g = m_src *
-                        sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds[index_src].points_local[k];
+                        sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds[index_src].points_local[k];
                     source.push_back(p_g);
                 }
                 // point_clouds_container.point_clouds.at(index_src).render(m_src, 1);
@@ -2403,17 +2264,17 @@ void icp_all_edges(std::vector<Session>& sessions, std::vector<Edge>& edges, flo
         {
             int index_trg = e.index_from + i;
             if (index_trg >= 0 &&
-                index_trg < sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds.size())
+                index_trg < sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.size())
             {
                 Eigen::Affine3d m_trg =
-                    sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds.at(index_trg).m_pose;
-                for (int k = 0; k < sessions[edges[index_active_edge].index_session_from]
+                    sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_trg).m_pose;
+                for (int k = 0; k < sessions.at(edges[index_active_edge].session_id_from)
                                         .point_clouds_container.point_clouds[index_trg]
                                         .points_local.size();
                      k++)
                 {
                     Eigen::Vector3d p_g = m_trg *
-                        sessions[edges[index_active_edge].index_session_from]
+                        sessions.at(edges[index_active_edge].session_id_from)
                             .point_clouds_container.point_clouds[index_trg]
                             .points_local[k];
                     target.push_back(p_g);
@@ -2423,7 +2284,7 @@ void icp_all_edges(std::vector<Session>& sessions, std::vector<Edge>& edges, flo
         }
 
         Eigen::Affine3d m_src_inv =
-            sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds[e.index_to].m_pose.inverse();
+            sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds[e.index_to].m_pose.inverse();
 
         for (auto& p : source)
         {
@@ -2431,7 +2292,7 @@ void icp_all_edges(std::vector<Session>& sessions, std::vector<Edge>& edges, flo
         }
 
         Eigen::Affine3d m_trg_inv =
-            sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds[e.index_from].m_pose.inverse();
+            sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds[e.index_from].m_pose.inverse();
 
         for (auto& p : target)
         {
@@ -2527,25 +2388,27 @@ void settings_gui()
         ImGui::SameLine();
         if (ImGui::Button("Set to origin"))
         {
+            const std::vector<SessionID> loaded = sessions.loadedIds();
             bool is_first_gt = false;
 
-            if (sessions.size() > 0)
+            if (!loaded.empty())
             {
-                if (sessions[0].is_ground_truth)
+                if (sessions.at(loaded[0]).is_ground_truth)
                     is_first_gt = true;
             }
 
             Eigen::Affine3d m_gt = Eigen::Affine3d::Identity();
-            if (sessions.size() > 0)
+            if (!loaded.empty())
             {
+                const Session& first = sessions.at(loaded[0]);
                 int index_point_clouds = -1;
                 int index_local_trajectory = -1;
                 bool found = false;
-                for (size_t a = 0; a < sessions[0].point_clouds_container.point_clouds.size(); a++)
+                for (size_t a = 0; a < first.point_clouds_container.point_clouds.size(); a++)
                 {
-                    for (size_t b = 0; b < sessions[0].point_clouds_container.point_clouds[a].local_trajectory.size(); b++)
+                    for (size_t b = 0; b < first.point_clouds_container.point_clouds[a].local_trajectory.size(); b++)
                     {
-                        if (sessions[0].point_clouds_container.point_clouds[a].local_trajectory[b].timestamps.first > time_stamp_offset)
+                        if (first.point_clouds_container.point_clouds[a].local_trajectory[b].timestamps.first > time_stamp_offset)
                         {
                             if (!found)
                             {
@@ -2560,14 +2423,14 @@ void settings_gui()
 
                 if (index_point_clouds != -1 && index_local_trajectory != -1)
                 {
-                    m_gt = sessions[0].point_clouds_container.point_clouds[index_point_clouds].m_pose *
-                        sessions[0].point_clouds_container.point_clouds[index_point_clouds].local_trajectory[index_local_trajectory].m_pose;
+                    m_gt = first.point_clouds_container.point_clouds[index_point_clouds].m_pose *
+                        first.point_clouds_container.point_clouds[index_point_clouds].local_trajectory[index_local_trajectory].m_pose;
                 }
             }
 
-            // for (auto& session : sessions)
-            for (auto& session : sessions)
+            for (const SessionID id : loaded)
             {
+                Session& session = sessions.at(id);
                 if (is_first_gt)
                 {
                     if (session.is_ground_truth)
@@ -2674,13 +2537,10 @@ void settings_gui()
 
                     if (fs::is_directory(output_folder))
                     {
-                        auto it =
-                            std::find(project_settings.session_file_names.begin(), project_settings.session_file_names.end(), session_file);
-
-                        if (it == project_settings.session_file_names.end())
+                        if (!hasSessionFile(session_file.string()))
                         {
                             std::cout << "Adding session file: '" << session_file << "'" << std::endl;
-                            project_settings.session_file_names.push_back(session_file.string());
+                            sessions.add(session_file.string());
                         }
                     }
                     else
@@ -2731,11 +2591,11 @@ void settings_gui()
 
             ImGui::EndPopup();
         }
-        if (project_settings.session_file_names.size() > 0)
+        if (!sessions.empty())
         {
             ImGui::Separator();
 
-            const bool sessions_ready = loaded_sessions && sessions.size() == project_settings.session_file_names.size();
+            const bool sessions_ready = loaded_sessions && sessions.allLoaded();
             if (ImGui::BeginTable("Sessions", sessions_ready ? 5 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
             {
                 ImGui::TableSetupColumn("Session", ImGuiTableColumnFlags_WidthStretch);
@@ -2748,15 +2608,17 @@ void settings_gui()
                 }
                 ImGui::TableHeadersRow();
 
-                project_settings.ensureRowIds();
-                for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                for (const SessionID id : sessions.ids())
                 {
-                    const auto& path = project_settings.session_file_names[i];
-                    ImGui::PushID(project_settings.row_ids[i]);
+                    const std::string& path = sessions.at(id).session_file_name;
+                    ImGui::PushID(static_cast<int>(id));
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
-                    const float width = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing();
-                    const auto label = sessionPathLabel(path, width);
+                    // The ID prefixes the label: edges and the loop closure window name sessions by it.
+                    const std::string prefix = std::to_string(id) + ": ";
+                    const float width =
+                        ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing() - ImGui::CalcTextSize(prefix.c_str()).x;
+                    const auto label = prefix + sessionPathLabel(path, width);
                     const bool details = ImGui::TreeNodeEx(
                         "details",
                         ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_FramePadding,
@@ -2775,7 +2637,7 @@ void settings_gui()
 
                     if (sessions_ready)
                     {
-                        auto& session = sessions[i];
+                        auto& session = sessions.at(id);
                         auto& clouds = session.point_clouds_container.point_clouds;
                         if (details && !clouds.empty() && !clouds.front().local_trajectory.empty() &&
                             !clouds.back().local_trajectory.empty())
@@ -2790,15 +2652,15 @@ void settings_gui()
                         ImGui::EndDisabled();
 
                         ImGui::TableSetColumnIndex(2);
-                        if (ImGui::RadioButton("##groundTruth", &index_gt, static_cast<int>(i)) && old_index_gt == i)
-                            index_gt = -1;
+                        if (ImGui::RadioButton("##groundTruth", gt_session_id == id))
+                            gt_session_id = old_gt_session_id == id ? InvalidSessionID : id;
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip("Select session as unmovable reference");
 
                         ImGui::TableSetColumnIndex(3);
                         ImGui::BeginDisabled(!session.visible || session.is_ground_truth || is_loop_closure_gui);
-                        if (ImGui::RadioButton("##gizmo", &index_gizmo, static_cast<int>(i)) && old_index_gizmo == i)
-                            index_gizmo = -1;
+                        if (ImGui::RadioButton("##gizmo", gizmo_session_id == id))
+                            gizmo_session_id = old_gizmo_session_id == id ? InvalidSessionID : id;
                         ImGui::EndDisabled();
 
                         ImGui::TableSetColumnIndex(4);
@@ -2818,26 +2680,25 @@ void settings_gui()
 
             if (sessions_ready)
             {
-                if ((old_index_gt != index_gt) || (old_index_gizmo != index_gizmo))
+                if ((old_gt_session_id != gt_session_id) || (old_gizmo_session_id != gizmo_session_id))
                 {
-                    for (size_t i = 0; i < sessions.size(); i++)
+                    for (const SessionID id : sessions.loadedIds())
                     {
-                        sessions[i].is_ground_truth = (i == index_gt);
-                        sessions[i].is_gizmo = (i == index_gizmo);
+                        sessions.at(id).is_ground_truth = (id == gt_session_id);
+                        sessions.at(id).is_gizmo = (id == gizmo_session_id);
                     }
 
                     // set rotation center to gizmo
-                    if (index_gizmo >= 0 && index_gizmo < sessions.size() &&
-                        sessions[index_gizmo].point_clouds_container.point_clouds.size() > 0)
+                    if (sessions.isLoaded(gizmo_session_id) && sessions.at(gizmo_session_id).point_clouds_container.point_clouds.size() > 0)
                     {
-                        setNewRotationCenter(sessions[index_gizmo].point_clouds_container.point_clouds[0].m_pose.translation());
+                        setNewRotationCenter(sessions.at(gizmo_session_id).point_clouds_container.point_clouds[0].m_pose.translation());
                     }
-                    old_index_gt = index_gt;
-                    old_index_gizmo = index_gizmo;
+                    old_gt_session_id = gt_session_id;
+                    old_gizmo_session_id = gizmo_session_id;
                 }
             }
 
-            ImGui::BeginDisabled((project_settings.session_file_names.size() < 2) || (index_gizmo == -1));
+            ImGui::BeginDisabled((sessions.size() < 2) || (gizmo_session_id == InvalidSessionID));
             {
                 ImGui::Checkbox("Gizmo all sessions", &gizmo_all_sessions);
                 if (ImGui::IsItemHovered())
@@ -2845,11 +2706,11 @@ void settings_gui()
             }
             ImGui::EndDisabled();
 
-            if (sessions_ready && index_gizmo != -1)
+            if (sessions_ready && gizmo_session_id != InvalidSessionID)
             {
                 Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
                 const bool picking_turned_on = gizmo_pivot.gui(
-                    gizmo_pivot.world(sessions, index_gizmo),
+                    gizmo_pivot.world(sessions, gizmo_session_id),
                     section_tool.open,
                     section_tool.clipPlanes(clip_planes) > 0,
                     section_tool.gizmoActive());
@@ -2865,27 +2726,27 @@ void settings_gui()
 
             ImGui::NewLine();
 
-            if (project_settings.session_file_names.size() == sessions.size())
+            if (sessions.allLoaded())
             {
                 number_visible_sessions = 0;
 
-                bool first_session_index_found = false;
+                bool first_session_found = false;
                 visible_sessions = {};
-                for (size_t index = 0; index < sessions.size(); index++)
+                for (const SessionID id : sessions.ids())
                 {
-                    if (sessions[index].visible)
+                    if (sessions.at(id).visible)
                     {
-                        visible_sessions.emplace(static_cast<int>(index));
+                        visible_sessions.emplace(id);
                         number_visible_sessions++;
-                        if (!first_session_index_found)
+                        if (!first_session_found)
                         {
-                            first_session_index = index;
-                            second_session_index = index;
-                            first_session_index_found = true;
+                            first_session_id = id;
+                            second_session_id = id;
+                            first_session_found = true;
                         }
                         else
                         {
-                            second_session_index = index;
+                            second_session_id = id;
                         }
                     }
                 }
@@ -2982,29 +2843,29 @@ void display()
     {
         reshape((int)io.DisplaySize.x, (int)io.DisplaySize.y);
 
-        if (is_loop_closure_gui)
+        if (is_loop_closure_gui && sessions.isLoaded(first_session_id))
         {
-            // sessions[first_session_index].point_clouds_container.point_clouds.at(index_loop_closure_source).render(false,
+            // sessions.at(first_session_id).point_clouds_container.point_clouds.at(index_loop_closure_source).render(false,
             // observation_picking, viewer_decmiate_point_cloud, false, false, false, false, false, false, false, false, false, false,
             // false, false, 100000);
-            // sessions[second_session_index].point_clouds_container.point_clouds.at(index_loop_closure_target).render(false,
+            // sessions.at(second_session_id).point_clouds_container.point_clouds.at(index_loop_closure_target).render(false,
             // observation_picking, viewer_decmiate_point_cloud, false, false, false, false, false, false, false, false, false, false,
             // false, false, 100000);
 
             if (index_loop_closure_source >= 0 &&
-                index_loop_closure_source < (int)sessions[first_session_index].point_clouds_container.point_clouds.size())
+                index_loop_closure_source < (int)sessions.at(first_session_id).point_clouds_container.point_clouds.size())
             {
                 if (update_rotation_center)
                 {
-                    rotation_center.x() = sessions[first_session_index]
+                    rotation_center.x() = sessions.at(first_session_id)
                                               .point_clouds_container.point_clouds[index_loop_closure_source]
                                               .m_pose.translation()
                                               .x();
-                    rotation_center.y() = sessions[first_session_index]
+                    rotation_center.y() = sessions.at(first_session_id)
                                               .point_clouds_container.point_clouds[index_loop_closure_source]
                                               .m_pose.translation()
                                               .y();
-                    rotation_center.z() = sessions[first_session_index]
+                    rotation_center.z() = sessions.at(first_session_id)
                                               .point_clouds_container.point_clouds[index_loop_closure_source]
                                               .m_pose.translation()
                                               .z();
@@ -3017,7 +2878,7 @@ void display()
                 {
                     int index_src = edges[index_active_edge].index_from;
                     Eigen::Affine3d m_src =
-                        sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds.at(index_src).m_pose;
+                        sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).m_pose;
 
                     if (update_rotation_center)
                     {
@@ -3066,7 +2927,7 @@ void display()
     showAxes();
     drawIntersectionGrids(sessions);
 
-    if (is_loop_closure_gui)
+    if (is_loop_closure_gui && sessions.isLoaded(first_session_id) && sessions.isLoaded(second_session_id))
     {
         if (manipulate_active_edge)
         {
@@ -3076,47 +2937,47 @@ void display()
                 int index_trg = edges[index_active_edge].index_to;
 
                 Eigen::Affine3d m_src =
-                    sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds.at(index_src).m_pose;
+                    sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).m_pose;
                 Eigen::Affine3d m_trg = m_src * affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
 
-                sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds.at(index_src).render(
+                sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).render(
                     m_src,
                     viewer_decimate_point_cloud,
                     viewer_reduce_rendered_trajectory,
-                    sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds.at(index_src).render_color);
-                sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds.at(index_trg).render(
+                    sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).render_color);
+                sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.at(index_trg).render(
                     m_trg,
                     viewer_decimate_point_cloud,
                     viewer_reduce_rendered_trajectory,
-                    sessions[edges[index_active_edge].index_session_to].point_clouds_container.point_clouds.at(index_trg).render_color);*/
+                    sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.at(index_trg).render_color);*/
 
                 int index_src = edges[index_active_edge].index_from;
                 int index_trg = edges[index_active_edge].index_to;
 
-                // The active edge's own sessions, not the first/second_session_index globals: those
+                // The active edge's own sessions, not the first/second_session_id globals: those
                 // are re-synced every frame by settings_gui()'s visibility loop for the "pick two
                 // sessions for a new edge" UI, independent of which edge is active here, so they can
                 // (and do) drift from this edge's actual sessions and index into the wrong one.
-                const int active_session_from = edges[index_active_edge].index_session_from;
-                const int active_session_to = edges[index_active_edge].index_session_to;
+                const SessionID active_session_from = edges[index_active_edge].session_id_from;
+                const SessionID active_session_to = edges[index_active_edge].session_id_to;
 
-                Eigen::Affine3d _m_src = sessions[active_session_from].point_clouds_container.point_clouds.at(index_src).m_pose;
+                Eigen::Affine3d _m_src = sessions.at(active_session_from).point_clouds_container.point_clouds.at(index_src).m_pose;
                 Eigen::Affine3d _m_trg = _m_src * affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
 
                 Eigen::Affine3d m_src_0 =
-                    sessions[active_session_from].point_clouds_container.point_clouds.at(index_loop_closure_source).m_pose;
+                    sessions.at(active_session_from).point_clouds_container.point_clouds.at(index_loop_closure_source).m_pose;
 
                 for (int i = index_loop_closure_source - num_edge_extended_before; i <= index_loop_closure_source + num_edge_extended_after;
                      i++)
                 {
-                    if (i >= 0 && i < sessions[active_session_from].point_clouds_container.point_clouds.size() &&
-                        sessions[active_session_from].point_clouds_container.point_clouds.size() > 0)
+                    if (i >= 0 && i < sessions.at(active_session_from).point_clouds_container.point_clouds.size() &&
+                        sessions.at(active_session_from).point_clouds_container.point_clouds.size() > 0)
                     {
                         // ObservationPicking observation_picking;
                         // point_clouds_container.point_clouds.at(i).render(false, observation_picking, 1, 1, false, false, false, 10000,
                         // false);
 
-                        Eigen::Affine3d m_src_curr = sessions[active_session_from].point_clouds_container.point_clouds.at(i).m_pose;
+                        Eigen::Affine3d m_src_curr = sessions.at(active_session_from).point_clouds_container.point_clouds.at(i).m_pose;
                         Eigen::Affine3d m_src = _m_src * (m_src_0.inverse() * m_src_curr);
 
                         renderScanAtPose(
@@ -3125,28 +2986,28 @@ void display()
                             m_src,
                             viewer_decimate_point_cloud,
                             viewer_reduce_rendered_trajectory,
-                            sessions[active_session_from].point_clouds_container.point_clouds.at(i).render_color,
+                            sessions.at(active_session_from).point_clouds_container.point_clouds.at(i).render_color,
                             /*useSceneColorMode=*/false,
-                            sessions[active_session_from].point_clouds_container.xz_intersection,
-                            sessions[active_session_from].point_clouds_container.yz_intersection,
-                            sessions[active_session_from].point_clouds_container.xy_intersection,
-                            sessions[active_session_from].point_clouds_container.intersection_width);
+                            sessions.at(active_session_from).point_clouds_container.xz_intersection,
+                            sessions.at(active_session_from).point_clouds_container.yz_intersection,
+                            sessions.at(active_session_from).point_clouds_container.xy_intersection,
+                            sessions.at(active_session_from).point_clouds_container.intersection_width);
                     }
                 }
 
                 Eigen::Affine3d m_trg_0 =
-                    sessions[active_session_to].point_clouds_container.point_clouds.at(index_loop_closure_target).m_pose;
+                    sessions.at(active_session_to).point_clouds_container.point_clouds.at(index_loop_closure_target).m_pose;
 
                 for (int i = index_loop_closure_target - num_edge_extended_before; i <= index_loop_closure_target + num_edge_extended_after;
                      i++)
                 {
-                    if (i >= 0 && i < sessions[active_session_to].point_clouds_container.point_clouds.size() &&
-                        sessions[active_session_to].point_clouds_container.point_clouds.size() > 0)
+                    if (i >= 0 && i < sessions.at(active_session_to).point_clouds_container.point_clouds.size() &&
+                        sessions.at(active_session_to).point_clouds_container.point_clouds.size() > 0)
                     {
                         // ObservationPicking observation_picking;
                         // point_clouds_container.point_clouds.at(i).render(false, observation_picking, 1, 1, false, false, false, 10000,
                         // false);
-                        Eigen::Affine3d m_trg_curr = sessions[active_session_to].point_clouds_container.point_clouds.at(i).m_pose;
+                        Eigen::Affine3d m_trg_curr = sessions.at(active_session_to).point_clouds_container.point_clouds.at(i).m_pose;
                         Eigen::Affine3d m_trg = _m_trg * (m_trg_0.inverse() * m_trg_curr);
 
                         renderScanAtPose(
@@ -3155,12 +3016,12 @@ void display()
                             m_trg,
                             viewer_decimate_point_cloud,
                             viewer_reduce_rendered_trajectory,
-                            sessions[active_session_to].point_clouds_container.point_clouds.at(i).render_color,
+                            sessions.at(active_session_to).point_clouds_container.point_clouds.at(i).render_color,
                             /*useSceneColorMode=*/false,
-                            sessions[active_session_to].point_clouds_container.xz_intersection,
-                            sessions[active_session_to].point_clouds_container.yz_intersection,
-                            sessions[active_session_to].point_clouds_container.xy_intersection,
-                            sessions[active_session_to].point_clouds_container.intersection_width);
+                            sessions.at(active_session_to).point_clouds_container.xz_intersection,
+                            sessions.at(active_session_to).point_clouds_container.yz_intersection,
+                            sessions.at(active_session_to).point_clouds_container.xy_intersection,
+                            sessions.at(active_session_to).point_clouds_container.intersection_width);
                     }
                 }
             }
@@ -3169,7 +3030,7 @@ void display()
         {
             ObservationPicking observation_picking;
 
-            /*sessions[first_session_index]
+            /*sessions.at(first_session_id)
                 .point_clouds_container.point_clouds.at(index_loop_closure_source)
                 .render(
                     false,
@@ -3185,30 +3046,30 @@ void display()
             for (int i = index_loop_closure_source - num_edge_extended_before; i <= index_loop_closure_source + num_edge_extended_after;
                  i++)
             {
-                if (i >= 0 && i < sessions[first_session_index].point_clouds_container.point_clouds.size() &&
-                    sessions[first_session_index].point_clouds_container.point_clouds.size() > 0)
+                if (i >= 0 && i < sessions.at(first_session_id).point_clouds_container.point_clouds.size() &&
+                    sessions.at(first_session_id).point_clouds_container.point_clouds.size() > 0)
                 {
                     // ObservationPicking observation_picking;
                     // point_clouds_container.point_clouds.at(i).render(false, observation_picking, 1, 1, false, false, false, 10000,
                     // false);
-                    Eigen::Affine3d m_src = sessions[first_session_index].point_clouds_container.point_clouds.at(i).m_pose;
+                    Eigen::Affine3d m_src = sessions.at(first_session_id).point_clouds_container.point_clouds.at(i).m_pose;
 
                     renderScan(
-                        first_session_index,
+                        first_session_id,
                         i,
                         false,
                         observation_picking,
                         viewer_decimate_point_cloud,
                         viewer_reduce_rendered_trajectory,
-                        sessions[first_session_index].point_clouds_container.xz_intersection,
-                        sessions[first_session_index].point_clouds_container.yz_intersection,
-                        sessions[first_session_index].point_clouds_container.xy_intersection,
-                        sessions[first_session_index].point_clouds_container.intersection_width,
+                        sessions.at(first_session_id).point_clouds_container.xz_intersection,
+                        sessions.at(first_session_id).point_clouds_container.yz_intersection,
+                        sessions.at(first_session_id).point_clouds_container.xy_intersection,
+                        sessions.at(first_session_id).point_clouds_container.intersection_width,
                         false);
                 }
             }
 
-            /*sessions[second_session_index]
+            /*sessions.at(second_session_id)
                 .point_clouds_container.point_clouds.at(index_loop_closure_target)
                 .render(
                     false,
@@ -3224,34 +3085,34 @@ void display()
             for (int i = index_loop_closure_target - num_edge_extended_before; i <= index_loop_closure_target + num_edge_extended_after;
                  i++)
             {
-                if (i >= 0 && i < sessions[second_session_index].point_clouds_container.point_clouds.size() &&
-                    sessions[second_session_index].point_clouds_container.point_clouds.size() > 0)
+                if (i >= 0 && i < sessions.at(second_session_id).point_clouds_container.point_clouds.size() &&
+                    sessions.at(second_session_id).point_clouds_container.point_clouds.size() > 0)
                 {
                     // ObservationPicking observation_picking;
                     // point_clouds_container.point_clouds.at(i).render(false, observation_picking, 1, 1, false, false, false, 10000,
                     // false);
-                    Eigen::Affine3d m_src = sessions[second_session_index].point_clouds_container.point_clouds.at(i).m_pose;
+                    Eigen::Affine3d m_src = sessions.at(second_session_id).point_clouds_container.point_clouds.at(i).m_pose;
 
                     renderScan(
-                        second_session_index,
+                        second_session_id,
                         i,
                         false,
                         observation_picking,
                         viewer_decimate_point_cloud,
                         viewer_reduce_rendered_trajectory,
-                        sessions[second_session_index].point_clouds_container.xz_intersection,
-                        sessions[second_session_index].point_clouds_container.yz_intersection,
-                        sessions[second_session_index].point_clouds_container.xy_intersection,
-                        sessions[second_session_index].point_clouds_container.intersection_width,
+                        sessions.at(second_session_id).point_clouds_container.xz_intersection,
+                        sessions.at(second_session_id).point_clouds_container.yz_intersection,
+                        sessions.at(second_session_id).point_clouds_container.xy_intersection,
+                        sessions.at(second_session_id).point_clouds_container.intersection_width,
                         false);
                 }
             }
         }
 
-        // sessions[first_session_index].point_clouds_container.render();
+        // sessions.at(first_session_id).point_clouds_container.render();
 
         beginLineStrip();
-        for (auto& pc : sessions[first_session_index].point_clouds_container.point_clouds)
+        for (auto& pc : sessions.at(first_session_id).point_clouds_container.point_clouds)
         {
             color3f(pc.render_color[0], pc.render_color[1], pc.render_color[2]);
             lineStripVertex3f(pc.m_pose(0, 3), pc.m_pose(1, 3), pc.m_pose(2, 3));
@@ -3259,7 +3120,7 @@ void display()
         endLineStrip();
 
         int i = 0;
-        for (auto& pc : sessions[first_session_index].point_clouds_container.point_clouds)
+        for (auto& pc : sessions.at(first_session_id).point_clouds_container.point_clouds)
         {
             color3f(pc.render_color[0], pc.render_color[1], pc.render_color[2]);
             labelPos3f(pc.m_pose(0, 3), pc.m_pose(1, 3), pc.m_pose(2, 3) + 0.1);
@@ -3268,7 +3129,7 @@ void display()
         }
 
         beginLineStrip();
-        for (auto& pc : sessions[second_session_index].point_clouds_container.point_clouds)
+        for (auto& pc : sessions.at(second_session_id).point_clouds_container.point_clouds)
         {
             color3f(pc.render_color[0], pc.render_color[1], pc.render_color[2]);
             lineStripVertex3f(pc.m_pose(0, 3), pc.m_pose(1, 3), pc.m_pose(2, 3));
@@ -3276,7 +3137,7 @@ void display()
         endLineStrip();
 
         i = 0;
-        for (auto& pc : sessions[second_session_index].point_clouds_container.point_clouds)
+        for (auto& pc : sessions.at(second_session_id).point_clouds_container.point_clouds)
         {
             color3f(pc.render_color[0], pc.render_color[1], pc.render_color[2]);
             labelPos3f(pc.m_pose(0, 3), pc.m_pose(1, 3), pc.m_pose(2, 3) + 0.1);
@@ -3284,17 +3145,18 @@ void display()
             i++;
         }
 
-        for (size_t i = 0; i < sessions.size(); i++)
+        for (const SessionID id : sessions.loadedIds())
         {
-            for (size_t j = 0; j < sessions[i].pose_graph_loop_closure.edges.size(); j++)
+            const Session& session = sessions.at(id);
+            for (size_t j = 0; j < session.pose_graph_loop_closure.edges.size(); j++)
             {
-                int index_src = sessions[i].pose_graph_loop_closure.edges[j].index_from;
-                int index_trg = sessions[i].pose_graph_loop_closure.edges[j].index_to;
+                int index_src = session.pose_graph_loop_closure.edges[j].index_from;
+                int index_trg = session.pose_graph_loop_closure.edges[j].index_to;
 
                 color3f(0.0f, 0.0f, 1.0f);
                 rlBegin(RL_LINES);
-                auto v1 = sessions[i].point_clouds_container.point_clouds.at(index_src).m_pose.translation();
-                auto v2 = sessions[i].point_clouds_container.point_clouds.at(index_trg).m_pose.translation();
+                auto v1 = session.point_clouds_container.point_clouds.at(index_src).m_pose.translation();
+                auto v2 = session.point_clouds_container.point_clouds.at(index_trg).m_pose.translation();
                 rlVertex3f(v1.x(), v1.y(), v1.z());
                 rlVertex3f(v2.x(), v2.y(), v2.z());
 
@@ -3309,22 +3171,22 @@ void display()
 
         for (size_t i = 0; i < edges.size(); i++)
         {
-            if (!edges[i].is_valid)
+            if (!edges[i].is_valid || !sessions.isLoaded(edges[i].session_id_from) || !sessions.isLoaded(edges[i].session_id_to))
                 continue;
             int index_src = edges[i].index_from;
             int index_trg = edges[i].index_to;
 
-            int index_session_from = edges[i].index_session_from;
-            int index_session_to = edges[i].index_session_to;
+            SessionID index_session_from = edges[i].session_id_from;
+            SessionID index_session_to = edges[i].session_id_to;
 
-            if (sessions[index_session_from].is_ground_truth || sessions[index_session_to].is_ground_truth)
+            if (sessions.at(index_session_from).is_ground_truth || sessions.at(index_session_to).is_ground_truth)
                 color3f(0.0f, 1.0f, 1.0f);
             else
                 color3f(1.0f, 1.0f, 0.0f);
 
             rlBegin(RL_LINES);
-            auto v1 = sessions[index_session_from].point_clouds_container.point_clouds.at(index_src).m_pose.translation();
-            auto v2 = sessions[index_session_to].point_clouds_container.point_clouds.at(index_trg).m_pose.translation();
+            auto v1 = sessions.at(index_session_from).point_clouds_container.point_clouds.at(index_src).m_pose.translation();
+            auto v2 = sessions.at(index_session_to).point_clouds_container.point_clouds.at(index_trg).m_pose.translation();
             rlVertex3f(v1.x(), v1.y(), v1.z());
             rlVertex3f(v2.x(), v2.y(), v2.z());
 
@@ -3338,12 +3200,12 @@ void display()
     }
     else
     {
-        for (auto& session : sessions)
+        for (const SessionID session_id : sessions.loadedIds())
         {
+            Session& session = sessions.at(session_id);
             if (session.visible)
             {
-                const size_t session_idx = static_cast<size_t>(&session - sessions.data());
-                const auto preview_it = session_drag_preview_poses.find(session_idx);
+                const auto preview_it = session_drag_preview_poses.find(session_id);
                 if (preview_it != session_drag_preview_poses.end())
                 {
                     // This session's gizmo is actively being dragged this frame: draw straight
@@ -3352,7 +3214,7 @@ void display()
                     for (size_t j = 0; j < session.point_clouds_container.point_clouds.size() && j < preview_poses.size(); j++)
                     {
                         renderScanAtPose(
-                            static_cast<int>(session_idx),
+                            session_id,
                             static_cast<int>(j),
                             preview_poses[j],
                             viewer_decimate_point_cloud,
@@ -3367,7 +3229,7 @@ void display()
                 }
                 else
                 {
-                    renderSession(session, observation_picking, viewer_decimate_point_cloud, viewer_reduce_rendered_trajectory);
+                    renderSession(session_id, observation_picking, viewer_decimate_point_cloud, viewer_reduce_rendered_trajectory);
                 }
                 renderGroundControlPoints(session.ground_control_points, session.point_clouds_container);
                 renderControlPoints(session.control_points, session.point_clouds_container);
@@ -3432,7 +3294,7 @@ void display()
     ShowMainDockSpace();
 
     // Before the loop closure check: opening loop closure clears the gizmo session, which also stops pivot picking.
-    gizmo_pivot.validate(sessions, index_gizmo, gizmo_all_sessions);
+    gizmo_pivot.validate(sessions, gizmo_session_id, gizmo_all_sessions);
     gizmo_hovered = false;
 
     if (!is_loop_closure_gui)
@@ -3441,11 +3303,11 @@ void display()
         // pose and the gui_translation/gui_rotation mirrors. This is the only place that
         // mutates the session data model, so it's the only frame syncSessionRenderers()
         // sees a pose change and rebuilds that session's GPU buffers.
-        auto commit_session_poses = [](size_t i, const std::vector<Eigen::Affine3d>& candidate_poses)
+        auto commit_session_poses = [](SessionID id, const std::vector<Eigen::Affine3d>& candidate_poses)
         {
             for (size_t j = 0; j < candidate_poses.size(); j++)
             {
-                auto& pc = sessions[i].point_clouds_container.point_clouds[j];
+                auto& pc = sessions.at(id).point_clouds_container.point_clouds[j];
                 pc.m_pose = candidate_poses[j];
                 pc.pose = pose_tait_bryan_from_affine_matrix(pc.m_pose);
                 pc.gui_translation[0] = (float)pc.pose.px;
@@ -3457,8 +3319,8 @@ void display()
             }
         };
 
-        const bool session_gizmo = index_gizmo >= 0 && index_gizmo < static_cast<int>(sessions.size()) && sessions[index_gizmo].is_gizmo &&
-            !sessions[index_gizmo].is_ground_truth && !sessions[index_gizmo].point_clouds_container.point_clouds.empty();
+        const bool session_gizmo = sessions.isLoaded(gizmo_session_id) && sessions.at(gizmo_session_id).is_gizmo &&
+            !sessions.at(gizmo_session_id).is_ground_truth && !sessions.at(gizmo_session_id).point_clouds_container.point_clouds.empty();
 
         // While a section plane has its gizmo, the session gizmo is hidden so the two don't compete for the same drag.
         if (session_gizmo && !section_tool.gizmoActive())
@@ -3466,7 +3328,7 @@ void display()
             // Gizmo frame: the pivot with world axes, rounded to float as m_gizmo stores it, so an untouched gizmo
             // gives exactly delta = identity below.
             Eigen::Affine3d pivot_frame = Eigen::Affine3d::Identity();
-            pivot_frame.translation() = gizmo_pivot.world(sessions, index_gizmo).cast<float>().cast<double>();
+            pivot_frame.translation() = gizmo_pivot.world(sessions, gizmo_session_id).cast<float>().cast<double>();
 
             // Not while dragging: m_gizmo then holds ImGuizmo's in-progress result, and the sessions' m_pose (so the
             // pivot) stay as they were when the drag started (see session_drag_preview_poses).
@@ -3513,10 +3375,10 @@ void display()
             const Eigen::Affine3d delta = Eigen::Affine3d(gizmo_map.cast<double>()) * pivot_frame.inverse();
 
             // Single-session mode moves the gizmo session, "Gizmo all sessions" every session but ground truth.
-            for (size_t i = 0; i < sessions.size(); i++)
+            for (const SessionID i : sessions.loadedIds())
             {
-                const auto& point_clouds = sessions[i].point_clouds_container.point_clouds;
-                const bool moved = static_cast<int>(i) == index_gizmo || (gizmo_all_sessions && !sessions[i].is_ground_truth);
+                const auto& point_clouds = sessions.at(i).point_clouds_container.point_clouds;
+                const bool moved = i == gizmo_session_id || (gizmo_all_sessions && !sessions.at(i).is_ground_truth);
                 if (!moved || point_clouds.empty())
                     continue;
 
@@ -3595,7 +3457,7 @@ void display()
             const int& index_src = edges[index_active_edge].index_from;
 
             const Eigen::Affine3d& m_src =
-                sessions[edges[index_active_edge].index_session_from].point_clouds_container.point_clouds.at(index_src).m_pose;
+                sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).m_pose;
             edges[index_active_edge].relative_pose_tb = pose_tait_bryan_from_affine_matrix(m_src.inverse() * m_g);
         }
     }
@@ -3619,7 +3481,7 @@ void display()
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false))
         addSession();
 
-    if ((project_settings.session_file_names.size() > 0) && !loaded_sessions)
+    if (!sessions.empty() && !loaded_sessions)
         if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_L, false))
             loadSessions();
 
@@ -3635,11 +3497,13 @@ void display()
     // Ctrl+G: bring the rotation center to the gizmo (session or edge gizmo, both kept in m_gizmo).
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_G, false))
     {
+        const std::vector<SessionID> loaded = sessions.loadedIds();
         const bool session_gizmo_visible = std::any_of(
-            sessions.begin(),
-            sessions.end(),
-            [](const Session& s)
+            loaded.begin(),
+            loaded.end(),
+            [](SessionID id)
             {
+                const Session& s = sessions.at(id);
                 return s.is_gizmo && !s.is_ground_truth && !s.point_clouds_container.point_clouds.empty();
             });
         if (session_gizmo_visible || (edge_gizmo && !edges.empty()))
@@ -3649,14 +3513,15 @@ void display()
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
         openProject();
 
-    if (project_settings.session_file_names.size() > 0)
+    if (!sessions.empty())
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
             remove_gui = true;
 
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false)) // random colors per session
     {
-        for (auto& session : sessions)
+        for (const SessionID id : sessions.loadedIds())
         {
+            Session& session = sessions.at(id);
             session.render_color[0] = float(rand() % 255) / 255.0f;
             session.render_color[1] = float(rand() % 255) / 255.0f;
             session.render_color[2] = float(rand() % 255) / 255.0f;
@@ -3673,7 +3538,7 @@ void display()
         }
     }
 
-    if (sessions.size() > 0)
+    if (sessions.anyLoaded())
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
         {
             if (io.KeyShift)
@@ -3688,9 +3553,9 @@ void display()
         {
             if (ImGui::MenuItem("Open project", SHORTCUT_CTRL "+O"))
                 openProject();
-            if (ImGui::MenuItem("Save project", SHORTCUT_CTRL "+S", nullptr, project_settings.session_file_names.size() > 0))
+            if (ImGui::MenuItem("Save project", SHORTCUT_CTRL "+S", nullptr, !sessions.empty()))
                 saveProject();
-            if (ImGui::MenuItem("Save project as...", SHORTCUT_CTRL "+Shift+S", nullptr, project_settings.session_file_names.size() > 0))
+            if (ImGui::MenuItem("Save project as...", SHORTCUT_CTRL "+Shift+S", nullptr, !sessions.empty()))
                 saveProjectAs();
             if (ImGui::IsItemHovered() && !project_file_name.empty())
                 ImGui::SetTooltip("Current project: %s", project_file_name.c_str());
@@ -3699,34 +3564,30 @@ void display()
 
             if (ImGui::MenuItem("Add session(s)", SHORTCUT_CTRL "+A"))
                 addSession();
-            if (ImGui::MenuItem("Remove session(s)", SHORTCUT_CTRL "+D", nullptr, project_settings.session_file_names.size() > 0))
+            if (ImGui::MenuItem("Remove session(s)", SHORTCUT_CTRL "+D", nullptr, !sessions.empty()))
                 remove_gui = true;
 
-            if (ImGui::MenuItem(
-                    "Load sessions",
-                    SHORTCUT_CTRL "+Shift+L",
-                    nullptr,
-                    (project_settings.session_file_names.size() > 0) && !loaded_sessions))
+            if (ImGui::MenuItem("Load sessions", SHORTCUT_CTRL "+Shift+L", nullptr, !sessions.empty() && !loaded_sessions))
                 loadSessions();
 
             ImGui::Separator();
-            if (ImGui::MenuItem("Save session poses", nullptr, nullptr, loaded_sessions && !sessions.empty()))
+            if (ImGui::MenuItem("Save session poses", nullptr, nullptr, loaded_sessions && sessions.anyLoaded()))
                 save_results(sessions);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Overwrite the poses file of every session except ground truth");
 
-            if (ImGui::BeginMenu("Export trajectory as TUM", loaded_sessions && !sessions.empty()))
+            if (ImGui::BeginMenu("Export trajectory as TUM", loaded_sessions && sessions.anyLoaded()))
             {
-                for (size_t i = 0; i < sessions.size(); i++)
+                for (const SessionID id : sessions.loadedIds())
                 {
-                    const Session& session = sessions[i];
+                    const Session& session = sessions.at(id);
                     // A point cloud session has no trajectory, only its scan pose
                     if (Session::is_point_cloud_file(session.session_file_name))
                         continue;
 
                     const fs::path session_path(session.session_file_name);
                     const std::string folder_name = session_path.parent_path().filename().string();
-                    const std::string label = folder_name + "/" + session_path.filename().string() + "##tum" + std::to_string(i);
+                    const std::string label = folder_name + "/" + session_path.filename().string() + "##tum" + std::to_string(id);
                     if (ImGui::MenuItem(label.c_str()))
                     {
                         const std::string output_file_name = mandeye::fd::SaveFileDialog(
@@ -3740,13 +3601,18 @@ void display()
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Save the current poses of one session as a TUM trajectory (t[s] x y z qx qy qz qw)");
 
-            if (ImGui::MenuItem("Save all point clouds as single LAZ", nullptr, nullptr, loaded_sessions && !sessions.empty()))
+            if (ImGui::MenuItem("Save all point clouds as single LAZ", nullptr, nullptr, loaded_sessions && sessions.anyLoaded()))
             {
                 const std::string output_file_name = mandeye::fd::SaveFileDialog(
                     "Save all point clouds as single LAZ", mandeye::fd::LAS_LAZ_filter, ".laz", "all_sessions.laz");
                 if (!output_file_name.empty())
                 {
-                    if (save_all_sessions_to_las(sessions, output_file_name))
+                    const bool saved = sessions.withLoadedVector(
+                        [&](std::vector<Session>& loaded)
+                        {
+                            return save_all_sessions_to_las(loaded, output_file_name);
+                        });
+                    if (saved)
                         std::cout << "Saved: " << output_file_name << std::endl;
                     else
                         pfd::message("Export failed", "Could not write '" + output_file_name + "'", pfd::choice::ok, pfd::icon::error);
@@ -3755,25 +3621,25 @@ void display()
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip(
                     "Merge the visible scans of all visible sessions, with their current poses, into one las/laz file.\n"
-                    "point_source_ID = session index. Points are written as loaded: with 'Downsample during load' on,\n"
+                    "point_source_ID = session position in the list. Points are written as loaded: with 'Downsample during load' on,\n"
                     "the file is downsampled too.");
 
             ImGui::Separator();
-            if (ImGui::BeginMenu("Save all marked trajectories", sessions.size() > 0))
+            if (ImGui::BeginMenu("Save all marked trajectories", sessions.anyLoaded()))
             {
                 if (ImGui::MenuItem("Save all as las/laz files"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
+                        const auto& session_path = sessions.at(id).session_file_name;
 
-                        if (i >= sessions.size())
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
 
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
 
                         std::filesystem::path dir = std::filesystem::path(session_path).parent_path();
                         std::string folder_name = dir.filename().string();
@@ -3794,17 +3660,17 @@ void display()
                 ImGui::Text("(x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22)");
                 if (ImGui::MenuItem("Save all as csv (timestamp Lidar)##1"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
+                        const auto& session_path = sessions.at(id).session_file_name;
 
-                        if (i >= sessions.size())
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
 
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
                         std::filesystem::path dir = std::filesystem::path(session_path).parent_path();
                         std::string folder_name = dir.filename().string();
                         std::string csv_path = (dir / (folder_name + "_trajectory_timestampLidar_r.csv")).string();
@@ -3852,16 +3718,16 @@ void display()
                 }
                 if (ImGui::MenuItem("Save all as csv (timestamp Unix)##1"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
-                        if (i >= sessions.size())
+                        const auto& session_path = sessions.at(id).session_file_name;
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
 
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
                         std::filesystem::path dir = std::filesystem::path(session_path).parent_path();
                         std::string folder_name = dir.filename().string();
                         std::string csv_path = (dir / (folder_name + "_trajectory_timestampUnix_r.csv")).string();
@@ -3903,16 +3769,16 @@ void display()
                 }
                 if (ImGui::MenuItem("Save all as csv (timestamp Lidar, Unix)##1"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
-                        if (i >= sessions.size())
+                        const auto& session_path = sessions.at(id).session_file_name;
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
 
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
                         std::filesystem::path dir = std::filesystem::path(session_path).parent_path();
                         std::string folder_name = dir.filename().string();
                         std::string csv_path = (dir / (folder_name + "_trajectory_timestampLidarUnix_r.csv")).string();
@@ -3959,17 +3825,17 @@ void display()
 
                 if (ImGui::MenuItem("Save all as csv (timestamp Lidar)##2"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
+                        const auto& session_path = sessions.at(id).session_file_name;
 
-                        if (i >= sessions.size())
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
 
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
                         std::filesystem::path dir = std::filesystem::path(session_path).parent_path();
                         std::string folder_name = dir.filename().string();
                         std::string csv_path = (dir / (folder_name + "_trajectory_timestampLidar_q.csv")).string();
@@ -4016,17 +3882,17 @@ void display()
                 }
                 if (ImGui::MenuItem("Save all as csv (timestamp Unix)##2"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
+                        const auto& session_path = sessions.at(id).session_file_name;
 
-                        if (i >= sessions.size())
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
 
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
                         std::filesystem::path dir = std::filesystem::path(session_path).parent_path();
                         std::string folder_name = dir.filename().string();
                         std::string csv_path = (dir / (folder_name + "_trajectory_timestampUnix_q.csv")).string();
@@ -4073,17 +3939,17 @@ void display()
                 }
                 if (ImGui::MenuItem("Save all as csv (timestamp Lidar, Unix)##2"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
+                        const auto& session_path = sessions.at(id).session_file_name;
 
-                        if (i >= sessions.size())
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
 
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
                         std::filesystem::path dir = std::filesystem::path(session_path).parent_path();
                         std::string folder_name = dir.filename().string();
                         std::string csv_path = (dir / (folder_name + "_trajectory_timestampLidarUnix_q.csv")).string();
@@ -4131,15 +3997,15 @@ void display()
                 }
                 if (ImGui::MenuItem("Save all as TUM TXT"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
-                        if (i >= sessions.size())
+                        const auto& session_path = sessions.at(id).session_file_name;
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
                         std::filesystem::path dir = std::filesystem::path(session_path).parent_path();
                         std::string folder_name = dir.filename().string();
                         std::string txt_path = (dir / (folder_name + "_trajectory_tum.txt")).string();
@@ -4183,17 +4049,17 @@ void display()
                 }
                 if (ImGui::MenuItem("Save all as TUM TXT (single folder)"))
                 {
-                    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+                    for (const SessionID id : sessions.ids())
                     {
-                        const auto& session_path = project_settings.session_file_names[i];
+                        const auto& session_path = sessions.at(id).session_file_name;
 
-                        if (i >= sessions.size())
+                        if (!sessions.isLoaded(id))
                         {
                             std::cerr << "No loaded session for: " << session_path << std::endl;
                             continue;
                         }
 
-                        Session& session = sessions[i];
+                        Session& session = sessions.at(id);
 
                         std::filesystem::path session_dir = std::filesystem::path(session_path).parent_path();
 
@@ -4268,7 +4134,7 @@ void display()
 
         if (ImGui::BeginMenu("Tools"))
         {
-            ImGui::MenuItem("Normal Distributions Transform", nullptr, &is_ndt_gui, !is_loop_closure_gui && (sessions.size() > 0));
+            ImGui::MenuItem("Normal Distributions Transform", nullptr, &is_ndt_gui, !is_loop_closure_gui && sessions.anyLoaded());
             if (ImGui::IsItemHovered())
             {
                 ImGui::BeginTooltip();
@@ -4284,7 +4150,8 @@ void display()
                 ImGui::EndTooltip();
             }
 
-            ImGui::MenuItem("Instrument offset", nullptr, &is_instrument_offset_gui, !is_loop_closure_gui && (sessions.size() >= 2));
+            ImGui::MenuItem(
+                "Instrument offset", nullptr, &is_instrument_offset_gui, !is_loop_closure_gui && (sessions.loadedIds().size() >= 2));
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip(
                     "Fixed pose of one instrument (e.g. camera session) relative to another (e.g. lidar session)\n"
@@ -4346,8 +4213,9 @@ void display()
 
             if (changed)
             {
-                for (auto& session : sessions)
+                for (const SessionID id : sessions.loadedIds())
                 {
+                    Session& session = sessions.at(id);
                     session.point_clouds_container.xz_intersection = gui_xz_intersection;
                     session.point_clouds_container.yz_intersection = gui_yz_intersection;
                     session.point_clouds_container.xy_intersection = gui_xy_intersection;
@@ -4372,7 +4240,7 @@ void display()
 
         if (ImGui::BeginMenu("View"))
         {
-            ImGui::BeginDisabled(!(sessions.size() > 0));
+            ImGui::BeginDisabled(!sessions.anyLoaded());
             {
                 auto tmp = point_size;
                 ImGui::SetNextItemWidth(ImGuiNumberWidth);
@@ -4434,7 +4302,7 @@ void display()
 
         camMenu();
 
-        ImGui::BeginDisabled(sessions.size() <= 0);
+        ImGui::BeginDisabled(!sessions.anyLoaded());
         {
             ImGui::SameLine();
             ImGui::Dummy(ImVec2(20, 0));
@@ -4495,18 +4363,24 @@ void display()
 
     if (ImGui::BeginPopupModal("Remove session(s)", NULL, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        static std::vector<bool> session_marked_for_removal;
-        if (session_marked_for_removal.size() != project_settings.session_file_names.size())
-            session_marked_for_removal.resize(project_settings.session_file_names.size(), false);
+        static std::set<SessionID> session_marked_for_removal;
 
         ImGui::Text("Select session(s) to remove:");
         ImGui::Separator();
 
-        for (size_t i = 0; i < project_settings.session_file_names.size(); i++)
+        for (const SessionID id : sessions.ids())
         {
-            bool checked = session_marked_for_removal[i];
-            if (ImGui::Checkbox(project_settings.session_file_names[i].c_str(), &checked))
-                session_marked_for_removal[i] = checked;
+            bool checked = session_marked_for_removal.contains(id);
+            ImGui::PushID(static_cast<int>(id));
+            const std::string label = std::to_string(id) + ": " + sessions.at(id).session_file_name;
+            if (ImGui::Checkbox(label.c_str(), &checked))
+            {
+                if (checked)
+                    session_marked_for_removal.insert(id);
+                else
+                    session_marked_for_removal.erase(id);
+            }
+            ImGui::PopID();
         }
 
         ImGui::Separator();
@@ -4516,7 +4390,7 @@ void display()
             removeSessions(session_marked_for_removal);
             session_marked_for_removal.clear();
 
-            if (!sessions.empty())
+            if (sessions.anyLoaded())
                 update_timestamp_offset();
             else
             {
@@ -4629,14 +4503,14 @@ void mouse(int glut_button, int state, int x, int y)
             !manipulate_active_edge)
         {
             // Loop closure picking, keys as in step 2: Shift picks the source scan, Ctrl the target
-            if ((sessions.size() > 0) && (number_visible_sessions > 0) && is_loop_closure_gui)
+            if (sessions.anyLoaded() && (number_visible_sessions > 0) && is_loop_closure_gui)
             {
                 getClosestTrajectoriesPoint(
                     sessions,
                     x,
                     y,
-                    first_session_index,
-                    second_session_index,
+                    first_session_id,
+                    second_session_id,
                     number_visible_sessions,
                     index_loop_closure_source,
                     index_loop_closure_target,
@@ -4781,7 +4655,7 @@ int main(int argc, char* argv[])
         if (!project_file.empty())
         {
             setLocationHintFromFile(project_file);
-            loadProject(project_file, project_settings);
+            loadProject(project_file);
         }
         if (!session_files.empty())
             setLocationHintFromFile(session_files.back());
@@ -4793,7 +4667,7 @@ int main(int argc, char* argv[])
 
         bool added = false;
         for (const auto& session_file : session_files)
-            added |= addSessionFile(session_file);
+            added |= addSessionFile(session_file) != InvalidSessionID;
         if (added)
             loadSessions();
 

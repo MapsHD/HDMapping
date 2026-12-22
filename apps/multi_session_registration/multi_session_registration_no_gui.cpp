@@ -29,6 +29,8 @@
 #endif
 
 #include "multi_session_factor_graph.h"
+#include "project_file.h"
+#include "session_store.h"
 
 std::string winTitle = std::string("Step 3 (Multi session registration) ") + HDMAPPING_CONFIGURE_PROJECT_VERSION;
 
@@ -50,8 +52,6 @@ bool calculate_offset = false;
 ObservationPicking observation_picking;
 int index_loop_closure_source = -1;
 int index_loop_closure_target = -1;
-int first_session_index = -1;
-int second_session_index = -1;
 double search_radius = 0.3;
 bool loaded_sessions = false;
 bool optimized = false;
@@ -66,25 +66,15 @@ bool update_rotation_center = false;
 bool is_settings_gui = true;
 
 int number_visible_sessions = 0;
-int index_gt = -1;
-int old_index_gt = -1;
-int index_gizmo = -1;
-int old_index_gizmo = -1;
 
 double time_stamp_offset = 0.0;
-
-struct ProjectSettings
-{
-    std::vector<std::string> session_file_names;
-};
 
 std::vector<Edge> edges;
 int index_active_edge = -1;
 bool manipulate_active_edge = false;
 bool edge_gizmo = false;
 
-ProjectSettings project_settings;
-std::vector<Session> sessions;
+SessionStore sessions;
 
 int viewer_reduce_rendered_trajectory = 1;
 namespace fs = std::filesystem;
@@ -319,59 +309,9 @@ void save_trajectories(
     }
 }
 
-bool save_project_settings(const std::string& file_name, const ProjectSettings& _project_settings)
+bool save_project_settings(const std::string& file_name)
 {
-    std::cout << "saving file: '" << file_name << "'" << std::endl;
-
-    nlohmann::json jj;
-
-    nlohmann::json jsession_file_names;
-    for (const auto& pc : _project_settings.session_file_names)
-    {
-        nlohmann::json jfn{ { "session_file_name", toSessionPath(pc, file_name) } };
-        jsession_file_names.push_back(jfn);
-    }
-    jj["session_file_names"] = jsession_file_names;
-
-    nlohmann::json jloop_closure_edges;
-    for (const auto& edge : edges)
-    {
-        nlohmann::json jloop_closure_edge{
-            { "px", edge.relative_pose_tb.px },
-            { "py", edge.relative_pose_tb.py },
-            { "pz", edge.relative_pose_tb.pz },
-            { "om", edge.relative_pose_tb.om },
-            { "fi", edge.relative_pose_tb.fi },
-            { "ka", edge.relative_pose_tb.ka },
-            { "w_px", edge.relative_pose_tb_weights.px },
-            { "w_py", edge.relative_pose_tb_weights.py },
-            { "w_pz", edge.relative_pose_tb_weights.pz },
-            { "w_om", edge.relative_pose_tb_weights.om },
-            { "w_fi", edge.relative_pose_tb_weights.fi },
-            { "w_ka", edge.relative_pose_tb_weights.ka },
-            { "index_from", edge.index_from },
-            { "index_to", edge.index_to },
-            { "is_fixed_px", edge.is_fixed_px },
-            { "is_fixed_py", edge.is_fixed_py },
-            { "is_fixed_pz", edge.is_fixed_pz },
-            { "is_fixed_om", edge.is_fixed_om },
-            { "is_fixed_fi", edge.is_fixed_fi },
-            { "is_fixed_ka", edge.is_fixed_ka },
-            { "index_session_from", edge.index_session_from },
-            { "index_session_to", edge.index_session_to },
-        };
-        jloop_closure_edges.push_back(jloop_closure_edge);
-    }
-    jj["loop_closure_edges"] = jloop_closure_edges;
-    jj["build_info"] = buildInfoJson();
-
-    std::ofstream fs(file_name);
-    if (!fs.good())
-        return false;
-    fs << jj.dump(2);
-    fs.close();
-
-    return true;
+    return saveProjectFile(file_name, sessions, edges);
 }
 
 void update_timestamp_offset()
@@ -379,8 +319,9 @@ void update_timestamp_offset()
     std::cout << "update_timestamp" << std::endl;
     time_stamp_offset = std::numeric_limits<double>::max();
 
-    for (const auto& s : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
+        const Session& s = sessions.at(id);
         if (!s.point_clouds_container.point_clouds.empty() && !s.point_clouds_container.point_clouds[0].local_trajectory.empty())
         {
             double ts = s.point_clouds_container.point_clouds[0].local_trajectory[0].timestamps.first;
@@ -392,30 +333,31 @@ void update_timestamp_offset()
     std::cout << "new time_stamp_offset = " << time_stamp_offset << std::endl;
 }
 
-bool revert(std::vector<Session>& sessions)
+bool revert(SessionStore& sessions)
 {
-    for (auto& session : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
-        for (auto& pc : session.point_clouds_container.point_clouds)
+        for (auto& pc : sessions.at(id).point_clouds_container.point_clouds)
             pc.m_pose = pc.m_pose_temp;
     }
     return true;
 }
 
-bool revert_to_initial(std::vector<Session>& sessions)
+bool revert_to_initial(SessionStore& sessions)
 {
-    for (auto& session : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
-        for (auto& pc : session.point_clouds_container.point_clouds)
+        for (auto& pc : sessions.at(id).point_clouds_container.point_clouds)
             pc.m_pose = pc.m_initial_pose;
     }
     return true;
 }
 
-bool save_results(std::vector<Session>& sessions)
+bool save_results(SessionStore& sessions)
 {
-    for (auto& session : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
+        Session& session = sessions.at(id);
         if (!session.is_ground_truth)
         {
             // Sessions loaded from a single point cloud live in memory only and have no poses file
@@ -428,69 +370,10 @@ bool save_results(std::vector<Session>& sessions)
     return true;
 }
 
-bool loadProject(const std::string& file_name, ProjectSettings& _project_settings)
+bool loadProject(const std::string& file_name)
 {
-    std::cout << "Opening project file: '" << file_name << "'\n";
-
-    try
-    {
-        std::ifstream fs(file_name);
-        if (!fs.good())
-            return false;
-        nlohmann::json data = nlohmann::json::parse(fs);
-        fs.close();
-
-        _project_settings.session_file_names.clear();
-
-        std::cout << "Contained sessions:\n";
-
-        for (const auto& fn_json : data["session_file_names"])
-        {
-            const std::string fn = resolveProjectPath(fn_json["session_file_name"].get<std::string>(), file_name);
-            _project_settings.session_file_names.push_back(fn);
-            std::cout << "'" << fn << "'";
-            if (!fs::exists(fn))
-                std::cout << "  (WARNING: session file does not exist! Please manually adapt path)";
-            std::cout << "\n";
-        }
-
-        edges.clear();
-        for (const auto& edge_json : data["loop_closure_edges"])
-        {
-            Edge edge;
-            edge.index_from = edge_json["index_from"];
-            edge.index_to = edge_json["index_to"];
-            edge.is_fixed_fi = edge_json["is_fixed_fi"];
-            edge.is_fixed_ka = edge_json["is_fixed_ka"];
-            edge.is_fixed_om = edge_json["is_fixed_om"];
-            edge.is_fixed_px = edge_json["is_fixed_px"];
-            edge.is_fixed_py = edge_json["is_fixed_py"];
-            edge.is_fixed_pz = edge_json["is_fixed_pz"];
-            edge.relative_pose_tb.fi = edge_json["fi"];
-            edge.relative_pose_tb.ka = edge_json["ka"];
-            edge.relative_pose_tb.om = edge_json["om"];
-            edge.relative_pose_tb.px = edge_json["px"];
-            edge.relative_pose_tb.py = edge_json["py"];
-            edge.relative_pose_tb.pz = edge_json["pz"];
-            edge.relative_pose_tb_weights.fi = edge_json["w_fi"];
-            edge.relative_pose_tb_weights.ka = edge_json["w_ka"];
-            edge.relative_pose_tb_weights.om = edge_json["w_om"];
-            edge.relative_pose_tb_weights.px = edge_json["w_px"];
-            edge.relative_pose_tb_weights.py = edge_json["w_py"];
-            edge.relative_pose_tb_weights.pz = edge_json["w_pz"];
-            edge.index_session_from = edge_json["index_session_from"];
-            edge.index_session_to = edge_json["index_session_to"];
-            edges.push_back(edge);
-        }
-
-        std::cout << "Found " << edges.size() << "edges\nOpening done\n";
-
-        return true;
-    } catch (std::exception& e)
-    {
-        std::cout << "can't load project settings: " << e.what() << std::endl;
+    if (!loadProjectFile(file_name, sessions, edges))
         return false;
-    }
 
     loaded_sessions = false;
     time_stamp_offset = 0.0;
@@ -505,7 +388,7 @@ void openProject()
 
     if (input_file_name.size() > 0)
     {
-        loadProject(fs::path(input_file_name).string(), project_settings);
+        loadProject(fs::path(input_file_name).string());
     }
 }
 
@@ -518,7 +401,7 @@ void addSession()
         for (const auto& input_file_name : input_file_names)
         {
             std::cout << "Adding session file: '" << input_file_name << "'" << std::endl;
-            project_settings.session_file_names.push_back(input_file_name);
+            sessions.add(input_file_name);
         }
 
         loaded_sessions = false;
@@ -528,11 +411,12 @@ void addSession()
 
 void loadSessions()
 {
-    sessions.clear();
-    for (const auto& ps : project_settings.session_file_names)
+    for (const SessionID id : sessions.ids())
     {
+        const std::string path = sessions.at(id).session_file_name;
         Session session;
-        session.load(fs::path(ps).string(), is_decimate, bucket_x, bucket_y, bucket_z, calculate_offset);
+        session.load(fs::path(path).string(), is_decimate, bucket_x, bucket_y, bucket_z, calculate_offset);
+        session.session_file_name = path;
 
         // making sure irelevant session specific settings that could affect rendering are off
         session.point_clouds_container.xz_intersection = false;
@@ -548,56 +432,33 @@ void loadSessions()
         session.point_clouds_container.xy_grid_1x1 = false;
         session.point_clouds_container.xy_grid_01x01 = false;
 
-        sessions.push_back(session);
-        if (session.is_ground_truth)
-            index_gt = sessions.size() - 1;
+        sessions.at(id) = std::move(session);
+        sessions.setLoaded(id, true);
     }
     loaded_sessions = true;
 
-    // reorder
-    std::vector<Session> sessions_reorder;
-    std::vector<std::string> session_file_names_reordered;
-
-    std::map<int, int> map_reorder;
-    // project_settings.session_file_names.
-    int new_index = 0;
-    for (size_t i = 0; i < sessions.size(); i++)
-    {
-        if (sessions[i].is_ground_truth)
-        {
-            sessions_reorder.push_back(sessions[i]);
-            session_file_names_reordered.push_back(project_settings.session_file_names[i]);
-            map_reorder[i] = new_index++;
-        }
-    }
-    for (size_t i = 0; i < sessions.size(); i++)
-    {
-        if (!sessions[i].is_ground_truth)
-        {
-            sessions_reorder.push_back(sessions[i]);
-            session_file_names_reordered.push_back(project_settings.session_file_names[i]);
-            map_reorder[i] = new_index++;
-        }
-    }
-    sessions = sessions_reorder;
-    project_settings.session_file_names = session_file_names_reordered;
-
-    for (auto& e : edges)
-    {
-        e.index_session_from = map_reorder[e.index_session_from];
-        e.index_session_to = map_reorder[e.index_session_to];
-    }
+    // reorder: ground truth sessions first
+    std::vector<SessionID> order;
+    for (const SessionID id : sessions.ids())
+        if (sessions.at(id).is_ground_truth)
+            order.push_back(id);
+    for (const SessionID id : sessions.ids())
+        if (!sessions.at(id).is_ground_truth)
+            order.push_back(id);
+    sessions.setOrder(order);
 
     std::cout << "sessions reordered, ground truth should be in front" << std::endl;
-    for (const auto& s : sessions)
+    for (const SessionID id : sessions.ids())
     {
+        const Session& s = sessions.at(id);
         std::cout << "session: '" << s.session_file_name << "' ground truth [" << int(s.is_ground_truth) << "]" << std::endl;
     }
 
     // update time_stamp_offset
     std::cout << "update time_stamp_offset" << std::endl;
-    for (const auto& s : sessions)
+    for (const SessionID id : sessions.loadedIds())
     {
+        const Session& s = sessions.at(id);
         if (s.point_clouds_container.point_clouds.size() > 0)
         {
             if (s.point_clouds_container.point_clouds[0].local_trajectory.size() > 0)
@@ -613,14 +474,11 @@ void loadSessions()
 
 void save_all_sessions_as_tum_cli()
 {
-    for (size_t i = 0; i < project_settings.session_file_names.size(); ++i)
+    for (const SessionID id : sessions.loadedIds())
     {
-        if (i >= sessions.size())
-            continue;
+        Session& session = sessions.at(id);
 
-        Session& session = sessions[i];
-
-        std::filesystem::path session_path = std::filesystem::path(project_settings.session_file_names[i]);
+        std::filesystem::path session_path = std::filesystem::path(session.session_file_name);
 
         std::filesystem::path parent = session_path.parent_path().parent_path().parent_path();
 
@@ -670,23 +528,25 @@ void save_all_sessions_as_tum_cli()
 
 void set_sessions_to_origin()
 {
+    const std::vector<SessionID> ids = sessions.loadedIds();
     bool is_first_gt = false;
 
-    if (!sessions.empty() && sessions[0].is_ground_truth)
+    if (!ids.empty() && sessions.at(ids[0]).is_ground_truth)
         is_first_gt = true;
 
     Eigen::Affine3d m_gt = Eigen::Affine3d::Identity();
 
-    if (!sessions.empty())
+    if (!ids.empty())
     {
+        const Session& first = sessions.at(ids[0]);
         int ipc = -1;
         int ilt = -1;
 
-        for (size_t a = 0; a < sessions[0].point_clouds_container.point_clouds.size(); a++)
+        for (size_t a = 0; a < first.point_clouds_container.point_clouds.size(); a++)
         {
-            for (size_t b = 0; b < sessions[0].point_clouds_container.point_clouds[a].local_trajectory.size(); b++)
+            for (size_t b = 0; b < first.point_clouds_container.point_clouds[a].local_trajectory.size(); b++)
             {
-                if (sessions[0].point_clouds_container.point_clouds[a].local_trajectory[b].timestamps.first > time_stamp_offset)
+                if (first.point_clouds_container.point_clouds[a].local_trajectory[b].timestamps.first > time_stamp_offset)
                 {
                     ipc = a;
                     ilt = b;
@@ -700,13 +560,14 @@ void set_sessions_to_origin()
 
         if (ipc != -1)
         {
-            m_gt = sessions[0].point_clouds_container.point_clouds[ipc].m_pose *
-                sessions[0].point_clouds_container.point_clouds[ipc].local_trajectory[ilt].m_pose;
+            m_gt = first.point_clouds_container.point_clouds[ipc].m_pose *
+                first.point_clouds_container.point_clouds[ipc].local_trajectory[ilt].m_pose;
         }
     }
 
-    for (auto& session : sessions)
+    for (const SessionID id : ids)
     {
+        Session& session = sessions.at(id);
         if (is_first_gt && session.is_ground_truth)
             continue;
 
@@ -750,7 +611,6 @@ int run_multi_session_registration(const std::vector<std::string>& session_files
     try
     {
         // czyścimy poprzednie
-        project_settings.session_file_names.clear();
         sessions.clear();
 
         // odpowiednik addSession()
@@ -758,7 +618,7 @@ int run_multi_session_registration(const std::vector<std::string>& session_files
         {
             std::cout << "Adding session file: '" << input_file_name << "'\n";
 
-            project_settings.session_file_names.push_back(input_file_name);
+            sessions.add(input_file_name);
         }
 
         loaded_sessions = false;
@@ -780,8 +640,9 @@ int run_multi_session_registration(const std::vector<std::string>& session_files
 
         std::cout << "=== Saving results BEFORE set_to_origin ===" << std::endl;
 
-        for (auto& session : sessions)
+        for (const SessionID id : sessions.loadedIds())
         {
+            const Session& session = sessions.at(id);
             if (!session.is_ground_truth)
             {
                 std::cout << "Saving poses to: " << session.point_clouds_container.poses_file_name << std::endl;

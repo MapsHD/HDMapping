@@ -3,17 +3,28 @@
 #include <Core/m_estimators.h>
 #include <Core/utils.hpp>
 
+#include <unordered_map>
+
 #include <python-scripts/constraints/relative_pose_tait_bryan_cw_jacobian.h>
 #include <python-scripts/constraints/relative_pose_tait_bryan_wc_jacobian.h>
 #include <python-scripts/point-to-feature-metrics/point_to_line_tait_bryan_wc_jacobian.h>
 #include <python-scripts/point-to-feature-metrics/point_to_plane_tait_bryan_wc_jacobian.h>
 #include <python-scripts/point-to-point-metrics/point_to_point_source_to_target_tait_bryan_wc_jacobian.h>
 
-bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, TaitBryanPose motion_model_weights)
+bool optimize(SessionStore& store, const std::vector<Edge>& edges, TaitBryanPose motion_model_weights)
 {
-    for (auto& session : sessions)
+    // The graph numbers the scans of all loaded sessions one after another, in project order.
+    std::vector<Session*> sessions;
+    std::unordered_map<SessionID, size_t> session_index;
+    for (const SessionID id : store.loadedIds())
     {
-        for (auto& pc : session.point_clouds_container.point_clouds)
+        session_index[id] = sessions.size();
+        sessions.push_back(&store.at(id));
+    }
+
+    for (auto* session : sessions)
+    {
+        for (auto& pc : session->point_clouds_container.point_clouds)
             pc.m_pose_temp = pc.m_pose;
     }
 
@@ -29,18 +40,18 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
 
     for (size_t i = 0; i < sessions.size(); i++)
     {
-        sum += sessions[i].point_clouds_container.point_clouds.size();
+        sum += sessions[i]->point_clouds_container.point_clouds.size();
         sums.push_back(sum);
 
-        for (size_t j = 0; j < sessions[i].point_clouds_container.point_clouds.size(); j++)
+        for (size_t j = 0; j < sessions[i]->point_clouds_container.point_clouds.size(); j++)
         {
-            vfixed_x.push_back(sessions[i].point_clouds_container.point_clouds[j].fixed_x);
-            vfixed_y.push_back(sessions[i].point_clouds_container.point_clouds[j].fixed_y);
-            vfixed_z.push_back(sessions[i].point_clouds_container.point_clouds[j].fixed_z);
+            vfixed_x.push_back(sessions[i]->point_clouds_container.point_clouds[j].fixed_x);
+            vfixed_y.push_back(sessions[i]->point_clouds_container.point_clouds[j].fixed_y);
+            vfixed_z.push_back(sessions[i]->point_clouds_container.point_clouds[j].fixed_z);
 
-            vfixed_om.push_back(sessions[i].point_clouds_container.point_clouds[j].fixed_om);
-            vfixed_fi.push_back(sessions[i].point_clouds_container.point_clouds[j].fixed_fi);
-            vfixed_ka.push_back(sessions[i].point_clouds_container.point_clouds[j].fixed_ka);
+            vfixed_om.push_back(sessions[i]->point_clouds_container.point_clouds[j].fixed_om);
+            vfixed_fi.push_back(sessions[i]->point_clouds_container.point_clouds[j].fixed_fi);
+            vfixed_ka.push_back(sessions[i]->point_clouds_container.point_clouds[j].fixed_ka);
         }
     }
 
@@ -51,11 +62,11 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
 
     for (size_t j = 0; j < sessions.size(); j++)
     {
-        for (size_t i = 0; i < sessions[j].point_clouds_container.point_clouds.size(); i++)
+        for (size_t i = 0; i < sessions[j]->point_clouds_container.point_clouds.size(); i++)
         {
-            m_poses.push_back(sessions[j].point_clouds_container.point_clouds[i].m_pose);
-            poses_motion_model.push_back(sessions[j].point_clouds_container.point_clouds[i].m_initial_pose);
-            // poses_motion_model.push_back(sessions[j].point_clouds_container.point_clouds[i].m_pose);
+            m_poses.push_back(sessions[j]->point_clouds_container.point_clouds[i].m_pose);
+            poses_motion_model.push_back(sessions[j]->point_clouds_container.point_clouds[i].m_initial_pose);
+            // poses_motion_model.push_back(sessions[j]->point_clouds_container.point_clouds[i].m_pose);
             index_trajectory.push_back(j);
         }
     }
@@ -69,17 +80,17 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
     // std::vector<int> indexes_ground_truth;
     for (size_t j = 0; j < sessions.size(); j++)
     {
-        for (size_t i = 0; i < sessions[j].point_clouds_container.point_clouds.size(); i++)
+        for (size_t i = 0; i < sessions[j]->point_clouds_container.point_clouds.size(); i++)
         {
             if (is_wc)
             {
-                poses.push_back(pose_tait_bryan_from_affine_matrix(sessions[j].point_clouds_container.point_clouds[i].m_pose));
+                poses.push_back(pose_tait_bryan_from_affine_matrix(sessions[j]->point_clouds_container.point_clouds[i].m_pose));
             }
             else if (is_cw)
             {
-                poses.push_back(pose_tait_bryan_from_affine_matrix(sessions[j].point_clouds_container.point_clouds[i].m_pose.inverse()));
+                poses.push_back(pose_tait_bryan_from_affine_matrix(sessions[j]->point_clouds_container.point_clouds[i].m_pose.inverse()));
             }
-            // if (sessions[j].is_ground_truth)
+            // if (sessions[j]->is_ground_truth)
             //{
             //     indexes_ground_truth.push_back(poses.size() - 1);
             // }
@@ -100,8 +111,6 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
             Edge edge;
             edge.index_from = i - 1;
             edge.index_to = i;
-            edge.index_session_from = -1;
-            edge.index_session_to = -1;
             edge.relative_pose_tb = pose_tait_bryan_from_affine_matrix(m_rel);
             edge.relative_pose_tb_weights.om = 1.0 / (motion_model_weights.om * DEG_TO_RAD * motion_model_weights.om * DEG_TO_RAD);
             edge.relative_pose_tb_weights.fi = 1.0 / (motion_model_weights.fi * DEG_TO_RAD * motion_model_weights.fi * DEG_TO_RAD);
@@ -118,13 +127,13 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
 
     for (size_t i = 0; i < sessions.size(); i++)
     {
-        for (size_t j = 0; j < sessions[i].pose_graph_loop_closure.edges.size(); j++)
+        for (size_t j = 0; j < sessions[i]->pose_graph_loop_closure.edges.size(); j++)
         {
             Edge edge;
-            edge.index_from = sessions[i].pose_graph_loop_closure.edges[j].index_from + sums[i];
-            edge.index_to = sessions[i].pose_graph_loop_closure.edges[j].index_to + sums[i];
-            edge.relative_pose_tb = sessions[i].pose_graph_loop_closure.edges[j].relative_pose_tb;
-            edge.relative_pose_tb_weights = sessions[i].pose_graph_loop_closure.edges[j].relative_pose_tb_weights;
+            edge.index_from = sessions[i]->pose_graph_loop_closure.edges[j].index_from + sums[i];
+            edge.index_to = sessions[i]->pose_graph_loop_closure.edges[j].index_to + sums[i];
+            edge.relative_pose_tb = sessions[i]->pose_graph_loop_closure.edges[j].relative_pose_tb;
+            edge.relative_pose_tb_weights = sessions[i]->pose_graph_loop_closure.edges[j].relative_pose_tb_weights;
             // edge.is_fixed_fi = ToDo
             all_edges.push_back(edge);
         }
@@ -132,11 +141,13 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
 
     for (size_t i = 0; i < edges.size(); i++)
     {
-        if (!edges[i].is_valid)
+        const auto from = session_index.find(edges[i].session_id_from);
+        const auto to = session_index.find(edges[i].session_id_to);
+        if (!edges[i].is_valid || from == session_index.end() || to == session_index.end())
             continue;
         Edge edge;
-        edge.index_from = edges[i].index_from + sums[edges[i].index_session_from];
-        edge.index_to = edges[i].index_to + sums[edges[i].index_session_to];
+        edge.index_from = edges[i].index_from + sums[from->second];
+        edge.index_to = edges[i].index_to + sums[to->second];
         edge.relative_pose_tb = edges[i].relative_pose_tb;
         edge.relative_pose_tb_weights = edges[i].relative_pose_tb_weights;
         // edge.is_fixed_fi = ToDo
@@ -419,19 +430,21 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
 
         for (size_t j = 0; j < sessions.size(); j++)
         {
-            for (size_t jj = 0; jj < sessions[j].ground_control_points.gpcs.size(); jj++)
+            for (size_t jj = 0; jj < sessions[j]->ground_control_points.gpcs.size(); jj++)
             {
-                if (!is_linked(sessions[j].ground_control_points.gpcs[jj], sessions[j].point_clouds_container))
+                if (!is_linked(sessions[j]->ground_control_points.gpcs[jj], sessions[j]->point_clouds_container))
                     continue;
                 Eigen::Vector3d p_s =
                     sessions[j]
-                        .point_clouds_container.point_clouds[sessions[j].ground_control_points.gpcs[jj].index_to_node_inner]
-                        .local_trajectory[sessions[j].ground_control_points.gpcs[jj].index_to_node_outer]
+                        ->point_clouds_container.point_clouds[sessions[j]->ground_control_points.gpcs[jj].index_to_node_inner]
+                        .local_trajectory[sessions[j]->ground_control_points.gpcs[jj].index_to_node_outer]
                         .m_pose.translation();
                 Eigen::Matrix<double, 3, 6, Eigen::RowMajor> jacobian;
                 TaitBryanPose pose_s;
                 pose_s = pose_tait_bryan_from_affine_matrix(
-                    sessions[j].point_clouds_container.point_clouds[sessions[j].ground_control_points.gpcs[jj].index_to_node_inner].m_pose);
+                    sessions[j]
+                        ->point_clouds_container.point_clouds[sessions[j]->ground_control_points.gpcs[jj].index_to_node_inner]
+                        .m_pose);
                 point_to_point_source_to_target_tait_bryan_wc_jacobian(
                     jacobian, pose_s.px, pose_s.py, pose_s.pz, pose_s.om, pose_s.fi, pose_s.ka, p_s.x(), p_s.y(), p_s.z());
 
@@ -439,9 +452,9 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                 double delta_y;
                 double delta_z;
                 Eigen::Vector3d p_t(
-                    sessions[j].ground_control_points.gpcs[jj].x,
-                    sessions[j].ground_control_points.gpcs[jj].y,
-                    sessions[j].ground_control_points.gpcs[jj].z + sessions[j].ground_control_points.gpcs[jj].lidar_height_above_ground);
+                    sessions[j]->ground_control_points.gpcs[jj].x,
+                    sessions[j]->ground_control_points.gpcs[jj].y,
+                    sessions[j]->ground_control_points.gpcs[jj].z + sessions[j]->ground_control_points.gpcs[jj].lidar_height_above_ground);
                 point_to_point_source_to_target_tait_bryan_wc(
                     delta_x,
                     delta_y,
@@ -460,7 +473,7 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                     p_t.z());
 
                 int ir = tripletListB.size();
-                int ic = sessions[j].ground_control_points.gpcs[jj].index_to_node_inner * 6 + sums[j] * 6;
+                int ic = sessions[j]->ground_control_points.gpcs[jj].index_to_node_inner * 6 + sums[j] * 6;
 
                 for (int row = 0; row < 3; row++)
                 {
@@ -475,17 +488,17 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                 tripletListP.emplace_back(
                     ir + 0,
                     ir + 0,
-                    (1.0 / (sessions[j].ground_control_points.gpcs[jj].sigma_x * sessions[j].ground_control_points.gpcs[jj].sigma_x)) *
+                    (1.0 / (sessions[j]->ground_control_points.gpcs[jj].sigma_x * sessions[j]->ground_control_points.gpcs[jj].sigma_x)) *
                         get_cauchy_w(delta_x, 1));
                 tripletListP.emplace_back(
                     ir + 1,
                     ir + 1,
-                    (1.0 / (sessions[j].ground_control_points.gpcs[jj].sigma_y * sessions[j].ground_control_points.gpcs[jj].sigma_y)) *
+                    (1.0 / (sessions[j]->ground_control_points.gpcs[jj].sigma_y * sessions[j]->ground_control_points.gpcs[jj].sigma_y)) *
                         get_cauchy_w(delta_y, 1));
                 tripletListP.emplace_back(
                     ir + 2,
                     ir + 2,
-                    (1.0 / (sessions[j].ground_control_points.gpcs[jj].sigma_z * sessions[j].ground_control_points.gpcs[jj].sigma_z)) *
+                    (1.0 / (sessions[j]->ground_control_points.gpcs[jj].sigma_z * sessions[j]->ground_control_points.gpcs[jj].sigma_z)) *
                         get_cauchy_w(delta_z, 1));
 
                 tripletListB.emplace_back(ir, 0, delta_x);
@@ -499,9 +512,9 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
         ///////////////////////////////////////////////////////
         for (size_t i = 0; i < sessions.size(); i++)
         {
-            for (size_t index_pose = 0; index_pose < sessions[i].point_clouds_container.point_clouds.size(); index_pose++)
+            for (size_t index_pose = 0; index_pose < sessions[i]->point_clouds_container.point_clouds.size(); index_pose++)
             {
-                if (sessions[i].point_clouds_container.point_clouds[index_pose].fixed_x || sessions[i].is_ground_truth)
+                if (sessions[i]->point_clouds_container.point_clouds[index_pose].fixed_x || sessions[i]->is_ground_truth)
                 {
                     int ir = tripletListB.size();
                     int ic = (index_pose + sums[i]) * 6;
@@ -510,7 +523,7 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                     tripletListB.emplace_back(ir, 0, 0);
                 }
 
-                if (sessions[i].point_clouds_container.point_clouds[index_pose].fixed_y || sessions[i].is_ground_truth)
+                if (sessions[i]->point_clouds_container.point_clouds[index_pose].fixed_y || sessions[i]->is_ground_truth)
                 {
                     int ir = tripletListB.size();
                     int ic = (index_pose + sums[i]) * 6 + 1;
@@ -519,7 +532,7 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                     tripletListB.emplace_back(ir, 0, 0);
                 }
 
-                if (sessions[i].point_clouds_container.point_clouds[index_pose].fixed_z || sessions[i].is_ground_truth)
+                if (sessions[i]->point_clouds_container.point_clouds[index_pose].fixed_z || sessions[i]->is_ground_truth)
                 {
                     int ir = tripletListB.size();
                     int ic = (index_pose + sums[i]) * 6 + 2;
@@ -528,7 +541,7 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                     tripletListB.emplace_back(ir, 0, 0);
                 }
 
-                if (sessions[i].point_clouds_container.point_clouds[index_pose].fixed_om || sessions[i].is_ground_truth)
+                if (sessions[i]->point_clouds_container.point_clouds[index_pose].fixed_om || sessions[i]->is_ground_truth)
                 {
                     int ir = tripletListB.size();
                     int ic = (index_pose + sums[i]) * 6 + 3;
@@ -537,7 +550,7 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                     tripletListB.emplace_back(ir, 0, 0);
                 }
 
-                if (sessions[i].point_clouds_container.point_clouds[index_pose].fixed_fi || sessions[i].is_ground_truth)
+                if (sessions[i]->point_clouds_container.point_clouds[index_pose].fixed_fi || sessions[i]->is_ground_truth)
                 {
                     int ir = tripletListB.size();
                     int ic = (index_pose + sums[i]) * 6 + 4;
@@ -546,7 +559,7 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                     tripletListB.emplace_back(ir, 0, 0);
                 }
 
-                if (sessions[i].point_clouds_container.point_clouds[index_pose].fixed_ka || sessions[i].is_ground_truth)
+                if (sessions[i]->point_clouds_container.point_clouds[index_pose].fixed_ka || sessions[i]->is_ground_truth)
                 {
                     int ir = tripletListB.size();
                     int ic = (index_pose + sums[i]) * 6 + 5;
@@ -562,9 +575,9 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
 
         for (size_t j = 0; j < sessions.size(); j++)
         {
-            for (size_t index_pose = 0; index_pose < sessions[j].point_clouds_container.point_clouds.size(); index_pose++)
+            for (size_t index_pose = 0; index_pose < sessions[j]->point_clouds_container.point_clouds.size(); index_pose++)
             {
-                const auto& pc = sessions[j].point_clouds_container.point_clouds[index_pose];
+                const auto& pc = sessions[j]->point_clouds_container.point_clouds[index_pose];
                 if (!pc.fuse_inclination_from_IMU)
                 {
                     continue;
@@ -694,8 +707,8 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
         for (size_t j = 0; j < sessions.size(); j++)
         {
             // CPs
-            auto& cps = sessions[j].control_points;
-            auto& point_clouds_container = sessions[j].point_clouds_container;
+            auto& cps = sessions[j]->control_points;
+            auto& point_clouds_container = sessions[j]->point_clouds_container;
 
             for (int i = 0; i < cps.cps.size(); i++)
             {
@@ -908,23 +921,23 @@ bool optimize(std::vector<Session>& sessions, const std::vector<Edge>& edges, Ta
                     if (index_trajectory[i - 1] != index_trajectory[i])
                         index = 0;
                 }
-                // if (!sessions[index_trajectory[i]].is_ground_truth)
+                // if (!sessions[index_trajectory[i]]->is_ground_truth)
                 //{
-                sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].m_pose = m_poses[i];
-                sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].pose =
-                    pose_tait_bryan_from_affine_matrix(sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].m_pose);
-                sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].gui_translation[0] =
-                    sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].pose.px;
-                sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].gui_translation[1] =
-                    sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].pose.py;
-                sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].gui_translation[2] =
-                    sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].pose.pz;
-                sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].gui_rotation[0] =
-                    rad2deg(sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].pose.om);
-                sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].gui_rotation[1] =
-                    rad2deg(sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].pose.fi);
-                sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].gui_rotation[2] =
-                    rad2deg(sessions[index_trajectory[i]].point_clouds_container.point_clouds[index].pose.ka);
+                sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].m_pose = m_poses[i];
+                sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].pose =
+                    pose_tait_bryan_from_affine_matrix(sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].m_pose);
+                sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].gui_translation[0] =
+                    sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].pose.px;
+                sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].gui_translation[1] =
+                    sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].pose.py;
+                sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].gui_translation[2] =
+                    sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].pose.pz;
+                sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].gui_rotation[0] =
+                    rad2deg(sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].pose.om);
+                sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].gui_rotation[1] =
+                    rad2deg(sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].pose.fi);
+                sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].gui_rotation[2] =
+                    rad2deg(sessions[index_trajectory[i]]->point_clouds_container.point_clouds[index].pose.ka);
                 //}
                 index++;
             }

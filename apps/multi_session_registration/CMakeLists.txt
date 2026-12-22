@@ -7,7 +7,9 @@ set(SOURCES
     multi_session_registration.cpp
     multi_session_factor_graph.cpp
     gizmo_pivot.cpp
+    project_file.cpp
     raylib_utils.cpp
+    session_store.cpp
 )
 
 # Windows: add resource file

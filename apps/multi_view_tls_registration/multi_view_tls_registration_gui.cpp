@@ -129,6 +129,7 @@
 #include <RaylibWidgets/CompassRuler.h>
 #include <RaylibWidgets/MeasureTool.h>
 #include <RaylibWidgets/OrbitCamera.h>
+#include <RaylibWidgets/OrthoGizmo.h>
 #include <RaylibWidgets/PlatformKeys.h>
 #include <RaylibWidgets/PointPicking.h>
 #include <RaylibWidgets/RayPlaneD.h>
@@ -5196,7 +5197,7 @@ void lioSegmentsGizmo()
                 ImGuizmo::Manipulate(
                     app_state.camera.orthoGizmoView,
                     app_state.camera.orthoProjection,
-                    ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y | ImGuizmo::ROTATE_Z,
+                    raylib_widgets::orthoGizmoOperation(app_state.camera),
                     ImGuizmo::WORLD,
                     m_gizmo,
                     NULL);
@@ -5323,8 +5324,7 @@ void display()
         // Still updating app_state.viewLocal for the compass -- the rest of
         // the original updateOrthoView() (rlOrtho + the ortho gizmo lookAt)
         // now lives in raylib_widgets::OrbitCamera::updateOrtho().
-        app_state.viewLocal.rotate(
-            Eigen::AngleAxisf((app_state.camera.euler.rotateX + app_state.camera.euler.rotateY) * DEG_TO_RAD, Eigen::Vector3f::UnitZ()));
+        app_state.viewLocal.rotate(app_state.camera.orthoViewRotation());
         app_state.camera.updateOrtho(ratio);
     }
 
@@ -5680,7 +5680,7 @@ void display()
                     ImGuizmo::Manipulate(
                         app_state.camera.orthoGizmoView,
                         app_state.camera.orthoProjection,
-                        ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y | ImGuizmo::ROTATE_Z,
+                        raylib_widgets::orthoGizmoOperation(app_state.camera),
                         ImGuizmo::WORLD,
                         m_gizmo,
                         NULL);
@@ -6899,7 +6899,8 @@ void display()
 
             if (ImGui::MenuItem("Orthographic", "key O", &app_state.camera.isOrtho))
             {
-                if (app_state.camera.isOrtho)
+                // The top view starts north up; a side view keeps its direction.
+                if (app_state.camera.isOrtho && !app_state.camera.orthoSideView)
                 {
                     app_state.camera.startEulerTransition(
                         0.0f, 0.0f, app_state.camera.euler.translate, app_state.camera.euler.rotationCenter);
@@ -7203,6 +7204,7 @@ void translate_gui()
         translate_tool.transform = Eigen::Affine3d::Identity();
 
         app_state.camera.isOrtho = true;
+        app_state.camera.orthoSideView = false;
         app_state.camera.startEulerTransition(0.0f, 0.0f, app_state.camera.euler.translate, app_state.camera.euler.rotationCenter);
 
         SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);

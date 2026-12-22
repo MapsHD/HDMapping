@@ -49,6 +49,7 @@
 #include <HDMapping/SessionPaths.h>
 
 #include <RaylibWidgets/MeasureTool.h>
+#include <RaylibWidgets/OrthoGizmo.h>
 #include <RaylibWidgets/PlatformKeys.h>
 #include <RaylibWidgets/SectionTool.h>
 
@@ -3360,12 +3361,7 @@ void display()
             }
             else
                 ImGuizmo::Manipulate(
-                    m_ortho_gizmo_view,
-                    m_ortho_projection,
-                    ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y | ImGuizmo::ROTATE_Z,
-                    ImGuizmo::WORLD,
-                    m_gizmo,
-                    NULL);
+                    m_ortho_gizmo_view, m_ortho_projection, raylib_widgets::orthoGizmoOperation(camera), ImGuizmo::WORLD, m_gizmo, NULL);
 
             const bool dragging = ImGuizmo::IsUsing();
             gizmo_hovered = gizmo_enabled && ImGuizmo::IsOver();
@@ -3442,12 +3438,7 @@ void display()
             }
             else
                 ImGuizmo::Manipulate(
-                    m_ortho_gizmo_view,
-                    m_ortho_projection,
-                    ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y | ImGuizmo::ROTATE_Z,
-                    ImGuizmo::WORLD,
-                    m_gizmo,
-                    NULL);
+                    m_ortho_gizmo_view, m_ortho_projection, raylib_widgets::orthoGizmoOperation(camera), ImGuizmo::WORLD, m_gizmo, NULL);
             gizmo_hovered = ImGuizmo::IsOver();
 
             Eigen::Affine3d m_g = Eigen::Affine3d::Identity();
@@ -4261,7 +4252,8 @@ void display()
 
             if (ImGui::MenuItem("Orthographic", "key O", &is_ortho))
             {
-                if (is_ortho)
+                // The top view starts north up; a side view keeps its direction.
+                if (is_ortho && !camera.orthoSideView)
                 {
                     new_rotation_center = rotation_center;
                     new_rotate_x = 0.0;

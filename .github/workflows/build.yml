@@ -191,3 +191,15 @@ jobs:
           cp "$raw"/{imu000{0,1}.csv,lidar000{0,1}.{laz,sn},status000{0,1}.json} "$sample/"
           build/bin/lidar_odometry_step_1 "$sample"
           test -s "$sample/lio_result_0/session.mjs"
+          echo "SESSION=$sample/lio_result_0/session.mjs" >> "$GITHUB_ENV"
+
+      - name: Step 2 exports with sanitizers
+        run: |
+          cmake --build build --parallel 2 --target multi_view_tls_registration_step_2
+          out=$(mktemp -d)
+          build/bin/multi_view_tls_registration_step_2 "$SESSION" --export "$out/default"
+          build/bin/multi_view_tls_registration_step_2 "$SESSION" --export "$out/gui" --same-as-gui
+          for dir in "$out/default" "$out/gui"; do
+            test -s "$dir/all_step_2.laz"
+            test -s "$dir/trajectories.csv"
+          done

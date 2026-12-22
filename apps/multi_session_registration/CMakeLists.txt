@@ -10,6 +10,7 @@ set(SOURCES
     project_file.cpp
     raylib_utils.cpp
     session_store.cpp
+    undo_stack.cpp
 )
 
 # Windows: add resource file

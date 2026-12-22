@@ -41,6 +41,16 @@ public:
     //! Settings window rows. `section_view_open` is bound to the "Section view" checkbox; `section_view_active` (shown
     //! for point cloud picking only) and `gizmo_hidden` show notes. Returns true when picking was just turned on.
     bool gui(const Eigen::Vector3d& pivot, bool& section_view_open, bool section_view_active, bool gizmo_hidden);
+    //! The picked point; none while the pivot is the default one.
+    const std::optional<ScanPoint>& picked() const
+    {
+        return picked_;
+    }
+    //! Sets the picked point, or the default pivot with none (e.g. to restore an earlier state).
+    void setPicked(const std::optional<ScanPoint>& picked)
+    {
+        picked_ = picked;
+    }
     bool isPicking() const
     {
         return picking_;

@@ -11,12 +11,133 @@
 
 namespace fs = std::filesystem;
 
-bool loadProjectFile(const std::string& file_name, SessionStore& sessions, std::vector<Edge>& edges)
+namespace
+{
+    void readControlPoints(const nlohmann::json& data, const SessionStore& sessions, ProjectControlPoints& out)
+    {
+        if (data.contains("georeference"))
+        {
+            const auto& j = data["georeference"];
+            out.georeference.is_set = true;
+            out.georeference.latitude_deg = j.at("latitude").get<double>();
+            out.georeference.longitude_deg = j.at("longitude").get<double>();
+        }
+
+        const auto read_position = [](const nlohmann::json& j, Eigen::Vector3d& position, Eigen::Vector3d& sigma)
+        {
+            position = Eigen::Vector3d(j.at("east").get<double>(), j.at("north").get<double>(), j.at("up").get<double>());
+            sigma = Eigen::Vector3d(j.at("sigma_x").get<double>(), j.at("sigma_y").get<double>(), j.at("sigma_z").get<double>());
+        };
+        const auto known_session = [&](const std::string& name, SessionID id)
+        {
+            if (sessions.contains(id))
+                return true;
+            std::cout << "WARNING: '" << name << "' links session " << id << ", which is not in the project; link ignored\n";
+            return false;
+        };
+
+        for (const auto& j : data.value("ground_control_points", nlohmann::json::array()))
+        {
+            ProjectGcp gcp;
+            gcp.name = j.at("name").get<std::string>();
+            read_position(j, gcp.position, gcp.sigma);
+            gcp.lidar_height_above_ground = j.at("lidar_height_above_ground").get<double>();
+            for (const auto& jl : j.value("links", nlohmann::json::array()))
+            {
+                NodeLink link{ jl.at("session_id").get<SessionID>(),
+                               jl.at("index_to_node_inner").get<int>(),
+                               jl.at("index_to_node_outer").get<int>() };
+                if (known_session(gcp.name, link.session))
+                    gcp.links.push_back(link);
+            }
+            out.gcps.push_back(gcp);
+        }
+        for (const auto& j : data.value("control_points", nlohmann::json::array()))
+        {
+            ProjectCp cp;
+            cp.name = j.at("name").get<std::string>();
+            read_position(j, cp.position, cp.sigma);
+            cp.is_z_0 = j.value("is_z_0", false);
+            for (const auto& jl : j.value("links", nlohmann::json::array()))
+            {
+                PointLink link{
+                    jl.at("session_id").get<SessionID>(),
+                    jl.at("index_to_pose").get<int>(),
+                    Eigen::Vector3d(
+                        jl.at("x_source_local").get<double>(), jl.at("y_source_local").get<double>(), jl.at("z_source_local").get<double>())
+                };
+                if (known_session(cp.name, link.session))
+                    cp.links.push_back(link);
+            }
+            out.cps.push_back(cp);
+        }
+    }
+
+    void writeControlPoints(nlohmann::json& data, const SessionStore& sessions, const ProjectControlPoints& points)
+    {
+        const auto& georeference = points.georeference;
+        if (georeference.is_set)
+            data["georeference"] = { { "latitude", georeference.latitude_deg },
+                                     { "longitude", georeference.longitude_deg },
+                                     { "ellipsoid_height", 0.0 } };
+
+        const auto position_json = [&](const std::string& name, const Eigen::Vector3d& position, const Eigen::Vector3d& sigma)
+        {
+            nlohmann::json j{ { "name", name },         { "east", position.x() }, { "north", position.y() }, { "up", position.z() },
+                              { "sigma_x", sigma.x() }, { "sigma_y", sigma.y() }, { "sigma_z", sigma.z() } };
+            // Written for the reader; ENU is what is read back.
+            if (const auto lla = georeference.toWgs84(position))
+            {
+                j["latitude"] = lla->x();
+                j["longitude"] = lla->y();
+                j["ellipsoid_height"] = lla->z();
+            }
+            return j;
+        };
+
+        nlohmann::json jgcps = nlohmann::json::array();
+        for (const auto& gcp : points.gcps)
+        {
+            nlohmann::json j = position_json(gcp.name, gcp.position, gcp.sigma);
+            j["lidar_height_above_ground"] = gcp.lidar_height_above_ground;
+            nlohmann::json jlinks = nlohmann::json::array();
+            for (const auto& link : gcp.links)
+                if (sessions.contains(link.session))
+                    jlinks.push_back(
+                        { { "session_id", link.session }, { "index_to_node_inner", link.scan }, { "index_to_node_outer", link.node } });
+            j["links"] = jlinks;
+            jgcps.push_back(j);
+        }
+        data["ground_control_points"] = jgcps;
+
+        nlohmann::json jcps = nlohmann::json::array();
+        for (const auto& cp : points.cps)
+        {
+            nlohmann::json j = position_json(cp.name, cp.position, cp.sigma);
+            j["is_z_0"] = cp.is_z_0;
+            nlohmann::json jlinks = nlohmann::json::array();
+            for (const auto& link : cp.links)
+                if (sessions.contains(link.session))
+                    jlinks.push_back(
+                        { { "session_id", link.session },
+                          { "index_to_pose", link.scan },
+                          { "x_source_local", link.local.x() },
+                          { "y_source_local", link.local.y() },
+                          { "z_source_local", link.local.z() } });
+            j["links"] = jlinks;
+            jcps.push_back(j);
+        }
+        data["control_points"] = jcps;
+    }
+} // namespace
+
+bool loadProjectFile(const std::string& file_name, SessionStore& sessions, std::vector<Edge>& edges, ProjectControlPoints& control_points)
 {
     std::cout << "Opening project file: '" << file_name << "'\n";
 
     SessionStore loaded_sessions;
     std::vector<Edge> loaded_edges;
+    ProjectControlPoints loaded_control_points;
     try
     {
         std::ifstream fs(file_name);
@@ -88,7 +209,10 @@ bool loadProjectFile(const std::string& file_name, SessionStore& sessions, std::
             loaded_edges.push_back(edge);
         }
 
-        std::cout << "Found " << loaded_edges.size() << "edges\nOpening done\n";
+        readControlPoints(data, loaded_sessions, loaded_control_points);
+
+        std::cout << "Found " << loaded_edges.size() << " edges, " << loaded_control_points.gcps.size() << " GCPs and "
+                  << loaded_control_points.cps.size() << " CPs\nOpening done\n";
     } catch (std::exception& e)
     {
         std::cout << "can't load project settings: " << e.what() << std::endl;
@@ -97,10 +221,12 @@ bool loadProjectFile(const std::string& file_name, SessionStore& sessions, std::
 
     sessions = std::move(loaded_sessions);
     edges = std::move(loaded_edges);
+    control_points = std::move(loaded_control_points);
     return true;
 }
 
-bool saveProjectFile(const std::string& file_name, const SessionStore& sessions, const std::vector<Edge>& edges)
+bool saveProjectFile(
+    const std::string& file_name, const SessionStore& sessions, const std::vector<Edge>& edges, const ProjectControlPoints& control_points)
 {
     std::cout << "saving file: '" << file_name << "'" << std::endl;
 
@@ -150,6 +276,7 @@ bool saveProjectFile(const std::string& file_name, const SessionStore& sessions,
         jloop_closure_edges.push_back(jloop_closure_edge);
     }
     jj["loop_closure_edges"] = jloop_closure_edges;
+    writeControlPoints(jj, sessions, control_points);
     jj["build_info"] = buildInfoJson();
 
     std::ofstream fs(file_name);

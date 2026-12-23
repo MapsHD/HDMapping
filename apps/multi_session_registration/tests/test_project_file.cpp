@@ -71,7 +71,8 @@ TEST_CASE("a project without session IDs gets ID = position, edges follow the po
 
     SessionStore sessions;
     std::vector<Edge> edges;
-    REQUIRE(loadProjectFile(project.string(), sessions, edges));
+    ProjectControlPoints control_points;
+    REQUIRE(loadProjectFile(project.string(), sessions, edges, control_points));
 
     CHECK(sessions.ids() == std::vector<SessionID>{ 0, 1, 2 });
     CHECK(sessions.at(0).session_file_name == (folder.path / "a" / "session.mjs").lexically_normal().string());
@@ -105,7 +106,8 @@ TEST_CASE("a project with session IDs keeps them, edges name sessions by ID")
 
     SessionStore sessions;
     std::vector<Edge> edges;
-    REQUIRE(loadProjectFile(project.string(), sessions, edges));
+    ProjectControlPoints control_points;
+    REQUIRE(loadProjectFile(project.string(), sessions, edges, control_points));
 
     CHECK(sessions.ids() == std::vector<SessionID>{ 7, 3 });
     CHECK(fileName(sessions, 7) == "a.mjs");
@@ -129,11 +131,12 @@ TEST_CASE("a project with a duplicate session ID or an unreadable file does not 
     SessionStore sessions;
     const SessionID kept = sessions.add("kept.mjs");
     std::vector<Edge> edges(1);
+    ProjectControlPoints control_points;
 
-    CHECK_FALSE(loadProjectFile(project.string(), sessions, edges));
-    CHECK_FALSE(loadProjectFile((folder.path / "missing.mjp").string(), sessions, edges));
+    CHECK_FALSE(loadProjectFile(project.string(), sessions, edges, control_points));
+    CHECK_FALSE(loadProjectFile((folder.path / "missing.mjp").string(), sessions, edges, control_points));
     write(folder.path / "broken.mjp", "{ not json");
-    CHECK_FALSE(loadProjectFile((folder.path / "broken.mjp").string(), sessions, edges));
+    CHECK_FALSE(loadProjectFile((folder.path / "broken.mjp").string(), sessions, edges, control_points));
 
     CHECK(sessions.ids() == std::vector<SessionID>{ kept });
     CHECK(edges.size() == 1);
@@ -150,6 +153,7 @@ TEST_CASE("saving writes IDs and positions in project order and drops edges to r
     sessions.setOrder({ c, b });
 
     std::vector<Edge> edges(3);
+    ProjectControlPoints control_points;
     edges[0].session_id_from = b;
     edges[0].session_id_to = c;
     edges[0].index_from = 1;
@@ -162,7 +166,7 @@ TEST_CASE("saving writes IDs and positions in project order and drops edges to r
     edges[2].session_id_to = a;
 
     const fs::path project = folder.path / "saved.mjp";
-    REQUIRE(saveProjectFile(project.string(), sessions, edges));
+    REQUIRE(saveProjectFile(project.string(), sessions, edges, control_points));
 
     // What releases without session IDs read: positions in session_file_names
     const nlohmann::json data = read(project);
@@ -178,7 +182,7 @@ TEST_CASE("saving writes IDs and positions in project order and drops edges to r
 
     SessionStore reloaded;
     std::vector<Edge> reloaded_edges;
-    REQUIRE(loadProjectFile(project.string(), reloaded, reloaded_edges));
+    REQUIRE(loadProjectFile(project.string(), reloaded, reloaded_edges, control_points));
     CHECK(reloaded.ids() == std::vector<SessionID>{ c, b });
     CHECK(fileName(reloaded, c) == "c.mjs");
     CHECK(fileName(reloaded, b) == "b.mjs");
@@ -188,4 +192,71 @@ TEST_CASE("saving writes IDs and positions in project order and drops edges to r
     CHECK(reloaded_edges[0].index_from == 1);
     CHECK(reloaded_edges[0].index_to == 2);
     CHECK(reloaded_edges[0].relative_pose_tb.py == 0.5);
+}
+
+TEST_CASE("the georeference, GCPs and CPs with several links are saved and read back")
+{
+    ScratchFolder folder;
+    SessionStore sessions;
+    const SessionID a = sessions.add((folder.path / "a.mjs").string());
+    const SessionID b = sessions.add((folder.path / "b.mjs").string());
+    std::vector<Edge> edges;
+
+    ProjectControlPoints points;
+    points.georeference = { true, 52.4, 16.9 };
+    ProjectGcp gcp;
+    gcp.name = "G1";
+    gcp.position = { 10.0, 20.0, 1.5 };
+    gcp.sigma = { 2.0, 2.0, 100.0 };
+    gcp.lidar_height_above_ground = 0.2;
+    gcp.links = { { a, 3, 40 }, { b, 0, 7 }, { 99, 1, 1 } };
+    points.gcps.push_back(gcp);
+    ProjectCp cp;
+    cp.name = "C1";
+    cp.position = { -5.0, 4.0, 0.25 };
+    cp.is_z_0 = true;
+    cp.links = { { b, 2, Eigen::Vector3d(0.5, -0.5, 1.0) } };
+    points.cps.push_back(cp);
+
+    const fs::path project = folder.path / "georeferenced.mjp";
+    REQUIRE(saveProjectFile(project.string(), sessions, edges, points));
+
+    const nlohmann::json data = read(project);
+    CHECK(data["georeference"]["latitude"] == 52.4);
+    REQUIRE(data["ground_control_points"].size() == 1);
+    CHECK(data["ground_control_points"][0]["links"].size() == 2); // the link to session 99 is not saved
+    // WGS84 is written next to ENU: 20 m north of the origin.
+    CHECK(data["ground_control_points"][0]["latitude"].get<double>() == doctest::Approx(52.4 + 20.0 / 111250.0).epsilon(1e-6));
+
+    SessionStore reloaded;
+    std::vector<Edge> reloaded_edges;
+    ProjectControlPoints reloaded_points;
+    REQUIRE(loadProjectFile(project.string(), reloaded, reloaded_edges, reloaded_points));
+    CHECK(reloaded_points.georeference.is_set);
+    CHECK(reloaded_points.georeference.longitude_deg == 16.9);
+    REQUIRE(reloaded_points.gcps.size() == 1);
+    CHECK(reloaded_points.gcps[0].name == "G1");
+    CHECK(reloaded_points.gcps[0].position == gcp.position);
+    CHECK(reloaded_points.gcps[0].sigma == gcp.sigma);
+    CHECK(reloaded_points.gcps[0].lidar_height_above_ground == 0.2);
+    CHECK(reloaded_points.gcps[0].links == std::vector<NodeLink>{ { a, 3, 40 }, { b, 0, 7 } });
+    REQUIRE(reloaded_points.cps.size() == 1);
+    CHECK(reloaded_points.cps[0].is_z_0);
+    CHECK(reloaded_points.cps[0].position == cp.position);
+    CHECK(reloaded_points.cps[0].links == cp.links);
+}
+
+TEST_CASE("a project without georeference, GCPs and CPs reads with none")
+{
+    ScratchFolder folder;
+    const fs::path project = folder.path / "old.mjp";
+    write(project, R"({ "session_file_names": [ { "session_file_name": "a.mjs" } ], "loop_closure_edges": [] })");
+
+    SessionStore sessions;
+    std::vector<Edge> edges;
+    ProjectControlPoints points;
+    points.gcps.resize(2);
+    REQUIRE(loadProjectFile(project.string(), sessions, edges, points));
+    CHECK_FALSE(points.georeference.is_set);
+    CHECK(points.empty());
 }

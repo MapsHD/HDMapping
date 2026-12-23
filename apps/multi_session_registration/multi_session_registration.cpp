@@ -60,8 +60,10 @@
 
 #endif
 
+#include "control_points_window.h"
 #include "gizmo_pivot.h"
 #include "multi_session_factor_graph.h"
+#include "project_control_points.h"
 #include "project_file.h"
 #include "raylib_utils.h"
 #include "session_store.h"
@@ -247,6 +249,8 @@ raylib_widgets::MeasureTool measure_tool;
 raylib_widgets::SectionTool section_tool;
 GizmoPivot gizmo_pivot;
 UndoStack undo_stack;
+ProjectControlPoints project_control_points;
+ControlPointsWindow control_points_window;
 
 TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 ///////////////////////////////////////////////////////////////////////////////////
@@ -393,11 +397,25 @@ bool pickGizmoPivot(int x, int y, bool trajectory, ScanPoint& hit)
     return true;
 }
 
-//! True while a left click in the 3D view picks a point (measure tool or gizmo pivot); the session and section gizmos
-//! are drawn disabled meanwhile, so a click never both picks and drags.
+//! Ground control points picking: a trajectory line point (GCPs) or a point cloud point (CPs) of any visible session.
+bool pickControlPoint(int x, int y, bool trajectory, ScanPoint& hit)
+{
+    const auto any_session = [](SessionID)
+    {
+        return true;
+    };
+    Eigen::Vector3d world;
+    if (!pickSessionPoint(x, y, control_points_window.pick_radius_m, trajectory, any_session, hit, world))
+        return false;
+    spdlog::info("Ground control points: picked {}, {}, {}", world.x(), world.y(), world.z());
+    return true;
+}
+
+//! True while a left click in the 3D view picks a point (measure tool, gizmo pivot or ground control points); the
+//! session and section gizmos are drawn disabled meanwhile, so a click never both picks and drags.
 bool pointPickingActive()
 {
-    return measure_tool.isPicking() || gizmo_pivot.isPicking();
+    return measure_tool.isPicking() || gizmo_pivot.isPicking() || control_points_window.isPicking();
 }
 
 //! Rotates `gizmo` about its origin by 1 degree (0.1 with Alt) per key press or repeat around a world axis: up/down
@@ -949,6 +967,7 @@ Step3Memento captureState()
     memento.gizmo_all_sessions = gizmo_all_sessions;
     memento.gizmo_pivot = gizmo_pivot.picked();
     memento.index_active_edge = index_active_edge;
+    memento.control_points = project_control_points;
     return memento;
 }
 
@@ -964,6 +983,7 @@ void restoreState(const Step3Memento& memento)
 {
     const size_t edge_count_before = edges.size();
     restoreMemento(memento, sessions, edges);
+    project_control_points = memento.control_points;
     session_drag_preview_poses.clear();
     measure_tool.clear();
 
@@ -1188,6 +1208,46 @@ void on_loop_closure_gui_close()
     index_loop_closure_source = 0;
 }
 
+//! After an optimization: warns about GCP and CP links more than 3 sigma off while a ground truth session is loaded. The
+//! ground truth session is fixed, so it has to be in the project's ENU frame already; if not, the links can't fit.
+void warnControlPointOutliers()
+{
+    const std::vector<SessionID> loaded = sessions.loadedIds();
+    const bool has_ground_truth = std::any_of(
+        loaded.begin(),
+        loaded.end(),
+        [](SessionID id)
+        {
+            return sessions.at(id).is_ground_truth;
+        });
+    if (!has_ground_truth)
+        return;
+    int outliers = 0;
+    for (const auto& r : project_control_points.residuals(sessions))
+    {
+        if (!r.is_outlier)
+            continue;
+        outliers++;
+        const std::string& name = r.is_gcp ? project_control_points.gcps[r.point].name : project_control_points.cps[r.point].name;
+        spdlog::warn(
+            "{} '{}' link {}: {:.3f} {:.3f} {:.3f} m off, more than 3 sigma",
+            r.is_gcp ? "GCP" : "CP",
+            name,
+            r.link,
+            r.delta.x(),
+            r.delta.y(),
+            r.delta.z());
+    }
+    if (outliers > 0)
+        pfd::message(
+            "Ground control points",
+            std::to_string(outliers) +
+                " GCP/CP link(s) are more than 3 sigma off after the optimization (see the log and the Ground control points window).\n\n"
+                "The ground truth session is fixed: check that it is in the project's ENU frame (georeference).",
+            pfd::choice::ok,
+            pfd::icon::warning);
+}
+
 void loop_closure_gui()
 {
     if (ImGui::Begin("Manual Pose Graph Loop Closure Mode", &is_loop_closure_gui, ImGuiWindowFlags_AlwaysAutoResize))
@@ -1205,9 +1265,10 @@ void loop_closure_gui()
             for (int i = 0; i < 100; i++)
             {
                 std::cout << "Iteration [" << i + 1 << "] of: " << 100 << std::endl;
-                optimize(sessions, edges, motion_model_weights);
+                optimize(sessions, edges, project_control_points, motion_model_weights);
             }
             optimized = true;
+            warnControlPointOutliers();
         }
 
         ImGui::SameLine();
@@ -2040,8 +2101,9 @@ Eigen::Vector3d GLWidgetGetOGLPos(int x, int y, const ObservationPicking& observ
 
 bool loadProject(const std::string& file_name)
 {
-    if (!loadProjectFile(file_name, sessions, edges))
+    if (!loadProjectFile(file_name, sessions, edges, project_control_points))
         return false;
+    control_points_window.clearPicked();
     undo_stack.clear();
 
     // The selection and edge editing state named sessions of the previous project.
@@ -2085,7 +2147,7 @@ void openProject()
 
 void saveProjectTo(const std::string& output_file_name)
 {
-    if (saveProjectFile(fs::path(output_file_name).string(), sessions, edges))
+    if (saveProjectFile(fs::path(output_file_name).string(), sessions, edges, project_control_points))
     {
         project_file_name = output_file_name;
         std::string newTitle = winTitle + " - " + truncPath(output_file_name);
@@ -2193,10 +2255,22 @@ void loadDroppedFiles()
         }
     }
 
+    bool imported_kml = false;
+    for (const auto& path : paths)
+    {
+        if (ext_of(path) == ".kmz" || ext_of(path) == ".kml")
+        {
+            control_points_window.importKml(project_control_points, path.string(), pushUndo);
+            imported_kml = true;
+        }
+    }
+
     std::vector<SessionID> added;
     for (const auto& path : paths)
     {
         const std::string ext = ext_of(path);
+        if (ext == ".kmz" || ext == ".kml")
+            continue;
         if (ext != ".mjs" && ext != ".json" && !Session::is_point_cloud_file(path.string()))
         {
             std::cout << "Ignoring dropped file: '" << path.string() << "'" << std::endl;
@@ -2209,9 +2283,11 @@ void loadDroppedFiles()
 
     if (added.empty())
     {
+        if (imported_kml)
+            return;
         pfd::message(
             "Unsupported file",
-            "Drop a project (*.mjp), session files (*.mjs, *.json) or point clouds (*.laz, *.las).",
+            "Drop a project (*.mjp), session files (*.mjs, *.json), point clouds (*.laz, *.las) or GCPs/CPs (*.kmz, *.kml).",
             pfd::choice::ok,
             pfd::icon::warning);
         return;
@@ -2288,6 +2364,19 @@ void finishLoadingSessions()
     assignDistinctSessionColors(sessions);
     invalidateSessionRenderers();
 
+    for (const SessionID id : sessions.loadedIds())
+    {
+        const Session& s = sessions.at(id);
+        if (!s.ground_control_points.gpcs.empty() || !s.control_points.cps.empty())
+            spdlog::warn(
+                "Session {} '{}' has {} GCP(s) and {} CP(s) from step 2; they also constrain the optimization, next to the "
+                "project's GCPs and CPs",
+                id,
+                s.session_file_name,
+                s.ground_control_points.gpcs.size(),
+                s.control_points.cps.size());
+    }
+
     // update time_stamp_offset
     std::cout << "update time_stamp_offset" << std::endl;
     for (const SessionID id : sessions.loadedIds())
@@ -2326,6 +2415,7 @@ void removeSessions(const std::set<SessionID>& marked)
             continue;
         std::cout << "Removing session: " << sessions.at(id).session_file_name << std::endl;
         sessions.remove(id);
+        project_control_points.removeLinksTo(id);
     }
 
     // Removing the last pending addition restores the current project without reloading unsaved poses.
@@ -2996,9 +3086,10 @@ void settings_gui()
                         for (int i = 0; i < nr_iter; i++)
                         {
                             std::cout << "Iteration [" << i + 1 << "] of: " << nr_iter << std::endl;
-                            optimize(sessions, edges, motion_model_weights);
+                            optimize(sessions, edges, project_control_points, motion_model_weights);
                         }
                         optimized = true;
+                        warnControlPointOutliers();
                     }
 
                     // if (optimized)
@@ -3359,6 +3450,14 @@ void display()
         }
     }
 
+    {
+        renderProjectControlPoints(project_control_points, sessions);
+        if (const auto picked = control_points_window.pickedWorld(sessions))
+            DrawSphere(
+                Vector3{ static_cast<float>(picked->x()), static_cast<float>(picked->y()), static_cast<float>(picked->z()) },
+                0.05f,
+                YELLOW);
+    }
     measure_tool.draw3D();
 
     rlImGuiBegin();
@@ -3675,6 +3774,11 @@ void display()
             }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Save the current poses of one session as a TUM trajectory (t[s] x y z qx qy qz qw)");
+
+            if (ImGui::MenuItem("Export GCPs and CPs (CSV)", nullptr, nullptr, !project_control_points.empty()))
+                ControlPointsWindow::exportCsv(project_control_points, sessions);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("The project's GCPs and CPs in ENU and WGS84, with the RMS residual of their links");
 
             if (ImGui::MenuItem("Save all point clouds as single LAZ", nullptr, nullptr, loaded_sessions && sessions.anyLoaded()))
             {
@@ -4264,6 +4368,13 @@ void display()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Cut the point clouds with 2 planes and keep only the section between them");
 
+            ImGui::Separator();
+            ImGui::MenuItem("Ground control points", nullptr, &control_points_window.open);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "Georeference the project: GCPs linked to trajectory nodes and CPs linked to scan points,\n"
+                    "imported from KMZ/KML or added by hand, constrain the optimization");
+
             ImGui::EndMenu();
         }
 
@@ -4532,6 +4643,20 @@ void display()
             gizmo_pivot.stopPicking();
             SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
         }
+
+        const bool was_picking_control_points = control_points_window.isPicking();
+        control_points_window.gui(project_control_points, sessions, pushUndo);
+        if (control_points_window.isPicking() && !was_picking_control_points)
+        {
+            measure_tool.stopPicking();
+            gizmo_pivot.stopPicking();
+            SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
+        }
+        else if (control_points_window.isPicking() && (measure_tool.isPicking() || gizmo_pivot.isPicking()))
+        {
+            control_points_window.stopPicking();
+            SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
+        }
     }
     const bool section_gizmo_enabled = !pointPickingActive();
     section_tool.draw3D(camera, section_gizmo_enabled);
@@ -4620,6 +4745,8 @@ void mouse(int glut_button, int state, int x, int y)
             measure_tool.onLeftButton(state == GLUT_DOWN, x, y, pickMeasurePoint);
         if (pick_click && gizmo_pivot.isPicking())
             gizmo_pivot.onLeftButton(state == GLUT_DOWN, x, y, pickGizmoPivot);
+        if (pick_click && control_points_window.isPicking())
+            control_points_window.onLeftButton(state == GLUT_DOWN, x, y, pickControlPoint, sessions);
 
         if (state == GLUT_DOWN)
         {

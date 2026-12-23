@@ -9,6 +9,7 @@ add_executable(multi_session_registration_tests
     test_project_file.cpp
     test_undo_stack.cpp
     ../session_store.cpp
+    ../project_control_points.cpp
     ../project_file.cpp
     ../undo_stack.cpp
 )
@@ -24,6 +25,7 @@ target_include_directories(multi_session_registration_tests PRIVATE
 
 target_link_libraries(multi_session_registration_tests PRIVATE
     core_no_gui
+    spdlog::spdlog
     ${PLATFORM_LASZIP_LIB}
     ${PLATFORM_MISCELLANEOUS_LIBS}
 )

@@ -37,12 +37,12 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <Core/cloud_accumulator.hpp>
+#include <Core/control_point_importer.h>
 #include <Core/e57_utils.h>
 #include <Core/export_laz.h>
 #include <Core/fmt_filesystem.hpp>
 #include <Core/gnss.h>
 #include <Core/icp.h>
-#include <Core/kml_positions.h>
 #include <Core/manual_pose_graph_loop_closure.h>
 #include <Core/ndt.h>
 #include <Core/observation_picking.h>
@@ -2861,13 +2861,13 @@ struct KmlPositions
 
 static std::optional<KmlPositions> loadKmlPositions(const std::string& file_name)
 {
-    auto projected = kml::load_projected_placemarks(
+    auto projected = loadProjectedControlPoints(
         std::filesystem::path(file_name), tls_registration.gnss, session.point_clouds_container.offset.head<2>());
     if (!projected)
         return std::nullopt;
 
     KmlPositions result;
-    for (const auto& p : projected->placemarks)
+    for (const auto& p : projected->points)
         result.names.push_back(p.name);
     result.positions_xy = std::move(projected->positions_xy);
     return result;
@@ -3539,8 +3539,7 @@ void loadDroppedFiles(const std::vector<std::string>& paths)
 
     const auto is_kml = [](const std::string& p)
     {
-        const std::string ext = lowerExtension(p);
-        return ext == ".kmz" || ext == ".kml";
+        return findControlPointImporter(p) != nullptr;
     };
     if (is_kml(paths[0]))
     {
@@ -5514,7 +5513,7 @@ void display()
                     ImGui::SetTooltip("Horizontal sigma of imported CPs. Google Earth imagery is typically good to a few meters");
                 if (ImGui::Button("Import CPs from KMZ/KML"))
                 {
-                    const auto file_name = mandeye::fd::OpenFileDialogOneFile("Load KMZ/KML file", mandeye::fd::Kml_filter);
+                    const auto file_name = mandeye::fd::OpenFileDialogOneFile("Load KMZ/KML file", controlPointFileFilter());
                     if (!file_name.empty())
                         importControlPointsFromKml(file_name);
                 }
@@ -5543,7 +5542,7 @@ void display()
                     ImGui::SetTooltip("Horizontal sigma of imported GCPs. Google Earth imagery is typically good to a few meters");
                 if (ImGui::Button("Import GCPs from KMZ/KML"))
                 {
-                    const auto file_name = mandeye::fd::OpenFileDialogOneFile("Load KMZ/KML file", mandeye::fd::Kml_filter);
+                    const auto file_name = mandeye::fd::OpenFileDialogOneFile("Load KMZ/KML file", controlPointFileFilter());
                     if (!file_name.empty())
                         importGroundControlPointsFromKml(file_name);
                 }

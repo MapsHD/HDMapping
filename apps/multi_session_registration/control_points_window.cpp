@@ -1,5 +1,7 @@
 #include "control_points_window.h"
 
+#include <Core/control_point_importer.h>
+
 #include "raylib.h"
 
 #include <Core/pfd_wrapper.hpp>
@@ -130,7 +132,7 @@ void ControlPointsWindow::gui(ProjectControlPoints& points, const SessionStore& 
     ImGui::PopItemWidth();
     if (ImGui::Button(cp_tab_ ? "Import KMZ/KML as CPs..." : "Import KMZ/KML as GCPs..."))
     {
-        const std::string file_name = mandeye::fd::OpenFileDialogOneFile("Import KMZ/KML", mandeye::fd::Kml_filter);
+        const std::string file_name = mandeye::fd::OpenFileDialogOneFile("Import KMZ/KML", controlPointFileFilter());
         if (!file_name.empty())
             importKml(points, file_name, push_undo);
     }

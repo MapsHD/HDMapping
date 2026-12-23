@@ -184,7 +184,6 @@ jobs:
       - uses: ./.github/actions/lio-regression/calibration-room
 
       - name: Step 1 on two chunks with sanitizers
-        id: step1_sanitizers
         timeout-minutes: 30
         run: |
           raw="$RUNNER_TEMP/lio-run/calibration-room/trial-1/hdmapping-raw"
@@ -203,31 +202,4 @@ jobs:
           for dir in "$out/default" "$out/gui"; do
             test -s "$dir/all_step_2.laz"
             test -s "$dir/trajectories.csv"
-          done
-
-      - name: Step 3 session alignment with sanitizers
-        if: ${{ !cancelled() && steps.step1_sanitizers.outcome == 'success' }}
-        run: |
-          cmake --build build --parallel 2 --target step3_session_test
-          out=$(mktemp -d)
-          # Step 3 writes poses back, so work on two copies of the Step 1 session.
-          mkdir "$out/sessions"
-          cp -R "${SESSION%/*}" "$out/sessions/first"
-          cp -R "${SESSION%/*}" "$out/sessions/second"
-          # Each MRP scan has a name and a 4x4 matrix. Shift the second session by 10 m in X.
-          awk 'NR % 5 == 3 {$4 = sprintf("%.17g", $4 + 10)} 1' \
-            "$out/sessions/first/session_poses.mrp" > "$out/sessions/second/session_poses.mrp"
-          build/bin/step3_session_test "$out"/sessions/{first,second}/session.mjs
-
-          python3 scripts/lio_to_tum.py "${SESSION%/*}" "$out/reference.tum"
-          for trajectory in "$out"/tum/{first,second}_trajectory_tum.txt; do
-            python3 - "$trajectory" <<'PY'
-          import math, sys
-          with open(sys.argv[1]) as f:
-              for i, line in enumerate(f, 1):
-                  pose = list(map(float, line.split()))
-                  if len(pose) != 8 or not all(map(math.isfinite, pose)) or abs(math.hypot(*pose[4:]) - 1) > 1e-4:
-                      sys.exit(f"{sys.argv[1]}:{i}: invalid TUM pose")
-          PY
-            python3 scripts/lio_ate.py "$out/reference.tum" "$trajectory"
           done

@@ -36,6 +36,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <Core/cloud_accumulator.hpp>
 #include <Core/e57_utils.h>
 #include <Core/export_laz.h>
 #include <Core/fmt_filesystem.hpp>
@@ -88,6 +89,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <tuple>
 
 #include <opencv2/imgcodecs.hpp>
@@ -124,6 +126,7 @@
 // here, plus raylib_widgets (shared with the camera_lidar_* apps: OrbitCamera's
 // Euler mode, the Euler center-of-rotation dialog, app-shell scaffolding,
 // double-precision ray/plane math).
+#include <RaylibWidgets/AdditiveRendering.h>
 #include <RaylibWidgets/AppShell.h>
 #include <RaylibWidgets/CenterOfRotationWindow.h>
 #include <RaylibWidgets/CompassRuler.h>
@@ -259,6 +262,8 @@ bool checkClHelp(int argc, char** argv);
 // is called once per frame in display() as a safety net for pose-mutating
 // code paths that don't explicitly call rebuild().
 ScanRenderer scan_renderer;
+//! Draws scan_renderer's clouds over several frames (View > Additive rendering).
+CloudAccumulator cloud_accumulator;
 
 // This frame's 3D model-view-projection matrix, captured right after the
 // camera transform is set up in display() (before the projection/modelview
@@ -3881,6 +3886,15 @@ void settings_gui()
             ImGui::SetTooltip(zText);
         ImGui::PopItemWidth();
 
+        ImGui::NewLine();
+        raylib_widgets::additiveRenderingSettings(
+            cloud_accumulator.enabled,
+            cloud_accumulator.frames,
+            CloudAccumulator::kMaxFrames,
+            cloud_accumulator.first_frame_percent,
+            CloudAccumulator::kMaxFirstFramePercent);
+        ImGui::NewLine();
+
         static bool hide_lecacy = true;
         ImGui::Checkbox("Hide legacy functions", &hide_lecacy);
 
@@ -4263,6 +4277,39 @@ void observationPickingRender(const ObservationPicking& observation_picking)
     rlEnd();
 }
 
+// The state CloudAccumulator watches: everything the drawn clouds depend on, except what the caller adds (color mode,
+// drag preview, ...).
+static std::vector<double> cloudState(const PointClouds& point_clouds_container)
+{
+    const Vector3 rc = app_state.camera.euler.rotationCenter;
+    std::vector<double> state{ double(scan_renderer.revision()),
+                               double(app_state.point_size),
+                               rc.x,
+                               rc.y,
+                               rc.z,
+                               session_dims.z_min,
+                               session_dims.z_max,
+                               session_dims.length,
+                               session_dims.width,
+                               session_dims.height,
+                               double(point_clouds_container.xz_intersection),
+                               double(point_clouds_container.yz_intersection),
+                               double(point_clouds_container.xy_intersection),
+                               double(point_clouds_container.intersection_width) };
+
+    Eigen::Vector4d clip_planes[raylib_widgets::SectionTool::kPlaneCount];
+    const int clip_count = section_tool.clipPlanes(clip_planes);
+    for (int i = 0; i < clip_count; i++)
+        state.insert(state.end(), clip_planes[i].data(), clip_planes[i].data() + 4);
+
+    for (const auto& pc : point_clouds_container.point_clouds)
+    {
+        state.insert(state.end(), { double(pc.visible), pc.render_color[0], pc.render_color[1], pc.render_color[2] });
+        CloudAccumulator::appendPose(state, point_clouds_container.show_with_initial_pose ? pc.m_initial_pose : pc.m_pose);
+    }
+    return state;
+}
+
 // Was ManualPoseGraphLoopClosure::Render() (core/src/manual_pose_graph_loop_closure.cpp) --
 // legacy-GL, compiled once into `core`, shared with the remaining GLUT
 // apps, so it can't be changed. Reimplemented here using scan_renderer
@@ -4281,7 +4328,8 @@ void renderLoopClosure(
         return;
     }
 
-    scan_renderer.clearMarks();
+    // Collected first and applied below, so marks that stay the same don't restart the additive rendering.
+    std::vector<std::optional<Color>> marks(pointClouds.size());
 
     // Matches the original: while loop closure editing is active, only the
     // source/target (or active-edge) range renders -- not the whole
@@ -4302,11 +4350,20 @@ void renderLoopClosure(
                 pointClouds[i].visible = true;
                 if (session.pose_graph_loop_closure.render_source_as_red_target_as_blue)
                 {
-                    scan_renderer.setMarkColor(static_cast<size_t>(i), color);
+                    marks[i] = color;
                 }
             }
         }
     };
+
+    // The target side of the active edge, drawn displaced by `delta` from its cached points.
+    struct EdgePreview
+    {
+        size_t index;
+        Eigen::Affine3d delta;
+        Color color;
+    };
+    std::vector<EdgePreview> previews;
 
     if (!session.pose_graph_loop_closure.manipulate_active_edge)
     {
@@ -4346,40 +4403,81 @@ void renderLoopClosure(
                              static_cast<unsigned char>(pointClouds[idx].render_color[1] * 255.f),
                              static_cast<unsigned char>(pointClouds[idx].render_color[2] * 255.f),
                              255 };
-                scan_renderer.drawCachedWithTransform(
-                    static_cast<size_t>(idx),
-                    delta,
-                    c,
-                    static_cast<float>(pointClouds[idx].point_size),
-                    ScanColorMode::Flat,
-                    0.f,
-                    1.f,
-                    Eigen::Vector3d::Zero(),
-                    1.f,
-                    point_clouds_container.xz_intersection,
-                    point_clouds_container.yz_intersection,
-                    point_clouds_container.xy_intersection,
-                    static_cast<float>(point_clouds_container.intersection_width));
+                previews.push_back({ static_cast<size_t>(idx), delta, c });
             }
         }
     }
 
-    // The marked/visible-restricted range set above (source/target or
-    // active-edge scans, at their normal stored pose).
-    scan_renderer.draw(
-        pointClouds,
-        static_cast<float>(app_state.point_size),
-        scanColorModeFromScheme(csPointCloud),
-        static_cast<float>(session_dims.z_min),
-        static_cast<float>(session_dims.z_max),
-        Eigen::Vector3d(
-            app_state.camera.euler.rotationCenter.x, app_state.camera.euler.rotationCenter.y, app_state.camera.euler.rotationCenter.z),
-        static_cast<float>(std::max({ session_dims.length, session_dims.width, session_dims.height, 1.0 })),
-        1,
-        point_clouds_container.xz_intersection,
-        point_clouds_container.yz_intersection,
-        point_clouds_container.xy_intersection,
-        static_cast<float>(point_clouds_container.intersection_width));
+    size_t points = 0;
+    for (size_t i = 0; i < pointClouds.size(); ++i)
+    {
+        if (marks[i])
+        {
+            scan_renderer.setMarkColor(i, *marks[i]);
+        }
+        else
+        {
+            scan_renderer.clearMarkColor(i);
+        }
+        if (pointClouds[i].visible)
+        {
+            points += pointClouds[i].points_local.size();
+        }
+    }
+
+    const ScanColorMode colorMode = scanColorModeFromScheme(csPointCloud);
+    std::vector<double> state = cloudState(point_clouds_container);
+    state.push_back(static_cast<double>(colorMode));
+    for (const auto& preview : previews)
+    {
+        state.insert(
+            state.end(), { double(preview.index), double(pointClouds[preview.index].point_size), double(ColorToInt(preview.color)) });
+        CloudAccumulator::appendPose(state, preview.delta);
+        points += pointClouds[preview.index].points_local.size();
+    }
+
+    const auto drawClouds = [&](PointPart part)
+    {
+        for (const auto& preview : previews)
+        {
+            scan_renderer.drawCachedWithTransform(
+                preview.index,
+                preview.delta,
+                preview.color,
+                static_cast<float>(pointClouds[preview.index].point_size),
+                ScanColorMode::Flat,
+                0.f,
+                1.f,
+                Eigen::Vector3d::Zero(),
+                1.f,
+                point_clouds_container.xz_intersection,
+                point_clouds_container.yz_intersection,
+                point_clouds_container.xy_intersection,
+                static_cast<float>(point_clouds_container.intersection_width),
+                /*decimateStride=*/1,
+                part);
+        }
+
+        // The marked/visible-restricted range set above (source/target or
+        // active-edge scans, at their normal stored pose).
+        scan_renderer.draw(
+            pointClouds,
+            static_cast<float>(app_state.point_size),
+            colorMode,
+            static_cast<float>(session_dims.z_min),
+            static_cast<float>(session_dims.z_max),
+            Eigen::Vector3d(
+                app_state.camera.euler.rotationCenter.x, app_state.camera.euler.rotationCenter.y, app_state.camera.euler.rotationCenter.z),
+            static_cast<float>(std::max({ session_dims.length, session_dims.width, session_dims.height, 1.0 })),
+            1,
+            point_clouds_container.xz_intersection,
+            point_clouds_container.yz_intersection,
+            point_clouds_container.xy_intersection,
+            static_cast<float>(point_clouds_container.intersection_width),
+            /*useInitialPose=*/false,
+            part);
+    };
+    cloud_accumulator.render(std::move(state), points, /*decimate=*/1, drawClouds);
 
     // Pose-sequence trail across the whole session, as a chain of thick
     // green cylinders (sphere at each joint), sized relative to the current
@@ -4791,32 +4889,6 @@ void renderControlPoints(const ControlPoints& control_points, PointClouds& point
 
     if (control_points.is_imgui && control_points.index_pose >= 0 && static_cast<size_t>(control_points.index_pose) < pointClouds.size())
     {
-        if (cp_show_all_scans)
-        {
-            const Color contextColor{ 90, 90, 90, 255 };
-            for (size_t i = 0; i < pointClouds.size(); ++i)
-            {
-                if (static_cast<int>(i) == control_points.index_pose)
-                {
-                    continue;
-                }
-                scan_renderer.drawCachedWithTransform(
-                    i,
-                    Eigen::Affine3d::Identity(),
-                    contextColor,
-                    static_cast<float>(app_state.point_size),
-                    ScanColorMode::Flat,
-                    0.f,
-                    1.f,
-                    Eigen::Vector3d::Zero(),
-                    1.f,
-                    point_clouds_container.xz_intersection,
-                    point_clouds_container.yz_intersection,
-                    point_clouds_container.xy_intersection,
-                    static_cast<float>(point_clouds_container.intersection_width));
-            }
-        }
-
         std::vector<bool> wasVisible(pointClouds.size());
         for (size_t i = 0; i < pointClouds.size(); ++i)
         {
@@ -4824,20 +4896,65 @@ void renderControlPoints(const ControlPoints& control_points, PointClouds& point
             pointClouds[i].visible = (static_cast<int>(i) == control_points.index_pose);
         }
 
-        scan_renderer.draw(
-            pointClouds,
-            static_cast<float>(app_state.point_size),
-            ScanColorMode::Intensity,
-            static_cast<float>(session_dims.z_min),
-            static_cast<float>(session_dims.z_max),
-            Eigen::Vector3d(
-                app_state.camera.euler.rotationCenter.x, app_state.camera.euler.rotationCenter.y, app_state.camera.euler.rotationCenter.z),
-            static_cast<float>(std::max({ session_dims.length, session_dims.width, session_dims.height, 1.0 })),
-            1,
-            point_clouds_container.xz_intersection,
-            point_clouds_container.yz_intersection,
-            point_clouds_container.xy_intersection,
-            static_cast<float>(point_clouds_container.intersection_width));
+        std::vector<double> state = cloudState(point_clouds_container);
+        state.insert(state.end(), { double(control_points.index_pose), double(cp_show_all_scans) });
+        size_t points = 0;
+        for (size_t i = 0; i < pointClouds.size(); ++i)
+        {
+            if (cp_show_all_scans || static_cast<int>(i) == control_points.index_pose)
+                points += pointClouds[i].points_local.size();
+        }
+
+        const auto drawClouds = [&](PointPart part)
+        {
+            if (cp_show_all_scans)
+            {
+                const Color contextColor{ 90, 90, 90, 255 };
+                for (size_t i = 0; i < pointClouds.size(); ++i)
+                {
+                    if (static_cast<int>(i) == control_points.index_pose)
+                    {
+                        continue;
+                    }
+                    scan_renderer.drawCachedWithTransform(
+                        i,
+                        Eigen::Affine3d::Identity(),
+                        contextColor,
+                        static_cast<float>(app_state.point_size),
+                        ScanColorMode::Flat,
+                        0.f,
+                        1.f,
+                        Eigen::Vector3d::Zero(),
+                        1.f,
+                        point_clouds_container.xz_intersection,
+                        point_clouds_container.yz_intersection,
+                        point_clouds_container.xy_intersection,
+                        static_cast<float>(point_clouds_container.intersection_width),
+                        /*decimateStride=*/1,
+                        part);
+                }
+            }
+
+            scan_renderer.draw(
+                pointClouds,
+                static_cast<float>(app_state.point_size),
+                ScanColorMode::Intensity,
+                static_cast<float>(session_dims.z_min),
+                static_cast<float>(session_dims.z_max),
+                Eigen::Vector3d(
+                    app_state.camera.euler.rotationCenter.x,
+                    app_state.camera.euler.rotationCenter.y,
+                    app_state.camera.euler.rotationCenter.z),
+                static_cast<float>(std::max({ session_dims.length, session_dims.width, session_dims.height, 1.0 })),
+                1,
+                point_clouds_container.xz_intersection,
+                point_clouds_container.yz_intersection,
+                point_clouds_container.xy_intersection,
+                static_cast<float>(point_clouds_container.intersection_width),
+                /*useInitialPose=*/false,
+                part);
+        };
+        cloud_accumulator.render(std::move(state), points, /*decimate=*/1, drawClouds);
 
         for (size_t i = 0; i < pointClouds.size(); ++i)
         {
@@ -5344,6 +5461,7 @@ void display()
     static bool was_loop_closure_gui = false;
     if (was_loop_closure_gui && !is_loop_closure_gui)
     {
+        scan_renderer.clearMarks();
         for (auto& pc : session.point_clouds_container.point_clouds)
         {
             pc.visible = true;
@@ -5512,20 +5630,70 @@ void display()
             // GLUT apps) -- replaced with scan_renderer, which is kept in
             // sync via rebuildAll()/syncPoses() at session-load/pose-change
             // sites and each frame (see main()/loadSession() below).
-            scan_renderer.draw(
-                session.point_clouds_container.point_clouds,
-                static_cast<float>(app_state.point_size),
-                colorMode,
-                elevationMin,
-                elevationMax,
-                distanceCenter,
-                distanceMax,
-                app_state.viewer_decimate_point_cloud,
-                session.point_clouds_container.xz_intersection,
-                session.point_clouds_container.yz_intersection,
-                session.point_clouds_container.xy_intersection,
-                static_cast<float>(session.point_clouds_container.intersection_width),
-                session.point_clouds_container.show_with_initial_pose);
+            const auto drawClouds = [&](PointPart part)
+            {
+                scan_renderer.draw(
+                    session.point_clouds_container.point_clouds,
+                    static_cast<float>(app_state.point_size),
+                    colorMode,
+                    elevationMin,
+                    elevationMax,
+                    distanceCenter,
+                    distanceMax,
+                    app_state.viewer_decimate_point_cloud,
+                    session.point_clouds_container.xz_intersection,
+                    session.point_clouds_container.yz_intersection,
+                    session.point_clouds_container.xy_intersection,
+                    static_cast<float>(session.point_clouds_container.intersection_width),
+                    session.point_clouds_container.show_with_initial_pose,
+                    part);
+                if (!drawDragPreview)
+                    return;
+                for (size_t k = 0; k < gizmo_drag_preview_poses.size() && gizmo_drag_first_index + k < pcs.size(); k++)
+                {
+                    if (!previewWasVisible[k])
+                        continue;
+                    const size_t idx = gizmo_drag_first_index + k;
+                    const PointCloud& pc = pcs[idx];
+                    scan_renderer.drawCachedWithTransform(
+                        idx,
+                        gizmo_drag_preview_poses[k] * pc.m_pose.inverse(),
+                        ColorFromNormalized(Vector4{ pc.render_color[0], pc.render_color[1], pc.render_color[2], 1.f }),
+                        static_cast<float>(app_state.point_size),
+                        colorMode,
+                        elevationMin,
+                        elevationMax,
+                        distanceCenter,
+                        distanceMax,
+                        session.point_clouds_container.xz_intersection,
+                        session.point_clouds_container.yz_intersection,
+                        session.point_clouds_container.xy_intersection,
+                        static_cast<float>(session.point_clouds_container.intersection_width),
+                        app_state.viewer_decimate_point_cloud,
+                        part);
+                }
+            };
+
+            std::vector<double> state = cloudState(session.point_clouds_container);
+            state.push_back(static_cast<double>(colorMode));
+            size_t points = 0;
+            for (const auto& pc : pcs)
+            {
+                if (pc.visible)
+                    points += pc.points_local.size();
+            }
+            if (drawDragPreview)
+            {
+                for (size_t k = 0; k < gizmo_drag_preview_poses.size() && gizmo_drag_first_index + k < pcs.size(); k++)
+                {
+                    state.push_back(static_cast<double>(previewWasVisible[k]));
+                    CloudAccumulator::appendPose(state, gizmo_drag_preview_poses[k]);
+                    if (previewWasVisible[k])
+                        points += pcs[gizmo_drag_first_index + k].points_local.size();
+                }
+            }
+            cloud_accumulator.render(std::move(state), points, app_state.viewer_decimate_point_cloud, drawClouds);
+
             scan_renderer.drawTrajectories(
                 session.point_clouds_container.point_clouds,
                 1,
@@ -5548,21 +5716,6 @@ void display()
                         continue;
                     }
                     const Eigen::Affine3d& previewPose = gizmo_drag_preview_poses[k];
-                    scan_renderer.drawCachedWithTransform(
-                        idx,
-                        previewPose * pc.m_pose.inverse(),
-                        ColorFromNormalized(Vector4{ pc.render_color[0], pc.render_color[1], pc.render_color[2], 1.f }),
-                        static_cast<float>(app_state.point_size),
-                        colorMode,
-                        elevationMin,
-                        elevationMax,
-                        distanceCenter,
-                        distanceMax,
-                        session.point_clouds_container.xz_intersection,
-                        session.point_clouds_container.yz_intersection,
-                        session.point_clouds_container.xy_intersection,
-                        static_cast<float>(session.point_clouds_container.intersection_width));
-
                     // Lightweight trajectory preview (the cached trajectory buffer is
                     // at the pre-drag pose); the full overlay returns on commit.
                     rlBegin(RL_LINES);
@@ -6911,6 +7064,7 @@ void display()
 
             ImGui::MenuItem("Show axes", "key X", &app_state.show_axes);
             ImGui::MenuItem("Show compass/ruler", "key C", &app_state.compass_ruler);
+            raylib_widgets::additiveRenderingMenuItem(cloud_accumulator.enabled);
 
             ImGui::MenuItem("Lock Z", "Shift + Z", &app_state.camera.lockZ, !app_state.camera.isOrtho);
 
@@ -7743,6 +7897,7 @@ int main(int argc, char* argv[])
         if (bow_state.montage_tex_valid)
             UnloadTexture(bow_state.montage_tex);
 
+        cloud_accumulator.release();
         rlImGuiShutdown();
         CloseWindow();
     } catch (const std::bad_alloc& e)

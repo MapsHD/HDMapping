@@ -10,10 +10,14 @@ namespace
 {
     std::unordered_map<SessionID, std::unique_ptr<ScanRenderer>> renderers;
     bool renderers_valid = false;
-    //! The store the renderers were built from; renderSession()/renderScan()/renderScanAtPose() read scans from it.
+    //! The store the renderers were built from; the render functions below read scans from it.
     const SessionStore* renderers_store = nullptr;
     PointClouds::PointCloudDimensions scene_dims{ 0, 0, 0, 0, 0, 1, 1, 1, 1 };
     ScanColorMode color_mode = ScanColorMode::FlatIntensity;
+
+    CloudAccumulator accumulator;
+    int renderers_generation = 0; //!< counts full rebuilds of the renderers
+    std::vector<Eigen::Vector4d> clip_planes;
 
     Vector3 toVec3(const Eigen::Vector3d& v)
     {
@@ -263,6 +267,7 @@ void syncSessionRenderers(const SessionStore& sessions)
     scene_dims.height = scene_dims.z_max - scene_dims.z_min;
     renderers_store = &sessions;
     renderers_valid = true;
+    renderers_generation++;
 }
 
 void invalidateSessionRenderers()
@@ -274,38 +279,170 @@ void releaseSessionRenderers()
 {
     renderers.clear();
     renderers_valid = false;
+    accumulator.release();
 }
 
 void setSessionClipPlanes(const Eigen::Vector4d* planes, int count)
 {
     for (auto& [id, renderer] : renderers)
         renderer->setClipPlanes(planes, count);
+    clip_planes.assign(planes, planes + count);
 }
 
-void renderSession(SessionID session_id, const ObservationPicking&, int decimate, int reduce_trajectory)
+namespace
+{
+    void renderSessionPoints(SessionID session_id, int decimate, PointPart part)
+    {
+        ScanRenderer* r = rendererOf(session_id);
+        if (!r)
+            return;
+        const auto& pcc = renderers_store->at(session_id).point_clouds_container;
+        if (pcc.point_clouds.empty())
+            return;
+
+        const Vector3 rc = camera.euler.rotationCenter;
+        r->draw(
+            pcc.point_clouds,
+            static_cast<float>(pcc.point_clouds[0].point_size),
+            color_mode,
+            static_cast<float>(scene_dims.z_min),
+            static_cast<float>(scene_dims.z_max),
+            Eigen::Vector3d(rc.x, rc.y, rc.z),
+            static_cast<float>(std::max({ scene_dims.length, scene_dims.width, scene_dims.height, 1.0 })),
+            decimate,
+            pcc.xz_intersection,
+            pcc.yz_intersection,
+            pcc.xy_intersection,
+            static_cast<float>(pcc.intersection_width),
+            pcc.show_with_initial_pose,
+            part);
+    }
+
+    // Points of scan `index`, drawn at `pose`.
+    void renderScanPoints(
+        SessionID session_id,
+        int index,
+        const Eigen::Affine3d& pose,
+        int decimate,
+        const float color[3],
+        bool useSceneColorMode,
+        bool xzIntersection,
+        bool yzIntersection,
+        bool xyIntersection,
+        double intersectionWidth,
+        PointPart part)
+    {
+        ScanRenderer* r = rendererOf(session_id);
+        if (!r || index < 0 || index >= static_cast<int>(renderers_store->at(session_id).point_clouds_container.point_clouds.size()))
+            return;
+        const PointCloud& pc = renderers_store->at(session_id).point_clouds_container.point_clouds[index];
+        if (!pc.visible)
+            return;
+
+        const Vector3 rc = camera.euler.rotationCenter;
+        r->drawCachedWithTransform(
+            static_cast<size_t>(index),
+            pose * pc.m_pose.inverse(),
+            ColorFromNormalized(Vector4{ color[0], color[1], color[2], 1.f }),
+            static_cast<float>(pc.point_size),
+            useSceneColorMode ? color_mode : ScanColorMode::Flat,
+            static_cast<float>(scene_dims.z_min),
+            static_cast<float>(scene_dims.z_max),
+            Eigen::Vector3d(rc.x, rc.y, rc.z),
+            static_cast<float>(std::max({ scene_dims.length, scene_dims.width, scene_dims.height, 1.0 })),
+            xzIntersection,
+            yzIntersection,
+            xyIntersection,
+            static_cast<float>(intersectionWidth),
+            decimate,
+            part);
+    }
+} // namespace
+
+void renderSessionClouds(const std::map<SessionID, std::vector<Eigen::Affine3d>>& preview_poses, int decimate)
+{
+    if (!renderers_store)
+        return;
+    const SessionStore& sessions = *renderers_store;
+    const std::vector<SessionID> ids = sessions.loadedIds();
+
+    // Everything the image of the clouds depends on.
+    const Vector3 rc = camera.euler.rotationCenter;
+    std::vector<double> state{ rc.x, rc.y, rc.z, double(renderers_generation), double(color_mode) };
+    for (const Eigen::Vector4d& plane : clip_planes)
+        state.insert(state.end(), plane.data(), plane.data() + 4);
+
+    size_t points = 0;
+    for (const SessionID id : ids)
+    {
+        const Session& session = sessions.at(id);
+        if (!session.visible)
+            continue;
+        const PointClouds& pcc = session.point_clouds_container;
+        const auto preview = preview_poses.find(id);
+        const bool previewed = preview != preview_poses.end();
+        state.insert(
+            state.end(),
+            { double(id),
+              double(previewed),
+              double(pcc.xz_intersection),
+              double(pcc.yz_intersection),
+              double(pcc.xy_intersection),
+              pcc.intersection_width });
+        for (size_t i = 0; i < pcc.point_clouds.size(); i++)
+        {
+            const PointCloud& pc = pcc.point_clouds[i];
+            state.insert(
+                state.end(), { double(pc.visible), double(pc.point_size), pc.render_color[0], pc.render_color[1], pc.render_color[2] });
+            if (!pc.visible)
+                continue;
+            points += pc.points_local.size();
+            if (previewed && i < preview->second.size())
+                CloudAccumulator::appendPose(state, preview->second[i]);
+            else
+                CloudAccumulator::appendPose(state, pcc.show_with_initial_pose ? pc.m_initial_pose : pc.m_pose);
+        }
+    }
+
+    const auto draw = [&](PointPart part)
+    {
+        for (const SessionID id : ids)
+        {
+            const Session& session = sessions.at(id);
+            if (!session.visible)
+                continue;
+            const auto preview = preview_poses.find(id);
+            if (preview == preview_poses.end())
+            {
+                renderSessionPoints(id, decimate, part);
+                continue;
+            }
+            // Being dragged by its gizmo: drawn at the preview poses from the cached buffers, without a re-upload.
+            const PointClouds& pcc = session.point_clouds_container;
+            for (size_t i = 0; i < pcc.point_clouds.size() && i < preview->second.size(); i++)
+                renderScanPoints(
+                    id,
+                    static_cast<int>(i),
+                    preview->second[i],
+                    decimate,
+                    pcc.point_clouds[i].render_color,
+                    /*useSceneColorMode=*/true,
+                    pcc.xz_intersection,
+                    pcc.yz_intersection,
+                    pcc.xy_intersection,
+                    pcc.intersection_width,
+                    part);
+        }
+    };
+    accumulator.render(std::move(state), points, decimate, draw);
+}
+
+void renderSessionTrajectories(SessionID session_id, int reduce_trajectory)
 {
     ScanRenderer* r = rendererOf(session_id);
     if (!r)
         return;
     const auto& pcc = renderers_store->at(session_id).point_clouds_container;
-    if (pcc.point_clouds.empty())
-        return;
-
-    const Vector3 rc = camera.euler.rotationCenter;
-    r->draw(
-        pcc.point_clouds,
-        static_cast<float>(pcc.point_clouds[0].point_size),
-        color_mode,
-        static_cast<float>(scene_dims.z_min),
-        static_cast<float>(scene_dims.z_max),
-        Eigen::Vector3d(rc.x, rc.y, rc.z),
-        static_cast<float>(std::max({ scene_dims.length, scene_dims.width, scene_dims.height, 1.0 })),
-        decimate,
-        pcc.xz_intersection,
-        pcc.yz_intersection,
-        pcc.xy_intersection,
-        static_cast<float>(pcc.intersection_width),
-        pcc.show_with_initial_pose);
     r->drawTrajectories(
         pcc.point_clouds,
         reduce_trajectory,
@@ -317,72 +454,76 @@ void renderSession(SessionID session_id, const ObservationPicking&, int decimate
         pcc.imu_to_lio_diff_scale);
 }
 
-void renderScan(
-    SessionID session_id,
-    int index,
-    bool show_with_initial_pose,
-    const ObservationPicking&,
-    int decimate,
-    int reduce_trajectory,
-    bool xz_intersection,
-    bool yz_intersection,
-    bool xy_intersection,
-    double intersection_width,
-    bool)
+void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajectory)
 {
-    ScanRenderer* r = rendererOf(session_id);
-    if (!r || index < 0 || index >= static_cast<int>(renderers_store->at(session_id).point_clouds_container.point_clouds.size()))
+    if (!renderers_store)
         return;
-    const PointCloud& pc = renderers_store->at(session_id).point_clouds_container.point_clouds[index];
-    renderScanAtPose(
-        session_id,
-        index,
-        show_with_initial_pose ? pc.m_initial_pose : pc.m_pose,
-        decimate,
-        reduce_trajectory,
-        pc.render_color,
-        /*useSceneColorMode=*/false,
-        xz_intersection,
-        yz_intersection,
-        xy_intersection,
-        intersection_width);
+
+    // The leading NaN (states are compared bitwise) keeps this apart from renderSessionClouds()' state.
+    std::vector<double> state{ std::numeric_limits<double>::quiet_NaN(), double(renderers_generation) };
+    for (const Eigen::Vector4d& plane : clip_planes)
+        state.insert(state.end(), plane.data(), plane.data() + 4);
+
+    size_t points = 0;
+    for (const PosedScan& scan : scans)
+    {
+        const PointClouds& pcc = renderers_store->at(scan.session).point_clouds_container;
+        const PointCloud& pc = pcc.point_clouds.at(scan.index);
+        state.insert(
+            state.end(),
+            { double(scan.session),
+              double(scan.index),
+              double(pc.visible),
+              double(pc.point_size),
+              pc.render_color[0],
+              pc.render_color[1],
+              pc.render_color[2],
+              double(pcc.xz_intersection),
+              double(pcc.yz_intersection),
+              double(pcc.xy_intersection),
+              pcc.intersection_width });
+        CloudAccumulator::appendPose(state, scan.pose);
+        if (pc.visible)
+            points += pc.points_local.size();
+    }
+
+    const auto draw = [&](PointPart part)
+    {
+        for (const PosedScan& scan : scans)
+        {
+            const PointClouds& pcc = renderers_store->at(scan.session).point_clouds_container;
+            renderScanPoints(
+                scan.session,
+                scan.index,
+                scan.pose,
+                /*decimate=*/1,
+                pcc.point_clouds.at(scan.index).render_color,
+                /*useSceneColorMode=*/false,
+                pcc.xz_intersection,
+                pcc.yz_intersection,
+                pcc.xy_intersection,
+                pcc.intersection_width,
+                part);
+        }
+    };
+    accumulator.render(std::move(state), points, /*decimate=*/1, draw);
+
+    for (const PosedScan& scan : scans)
+        renderScanTrajectory(
+            scan.session,
+            scan.index,
+            reduce_trajectory,
+            renderers_store->at(scan.session).point_clouds_container.point_clouds.at(scan.index).render_color);
 }
 
-void renderScanAtPose(
-    SessionID session_id,
-    int index,
-    const Eigen::Affine3d& pose,
-    int,
-    int reduce_trajectory,
-    const float color[3],
-    bool useSceneColorMode,
-    bool xzIntersection,
-    bool yzIntersection,
-    bool xyIntersection,
-    double intersectionWidth)
+void renderScanTrajectory(SessionID session_id, int index, int reduce_trajectory, const float color[3])
 {
-    ScanRenderer* r = rendererOf(session_id);
-    if (!r || index < 0 || index >= static_cast<int>(renderers_store->at(session_id).point_clouds_container.point_clouds.size()))
+    if (!rendererOf(session_id) || index < 0 ||
+        index >= static_cast<int>(renderers_store->at(session_id).point_clouds_container.point_clouds.size()))
         return;
     const PointCloud& pc = renderers_store->at(session_id).point_clouds_container.point_clouds[index];
     if (!pc.visible)
         return;
-
-    const Vector3 rc = camera.euler.rotationCenter;
-    r->drawCachedWithTransform(
-        static_cast<size_t>(index),
-        pose * pc.m_pose.inverse(),
-        ColorFromNormalized(Vector4{ color[0], color[1], color[2], 1.f }),
-        static_cast<float>(pc.point_size),
-        useSceneColorMode ? color_mode : ScanColorMode::Flat,
-        static_cast<float>(scene_dims.z_min),
-        static_cast<float>(scene_dims.z_max),
-        Eigen::Vector3d(rc.x, rc.y, rc.z),
-        static_cast<float>(std::max({ scene_dims.length, scene_dims.width, scene_dims.height, 1.0 })),
-        xzIntersection,
-        yzIntersection,
-        xyIntersection,
-        static_cast<float>(intersectionWidth));
 
     const size_t stride = std::max(1, reduce_trajectory);
     rlBegin(RL_LINES);
@@ -455,6 +596,11 @@ void pointsColorMenu()
             ImGui::SetTooltip("%s", tooltip);
     }
     ImGui::EndMenu();
+}
+
+CloudAccumulator& cloudAccumulator()
+{
+    return accumulator;
 }
 
 void assignDistinctSessionColors(SessionStore& sessions)

@@ -429,11 +429,12 @@ double dm_to_dd(const std::string& dm, char direction, bool is_latitude)
     return dd;
 }
 
-std::vector<Eigen::Vector3d> GNSS::unproject_using_proj(const std::vector<Eigen::Vector3d>& pointcloud)
+std::vector<Eigen::Vector3d> GNSS::unproject_using_proj(const std::vector<Eigen::Vector3d>& pointcloud) const
 {
     PJ_CONTEXT* ctx = proj_context_create();
 
-    const double alt = get_ellipsoid_height(gnss_poses.front());
+    // The inverse of project_lla_using_proj(): same origin height.
+    const double alt = topocentric_reference_height();
 
     std::string pipeline = "+proj=pipeline "
                            "+step +inv +proj=topocentric "

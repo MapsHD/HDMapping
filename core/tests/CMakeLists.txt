@@ -10,6 +10,7 @@ add_executable(hdmapping_core_tests
     test_pair_wise_icp.cpp
     test_instrument_offset.cpp
     test_intermediate_points_cache.cpp
+    test_gnss_topocentric.cpp
     test_kml_placemarks.cpp
     test_point_cloud_decimate.cpp
     test_point_cloud_las_colors.cpp

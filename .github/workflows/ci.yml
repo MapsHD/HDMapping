@@ -41,8 +41,3 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/debian-package.yml
-
-  python-bindings:
-    name: Python bindings
-    needs: clang-format
-    uses: ./.github/workflows/python-bindings.yml

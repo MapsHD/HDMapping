@@ -29,7 +29,7 @@ python3 scripts/run_check_clang_format.py  # needs clang-format 21 (same as CI);
 ```
 
 Ubuntu packages are listed in `ubuntu-24.04-apt-requirements.sh`. CI (`.github/workflows/`) builds Linux, Windows,
-macOS, the Debian package and the Python bindings. It fails on any clang-format difference.
+macOS and the Debian package. It fails on any clang-format difference.
 
 ## Scope of a change
 

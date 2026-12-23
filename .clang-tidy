@@ -1,0 +1,2 @@
+Checks: '-*,bugprone-unchecked-string-to-number-conversion'
+WarningsAsErrors: '*'

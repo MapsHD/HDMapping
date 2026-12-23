@@ -35,6 +35,35 @@ namespace
 
     // Bytes per vertex in the uploaded buffer (xyz position + intensity).
     constexpr int kVertexStride = 4 * sizeof(float);
+
+    // Draws `part` of every stride-th vertex of a scan's buffers, by widening the attribute stride and offset; the
+    // point shader must be enabled. Returns the number of vertices drawn.
+    int drawCloudBuffers(const std::vector<raylib_widgets::PointBufferPart>& buffers, int stride, PointPart part)
+    {
+        const int first = part.index * stride;
+        const int step = part.count * stride;
+        int drawn = 0;
+        for (const auto& buffer : buffers)
+        {
+            if (first >= buffer.count)
+            {
+                continue;
+            }
+            // The attributes are set on every draw, as the VAO keeps the stride and offset of the previous one.
+            rlEnableVertexArray(buffer.vao);
+            rlEnableVertexBuffer(buffer.vbo);
+            rlSetVertexAttribute(0, 3, RL_FLOAT, false, step * kVertexStride, first * kVertexStride);
+            rlEnableVertexAttribute(0);
+            rlSetVertexAttribute(1, 1, RL_FLOAT, false, step * kVertexStride, first * kVertexStride + 3 * sizeof(float));
+            rlEnableVertexAttribute(1);
+
+            const int count = (buffer.count - first + step - 1) / step;
+            glDrawArrays(GL_POINTS, 0, count);
+            drawn += count;
+        }
+        rlDisableVertexArray();
+        return drawn;
+    }
 } // namespace
 
 ScanRenderer::~ScanRenderer()
@@ -123,6 +152,7 @@ void ScanRenderer::rebuild(size_t index, const PointCloud& pc)
 
     CloudGPU& gpu = clouds_[index];
     unload(gpu);
+    ++revision_;
 
     if (pc.points_local.empty() || !shaderValid_)
     {
@@ -217,7 +247,8 @@ void ScanRenderer::draw(
     bool yzIntersection,
     bool xyIntersection,
     float intersectionWidth,
-    bool useInitialPose) const
+    bool useInitialPose,
+    PointPart part) const
 {
     lastDrawCallCount_ = 0;
     lastVertexCount_ = 0;
@@ -272,7 +303,6 @@ void ScanRenderer::draw(
     // skip, ported here as a GPU-side fetch stride instead of a CPU-side
     // point-array stride since points are already resident on the GPU.
     const int stride = std::max(1, decimateStride);
-    const int byteStride = kVertexStride * stride;
 
     for (size_t i = 0; i < clouds_.size() && i < pointClouds.size(); ++i)
     {
@@ -318,25 +348,8 @@ void ScanRenderer::draw(
         rlSetUniform(locColor_, color, RL_SHADER_UNIFORM_VEC4, 1);
         rlSetUniform(locColorMode_, &colorModeInt, RL_SHADER_UNIFORM_INT, 1);
 
-        for (const auto& part : gpu.parts)
-        {
-            rlEnableVertexArray(part.vao);
-            // Re-specifies both attributes' stride against the VAO's cached VBO
-            // binding every draw (cheap: a handful of GL calls per visible
-            // part), since the VAO otherwise keeps whatever stride rebuild()
-            // baked in and there's no persistent "decimated" VAO to switch to.
-            rlEnableVertexBuffer(part.vbo);
-            rlSetVertexAttribute(0, 3, RL_FLOAT, false, byteStride, 0);
-            rlEnableVertexAttribute(0);
-            rlSetVertexAttribute(1, 1, RL_FLOAT, false, byteStride, 3 * sizeof(float));
-            rlEnableVertexAttribute(1);
-
-            const int drawCount = (part.count + stride - 1) / stride;
-            glDrawArrays(GL_POINTS, 0, drawCount);
-            ++lastDrawCallCount_;
-            lastVertexCount_ += drawCount;
-        }
-        rlDisableVertexArray();
+        lastVertexCount_ += drawCloudBuffers(gpu.parts, stride, part);
+        lastDrawCallCount_ += static_cast<int>(gpu.parts.size());
     }
 
     rlDisableShader();
@@ -352,8 +365,9 @@ void ScanRenderer::setClipPlanes(const Eigen::Vector4d* planes, int count)
 
 void ScanRenderer::setMarkColor(size_t index, Color color)
 {
-    if (index < clouds_.size())
+    if (index < clouds_.size() && !(clouds_[index].hasMarkColor && ColorIsEqual(clouds_[index].markColor, color)))
     {
+        ++revision_;
         clouds_[index].hasMarkColor = true;
         clouds_[index].markColor = color;
     }
@@ -361,17 +375,18 @@ void ScanRenderer::setMarkColor(size_t index, Color color)
 
 void ScanRenderer::clearMarkColor(size_t index)
 {
-    if (index < clouds_.size())
+    if (index < clouds_.size() && clouds_[index].hasMarkColor)
     {
+        ++revision_;
         clouds_[index].hasMarkColor = false;
     }
 }
 
 void ScanRenderer::clearMarks()
 {
-    for (auto& c : clouds_)
+    for (size_t i = 0; i < clouds_.size(); ++i)
     {
-        c.hasMarkColor = false;
+        clearMarkColor(i);
     }
 }
 
@@ -420,7 +435,9 @@ void ScanRenderer::drawCachedWithTransform(
     bool xzIntersection,
     bool yzIntersection,
     bool xyIntersection,
-    float intersectionWidth) const
+    float intersectionWidth,
+    int decimateStride,
+    PointPart part) const
 {
     if (!shaderValid_ || index >= clouds_.size())
     {
@@ -470,21 +487,7 @@ void ScanRenderer::drawCachedWithTransform(
     if (clipPlaneCount_ > 0)
         rlSetUniform(locClipPlanes_, clipPlanes_, RL_SHADER_UNIFORM_VEC4, clipPlaneCount_);
 
-    for (const auto& part : gpu.parts)
-    {
-        rlEnableVertexArray(part.vao);
-        // Explicitly re-specified (not just inherited from the VAO's last
-        // binding) since draw() rebinds this same VAO's attributes with a
-        // decimation-widened stride every frame -- this draw always wants every
-        // cached point, independent of the current "sparse drawing" setting.
-        rlEnableVertexBuffer(part.vbo);
-        rlSetVertexAttribute(0, 3, RL_FLOAT, false, kVertexStride, 0);
-        rlEnableVertexAttribute(0);
-        rlSetVertexAttribute(1, 1, RL_FLOAT, false, kVertexStride, 3 * sizeof(float));
-        rlEnableVertexAttribute(1);
-        glDrawArrays(GL_POINTS, 0, part.count);
-    }
-    rlDisableVertexArray();
+    drawCloudBuffers(gpu.parts, std::max(1, decimateStride), part);
     rlDisableShader();
 }
 

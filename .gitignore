@@ -50,7 +50,6 @@ build
 .ipynb_checkpoints/
 
 *.pyc
-*.pyd
 
 data/
 

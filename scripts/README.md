@@ -4,7 +4,6 @@
 
   * `core`
   * `apps`
-  * `pybind`
   * `shared`
   * `raylib_widgets`
   * `rosbags`

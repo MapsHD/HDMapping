@@ -123,8 +123,8 @@ function(add_core_target target_name with_gui)
     endif()
 endfunction()
 
-# core_no_gui is used by python bindings, lidar odometry test subprojects and session_to_mcap (console tools) only - if they are not build just do not waste time building core_no_gui
-if(BUILD_TESTING OR BUILD_WITH_PYBIND OR BUILD_WITH_CLI_TOOLS)
+# core_no_gui is used by the unit tests and the console tools only - if they are not built, do not waste time building it
+if(BUILD_TESTING OR BUILD_WITH_CLI_TOOLS)
     add_core_target(core_no_gui FALSE)
 
     target_precompile_headers(core_no_gui
@@ -156,7 +156,7 @@ target_precompile_headers(core
 # target (not merged into `core`/`core_no_gui` above) so that raylib is never
 # a dependency of apps that still use GLUT.
 # ============================================================================
-add_library(core_raylib STATIC src/raylib_render.cpp)
+add_library(core_raylib STATIC src/raylib_render.cpp src/cloud_accumulator.cpp)
 target_compile_definitions(core_raylib PRIVATE WITH_GUI=1)
 target_include_directories(core_raylib PRIVATE
     include

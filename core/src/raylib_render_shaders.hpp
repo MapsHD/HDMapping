@@ -21,6 +21,8 @@ namespace raylib_render_shaders
     // useInitialPose). It is applied before fragWorldPos, not folded into mvp, so
     // the intersection slab and the Elevation/Distance gradients follow the
     // displaced points instead of the pose they were cached at.
+    // Points hidden by an intersection slab or the section view are dropped here
+    // rather than with a fragment discard, so they are never rasterized.
     inline constexpr const char* kPointVS = R"(
 #version 330
 in vec3 vertexPosition;
@@ -28,8 +30,36 @@ in float vertexIntensity;
 uniform mat4 mvp;
 uniform mat4 model;
 uniform float pointSize;
+// Intersection slabs around the world planes through the origin: xzOn/yzOn/xyOn are 0/1 (bool uniforms aren't
+// portable pre-4.x), intersectionWidth is the half-width in world units. All off: no slab test.
+uniform int xzOn;
+uniform int yzOn;
+uniform int xyOn;
+uniform float intersectionWidth;
+// Section view: a point is kept when dot(plane.xyz, p) + plane.w >= 0 for each plane.
+uniform int clipPlaneCount;
+uniform vec4 clipPlanes[6];
 out float fragIntensity;
 out vec3 fragWorldPos;
+
+bool isShown(vec3 p)
+{
+    if (xzOn != 0 || yzOn != 0 || xyOn != 0)
+    {
+        bool inSlab = false;
+        if (xzOn != 0 && abs(p.y) < intersectionWidth) inSlab = true;
+        if (yzOn != 0 && abs(p.x) < intersectionWidth) inSlab = true;
+        if (xyOn != 0 && abs(p.z) < intersectionWidth) inSlab = true;
+        if (!inSlab) return false;
+    }
+
+    for (int i = 0; i < clipPlaneCount; ++i)
+    {
+        if (dot(clipPlanes[i].xyz, p) + clipPlanes[i].w < 0.0) return false;
+    }
+    return true;
+}
+
 void main()
 {
     vec4 worldPos = model * vec4(vertexPosition, 1.0);
@@ -37,6 +67,10 @@ void main()
     gl_PointSize = pointSize;
     fragIntensity = vertexIntensity;
     fragWorldPos = worldPos.xyz;
+
+    // Behind the far plane, so the GPU clips the point before rasterization.
+    if (!isShown(worldPos.xyz))
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
 }
 )";
 
@@ -52,19 +86,6 @@ uniform float elevMin;
 uniform float elevMax;
 uniform vec3 distCenter;
 uniform float distMax;
-// Intersection-slab gating: was PointCloud::render()'s (core/src/point_cloud.cpp,
-// legacy immediate-mode GL) per-point xz/yz/xy_intersection check, ported here
-// as a fragment discard instead of a CPU-side render_point bool. xzOn/yzOn/xyOn
-// are 0/1 (bool uniforms aren't portable pre-4.x); intersectionWidth is the
-// same half-width in world units on both sides of each cutting plane through
-// the world origin. With all three off, every point draws (matches the
-// original's "no intersection mode active -> always render" fallback).
-uniform int xzOn;
-uniform int yzOn;
-uniform int xyOn;
-uniform float intersectionWidth;
-uniform int clipPlaneCount;
-uniform vec4 clipPlanes[6];
 in float fragIntensity;
 in vec3 fragWorldPos;
 out vec4 finalColor;
@@ -72,20 +93,6 @@ out vec4 finalColor;
         R"(
 void main()
 {
-    if (xzOn != 0 || yzOn != 0 || xyOn != 0)
-    {
-        bool inSlab = false;
-        if (xzOn != 0 && abs(fragWorldPos.y) < intersectionWidth) inSlab = true;
-        if (yzOn != 0 && abs(fragWorldPos.x) < intersectionWidth) inSlab = true;
-        if (xyOn != 0 && abs(fragWorldPos.z) < intersectionWidth) inSlab = true;
-        if (!inSlab) discard;
-    }
-
-    for (int i = 0; i < clipPlaneCount; ++i)
-    {
-        if (dot(clipPlanes[i].xyz, fragWorldPos) + clipPlanes[i].w < 0.0) discard;
-    }
-
     if (colorMode == 1)
     {
         finalColor = vec4(applyColormap(colormap, fragIntensity), pointColor.a);

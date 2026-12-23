@@ -287,31 +287,6 @@ else()
 endif()
 
 # ============================================================================
-# Python Bindings - Optional
-# ============================================================================
-
-if(BUILD_WITH_PYBIND)
-    message(STATUS "BUILD_WITH_PYBIND is enabled: fetching pybind11")
-    include(FetchContent)
-    set(pybind11_SOURCE_DIR "${CMAKE_BINARY_DIR}/3rdparty/pybind11-src")
-    set(pybind11_BINARY_DIR "${CMAKE_BINARY_DIR}/3rdparty/pybind11-build")
-    FetchContent_Declare(
-        pybind11
-        GIT_REPOSITORY https://github.com/pybind/pybind11
-        GIT_TAG        v2.12.1
-        SOURCE_DIR     ${pybind11_SOURCE_DIR}
-        BINARY_DIR     ${pybind11_BINARY_DIR}
-    )
-    FetchContent_GetProperties(pybind11)
-    if(NOT pybind11_POPULATED)
-        FetchContent_MakeAvailable(pybind11)
-    endif()
-    add_subdirectory(pybind)
-else()
-    message(STATUS "BUILD_WITH_PYBIND is disabled")
-endif()
-
-# ============================================================================
 # External Coordinate Transformation Libraries
 # ============================================================================
 

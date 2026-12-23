@@ -7,6 +7,7 @@
 #include <map>
 #include <sstream>
 #include <string_view>
+#include <unordered_set>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -48,6 +49,7 @@
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 #include <HDMapping/SessionPaths.h>
 
+#include <RaylibWidgets/AdditiveRendering.h>
 #include <RaylibWidgets/MeasureTool.h>
 #include <RaylibWidgets/OrthoGizmo.h>
 #include <RaylibWidgets/PlatformKeys.h>
@@ -132,20 +134,20 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "Shift+Z", "" },
                                                          { "", "1-9", "" },
                                                          { "", raylib_widgets::kSettingsShortcut, "Toggle Settings" },
-                                                         { "Special keys", "Up arrow", "" },
+                                                         { "Special keys", "Up arrow", "Rotate gizmo +1 deg (Alt: 0.1) about X" },
                                                          { "", "Shift + up arrow", "" },
                                                          { "", SHORTCUT_CTRL " + up arrow", "" },
-                                                         { "", "Down arrow", "" },
+                                                         { "", "Down arrow", "Rotate gizmo -1 deg (Alt: 0.1) about X" },
                                                          { "", "Shift + down arrow", "" },
                                                          { "", SHORTCUT_CTRL " + down arrow", "" },
-                                                         { "", "Left arrow", "" },
+                                                         { "", "Left arrow", "Rotate gizmo -1 deg (Alt: 0.1) about Y" },
                                                          { "", "Shift + left arrow", "" },
                                                          { "", SHORTCUT_CTRL " + left arrow", "" },
-                                                         { "", "Right arrow", "" },
+                                                         { "", "Right arrow", "Rotate gizmo +1 deg (Alt: 0.1) about Y" },
                                                          { "", "Shift + right arrow", "" },
                                                          { "", SHORTCUT_CTRL " + right arrow", "" },
-                                                         { "", "Pg down", "" },
-                                                         { "", "Pg up", "" },
+                                                         { "", "Pg down", "Rotate gizmo -1 deg (Alt: 0.1) about Z" },
+                                                         { "", "Pg up", "Rotate gizmo +1 deg (Alt: 0.1) about Z" },
                                                          { "", "- key", "" },
                                                          { "", "+ key", "" },
                                                          { "Mouse related", "Left click + drag", "" },
@@ -198,6 +200,8 @@ SessionID gt_session_id = InvalidSessionID;
 SessionID old_gt_session_id = InvalidSessionID;
 SessionID gizmo_session_id = InvalidSessionID;
 SessionID old_gizmo_session_id = InvalidSessionID;
+//! Sessions that follow the gizmo session when it is dragged (ground truth never does).
+std::unordered_set<SessionID> gizmo_attached_sessions;
 
 double time_stamp_offset = 0.0;
 
@@ -391,6 +395,46 @@ bool pickGizmoPivot(int x, int y, bool trajectory, ScanPoint& hit)
 bool pointPickingActive()
 {
     return measure_tool.isPicking() || gizmo_pivot.isPicking();
+}
+
+//! Rotates `gizmo` about its origin by 1 degree (0.1 with Alt) per key press or repeat around a world axis: up/down
+//! arrow X, right/left arrow Y, page up/down Z. Orthographic view has Z only, like the mouse gizmo. True while a rotation is in
+//! progress, i.e. until the key is released.
+bool rotateGizmoWithKeys(Eigen::Map<Eigen::Matrix4f>& gizmo)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantCaptureKeyboard || pointPickingActive())
+        return false;
+
+    struct RotationKey
+    {
+        ImGuiKey key;
+        Eigen::Vector3d axis;
+    };
+    static const RotationKey keys[] = {
+        { ImGuiKey_UpArrow, Eigen::Vector3d::UnitX() },    { ImGuiKey_DownArrow, -Eigen::Vector3d::UnitX() },
+        { ImGuiKey_RightArrow, Eigen::Vector3d::UnitY() }, { ImGuiKey_LeftArrow, -Eigen::Vector3d::UnitY() },
+        { ImGuiKey_PageUp, Eigen::Vector3d::UnitZ() },     { ImGuiKey_PageDown, -Eigen::Vector3d::UnitZ() },
+    };
+
+    // Shift/Ctrl + arrows move the camera; a mouse drag owns the gizmo until it ends.
+    const bool can_rotate = !io.KeyCtrl && !io.KeyShift && !ImGuizmo::IsUsing();
+    const double step_deg = io.KeyAlt ? 0.1 : 1.0;
+    bool key_down = false;
+    bool rotated = false;
+    for (const auto& [key, axis] : keys)
+    {
+        if (is_ortho && axis.z() == 0.0)
+            continue;
+        key_down |= ImGui::IsKeyDown(key);
+        if (can_rotate && ImGui::IsKeyPressed(key, true))
+        {
+            const Eigen::Matrix3d rotation = Eigen::AngleAxisd(step_deg * DEG_TO_RAD, axis).toRotationMatrix();
+            gizmo.topLeftCorner<3, 3>() = (rotation * gizmo.topLeftCorner<3, 3>().cast<double>()).cast<float>();
+            rotated = true;
+        }
+    }
+    return rotated || (key_down && !session_drag_preview_poses.empty());
 }
 
 //! Gives every session's point clouds the current point_size (View > Points size, keys 1-9).
@@ -1012,6 +1056,7 @@ void on_loop_closure_gui_open()
     {
         gizmo_session_id = InvalidSessionID;
         old_gizmo_session_id = InvalidSessionID;
+        gizmo_attached_sessions.clear();
         for (const SessionID id : sessions.loadedIds())
             sessions.at(id).is_gizmo = false;
     }
@@ -1560,6 +1605,18 @@ void save_trajectories_to_laz(
     }
 }
 
+//! Tooltip of a "Save all marked trajectories" export: the file written for each session and the columns of its lines.
+static void trajectoryExportTooltip(const char* file_name_suffix, const char* columns)
+{
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Save each session's trajectory as <session folder>%s next to its session file.\n"
+            "One line per pose: %s\n"
+            "(world frame, visible scans only)",
+            file_name_suffix,
+            columns);
+}
+
 // Step 3 has no single active session (unlike step 2's "Export xz/yz/xy intersection", which
 // picks one output file for the one session via a save dialog), so this calls the shared
 // save_intersection() (Core/export_laz.h) once per session, auto-named -- same pattern as
@@ -1868,6 +1925,7 @@ bool loadProject(const std::string& file_name)
     old_gt_session_id = InvalidSessionID;
     gizmo_session_id = InvalidSessionID;
     old_gizmo_session_id = InvalidSessionID;
+    gizmo_attached_sessions.clear();
     visible_sessions.clear();
     number_visible_sessions = 0;
     is_loop_closure_gui = false;
@@ -2172,7 +2230,10 @@ void removeSessions(const std::set<SessionID>& marked)
     old_gizmo_session_id = gizmo_session_id;
 
     for (const SessionID id : marked)
+    {
         session_drag_preview_poses.erase(id);
+        gizmo_attached_sessions.erase(id);
+    }
 }
 
 void generate_loop_closures(const SessionStore& sessions, std::vector<Edge>& edges)
@@ -2372,6 +2433,14 @@ void settings_gui()
         ImGui::PopItemWidth();
 
         ImGui::NewLine();
+
+        CloudAccumulator& clouds = cloudAccumulator();
+        raylib_widgets::additiveRenderingSettings(
+            clouds.enabled,
+            clouds.frames,
+            CloudAccumulator::kMaxFrames,
+            clouds.first_frame_percent,
+            CloudAccumulator::kMaxFirstFramePercent);
 
         ImGui::Separator();
 
@@ -2597,7 +2666,7 @@ void settings_gui()
             ImGui::Separator();
 
             const bool sessions_ready = loaded_sessions && sessions.allLoaded();
-            if (ImGui::BeginTable("Sessions", sessions_ready ? 5 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+            if (ImGui::BeginTable("Sessions", sessions_ready ? 6 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
             {
                 ImGui::TableSetupColumn("Session", ImGuiTableColumnFlags_WidthStretch);
                 if (sessions_ready)
@@ -2605,6 +2674,7 @@ void settings_gui()
                     ImGui::TableSetupColumn("Visible", ImGuiTableColumnFlags_WidthFixed);
                     ImGui::TableSetupColumn("Ground truth", ImGuiTableColumnFlags_WidthFixed);
                     ImGui::TableSetupColumn("Gizmo", ImGuiTableColumnFlags_WidthFixed);
+                    ImGui::TableSetupColumn("Attach", ImGuiTableColumnFlags_WidthFixed);
                     ImGui::TableSetupColumn("Color", ImGuiTableColumnFlags_WidthFixed);
                 }
                 ImGui::TableHeadersRow();
@@ -2663,8 +2733,28 @@ void settings_gui()
                         if (ImGui::RadioButton("##gizmo", gizmo_session_id == id))
                             gizmo_session_id = old_gizmo_session_id == id ? InvalidSessionID : id;
                         ImGui::EndDisabled();
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip(
+                                "Move this session with the gizmo. Keys rotate it by 1 deg, with Alt 0.1 deg (click the 3D view first):\n"
+                                "up/down arrow: X, right/left arrow: Y, page up/down: Z (only Z in orthographic view)");
 
                         ImGui::TableSetColumnIndex(4);
+                        ImGui::BeginDisabled(
+                            gizmo_session_id == InvalidSessionID || gizmo_session_id == id || session.is_ground_truth ||
+                            gizmo_all_sessions);
+                        bool attached = gizmo_attached_sessions.contains(id);
+                        if (ImGui::Checkbox("##attach", &attached))
+                        {
+                            if (attached)
+                                gizmo_attached_sessions.insert(id);
+                            else
+                                gizmo_attached_sessions.erase(id);
+                        }
+                        ImGui::EndDisabled();
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("Session follows the gizmo session when it is moved");
+
+                        ImGui::TableSetColumnIndex(5);
                         ImGui::BeginDisabled(!session.visible);
                         ImGui::ColorEdit3("##color", session.render_color, ImGuiColorEditFlags_NoInputs);
                         ImGui::EndDisabled();
@@ -2930,185 +3020,40 @@ void display()
 
     if (is_loop_closure_gui && sessions.isLoaded(first_session_id) && sessions.isLoaded(second_session_id))
     {
-        if (manipulate_active_edge)
+        std::vector<PosedScan> scans;
+        // Scan `center` of the session and its num_edge_extended_before/after neighbours, moved by `motion`.
+        const auto add_scans = [&](SessionID session, int center, const Eigen::Affine3d& motion)
         {
-            if (edges.size() > 0)
+            const auto& point_clouds = sessions.at(session).point_clouds_container.point_clouds;
+            for (int i = center - num_edge_extended_before; i <= center + num_edge_extended_after; i++)
             {
-                /*int index_src = edges[index_active_edge].index_from;
-                int index_trg = edges[index_active_edge].index_to;
-
-                Eigen::Affine3d m_src =
-                    sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).m_pose;
-                Eigen::Affine3d m_trg = m_src * affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
-
-                sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).render(
-                    m_src,
-                    viewer_decimate_point_cloud,
-                    viewer_reduce_rendered_trajectory,
-                    sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).render_color);
-                sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.at(index_trg).render(
-                    m_trg,
-                    viewer_decimate_point_cloud,
-                    viewer_reduce_rendered_trajectory,
-                    sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.at(index_trg).render_color);*/
-
-                int index_src = edges[index_active_edge].index_from;
-                int index_trg = edges[index_active_edge].index_to;
-
-                // The active edge's own sessions, not the first/second_session_id globals: those
-                // are re-synced every frame by settings_gui()'s visibility loop for the "pick two
-                // sessions for a new edge" UI, independent of which edge is active here, so they can
-                // (and do) drift from this edge's actual sessions and index into the wrong one.
-                const SessionID active_session_from = edges[index_active_edge].session_id_from;
-                const SessionID active_session_to = edges[index_active_edge].session_id_to;
-
-                Eigen::Affine3d _m_src = sessions.at(active_session_from).point_clouds_container.point_clouds.at(index_src).m_pose;
-                Eigen::Affine3d _m_trg = _m_src * affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
-
-                Eigen::Affine3d m_src_0 =
-                    sessions.at(active_session_from).point_clouds_container.point_clouds.at(index_loop_closure_source).m_pose;
-
-                for (int i = index_loop_closure_source - num_edge_extended_before; i <= index_loop_closure_source + num_edge_extended_after;
-                     i++)
-                {
-                    if (i >= 0 && i < sessions.at(active_session_from).point_clouds_container.point_clouds.size() &&
-                        sessions.at(active_session_from).point_clouds_container.point_clouds.size() > 0)
-                    {
-                        // ObservationPicking observation_picking;
-                        // point_clouds_container.point_clouds.at(i).render(false, observation_picking, 1, 1, false, false, false, 10000,
-                        // false);
-
-                        Eigen::Affine3d m_src_curr = sessions.at(active_session_from).point_clouds_container.point_clouds.at(i).m_pose;
-                        Eigen::Affine3d m_src = _m_src * (m_src_0.inverse() * m_src_curr);
-
-                        renderScanAtPose(
-                            active_session_from,
-                            i,
-                            m_src,
-                            viewer_decimate_point_cloud,
-                            viewer_reduce_rendered_trajectory,
-                            sessions.at(active_session_from).point_clouds_container.point_clouds.at(i).render_color,
-                            /*useSceneColorMode=*/false,
-                            sessions.at(active_session_from).point_clouds_container.xz_intersection,
-                            sessions.at(active_session_from).point_clouds_container.yz_intersection,
-                            sessions.at(active_session_from).point_clouds_container.xy_intersection,
-                            sessions.at(active_session_from).point_clouds_container.intersection_width);
-                    }
-                }
-
-                Eigen::Affine3d m_trg_0 =
-                    sessions.at(active_session_to).point_clouds_container.point_clouds.at(index_loop_closure_target).m_pose;
-
-                for (int i = index_loop_closure_target - num_edge_extended_before; i <= index_loop_closure_target + num_edge_extended_after;
-                     i++)
-                {
-                    if (i >= 0 && i < sessions.at(active_session_to).point_clouds_container.point_clouds.size() &&
-                        sessions.at(active_session_to).point_clouds_container.point_clouds.size() > 0)
-                    {
-                        // ObservationPicking observation_picking;
-                        // point_clouds_container.point_clouds.at(i).render(false, observation_picking, 1, 1, false, false, false, 10000,
-                        // false);
-                        Eigen::Affine3d m_trg_curr = sessions.at(active_session_to).point_clouds_container.point_clouds.at(i).m_pose;
-                        Eigen::Affine3d m_trg = _m_trg * (m_trg_0.inverse() * m_trg_curr);
-
-                        renderScanAtPose(
-                            active_session_to,
-                            i,
-                            m_trg,
-                            viewer_decimate_point_cloud,
-                            viewer_reduce_rendered_trajectory,
-                            sessions.at(active_session_to).point_clouds_container.point_clouds.at(i).render_color,
-                            /*useSceneColorMode=*/false,
-                            sessions.at(active_session_to).point_clouds_container.xz_intersection,
-                            sessions.at(active_session_to).point_clouds_container.yz_intersection,
-                            sessions.at(active_session_to).point_clouds_container.xy_intersection,
-                            sessions.at(active_session_to).point_clouds_container.intersection_width);
-                    }
-                }
+                if (i >= 0 && i < static_cast<int>(point_clouds.size()))
+                    scans.push_back({ session, i, motion * point_clouds[i].m_pose });
             }
-        }
-        else
+        };
+
+        if (!manipulate_active_edge)
         {
-            ObservationPicking observation_picking;
-
-            /*sessions.at(first_session_id)
-                .point_clouds_container.point_clouds.at(index_loop_closure_source)
-                .render(
-                    false,
-                    observation_picking,
-                    viewer_decimate_point_cloud,
-                    viewer_reduce_rendered_trajectory,
-                    false,
-                    false,
-                    false,
-                    100000,
-                    false);*/
-
-            for (int i = index_loop_closure_source - num_edge_extended_before; i <= index_loop_closure_source + num_edge_extended_after;
-                 i++)
-            {
-                if (i >= 0 && i < sessions.at(first_session_id).point_clouds_container.point_clouds.size() &&
-                    sessions.at(first_session_id).point_clouds_container.point_clouds.size() > 0)
-                {
-                    // ObservationPicking observation_picking;
-                    // point_clouds_container.point_clouds.at(i).render(false, observation_picking, 1, 1, false, false, false, 10000,
-                    // false);
-                    Eigen::Affine3d m_src = sessions.at(first_session_id).point_clouds_container.point_clouds.at(i).m_pose;
-
-                    renderScan(
-                        first_session_id,
-                        i,
-                        false,
-                        observation_picking,
-                        viewer_decimate_point_cloud,
-                        viewer_reduce_rendered_trajectory,
-                        sessions.at(first_session_id).point_clouds_container.xz_intersection,
-                        sessions.at(first_session_id).point_clouds_container.yz_intersection,
-                        sessions.at(first_session_id).point_clouds_container.xy_intersection,
-                        sessions.at(first_session_id).point_clouds_container.intersection_width,
-                        false);
-                }
-            }
-
-            /*sessions.at(second_session_id)
-                .point_clouds_container.point_clouds.at(index_loop_closure_target)
-                .render(
-                    false,
-                    observation_picking,
-                    viewer_decimate_point_cloud,
-                    viewer_reduce_rendered_trajectory,
-                    false,
-                    false,
-                    false,
-                    100000,
-                    false);*/
-
-            for (int i = index_loop_closure_target - num_edge_extended_before; i <= index_loop_closure_target + num_edge_extended_after;
-                 i++)
-            {
-                if (i >= 0 && i < sessions.at(second_session_id).point_clouds_container.point_clouds.size() &&
-                    sessions.at(second_session_id).point_clouds_container.point_clouds.size() > 0)
-                {
-                    // ObservationPicking observation_picking;
-                    // point_clouds_container.point_clouds.at(i).render(false, observation_picking, 1, 1, false, false, false, 10000,
-                    // false);
-                    Eigen::Affine3d m_src = sessions.at(second_session_id).point_clouds_container.point_clouds.at(i).m_pose;
-
-                    renderScan(
-                        second_session_id,
-                        i,
-                        false,
-                        observation_picking,
-                        viewer_decimate_point_cloud,
-                        viewer_reduce_rendered_trajectory,
-                        sessions.at(second_session_id).point_clouds_container.xz_intersection,
-                        sessions.at(second_session_id).point_clouds_container.yz_intersection,
-                        sessions.at(second_session_id).point_clouds_container.xy_intersection,
-                        sessions.at(second_session_id).point_clouds_container.intersection_width,
-                        false);
-                }
-            }
+            add_scans(first_session_id, index_loop_closure_source, Eigen::Affine3d::Identity());
+            add_scans(second_session_id, index_loop_closure_target, Eigen::Affine3d::Identity());
         }
+        else if (!edges.empty())
+        {
+            // The active edge's own sessions, not the first/second_session_id globals: those
+            // are re-synced every frame by settings_gui()'s visibility loop for the "pick two
+            // sessions for a new edge" UI, independent of which edge is active here, so they can
+            // (and do) drift from this edge's actual sessions and index into the wrong one.
+            const Edge& edge = edges[index_active_edge];
+            const auto& scans_from = sessions.at(edge.session_id_from).point_clouds_container.point_clouds;
+            const auto& scans_to = sessions.at(edge.session_id_to).point_clouds_container.point_clouds;
+
+            const Eigen::Affine3d m_src = scans_from.at(edge.index_from).m_pose;
+            const Eigen::Affine3d m_trg = m_src * affine_matrix_from_pose_tait_bryan(edge.relative_pose_tb);
+
+            add_scans(edge.session_id_from, index_loop_closure_source, m_src * scans_from.at(index_loop_closure_source).m_pose.inverse());
+            add_scans(edge.session_id_to, index_loop_closure_target, m_trg * scans_to.at(index_loop_closure_target).m_pose.inverse());
+        }
+        renderScansAtPoses(scans, viewer_reduce_rendered_trajectory);
 
         // sessions.at(first_session_id).point_clouds_container.render();
 
@@ -3201,36 +3146,23 @@ void display()
     }
     else
     {
+        renderSessionClouds(session_drag_preview_poses, viewer_decimate_point_cloud);
+
         for (const SessionID session_id : sessions.loadedIds())
         {
             Session& session = sessions.at(session_id);
             if (session.visible)
             {
-                const auto preview_it = session_drag_preview_poses.find(session_id);
-                if (preview_it != session_drag_preview_poses.end())
+                if (session_drag_preview_poses.contains(session_id))
                 {
-                    // This session's gizmo is actively being dragged this frame: draw straight
-                    // from its cached GPU buffers with the in-progress pose, no re-upload.
-                    const auto& preview_poses = preview_it->second;
-                    for (size_t j = 0; j < session.point_clouds_container.point_clouds.size() && j < preview_poses.size(); j++)
-                    {
-                        renderScanAtPose(
-                            session_id,
-                            static_cast<int>(j),
-                            preview_poses[j],
-                            viewer_decimate_point_cloud,
-                            viewer_reduce_rendered_trajectory,
-                            session.point_clouds_container.point_clouds[j].render_color,
-                            /*useSceneColorMode=*/true,
-                            session.point_clouds_container.xz_intersection,
-                            session.point_clouds_container.yz_intersection,
-                            session.point_clouds_container.xy_intersection,
-                            session.point_clouds_container.intersection_width);
-                    }
+                    const auto& point_clouds = session.point_clouds_container.point_clouds;
+                    for (size_t j = 0; j < point_clouds.size(); j++)
+                        renderScanTrajectory(
+                            session_id, static_cast<int>(j), viewer_reduce_rendered_trajectory, point_clouds[j].render_color);
                 }
                 else
                 {
-                    renderSession(session_id, observation_picking, viewer_decimate_point_cloud, viewer_reduce_rendered_trajectory);
+                    renderSessionTrajectories(session_id, viewer_reduce_rendered_trajectory);
                 }
                 renderGroundControlPoints(session.ground_control_points, session.point_clouds_container);
                 renderControlPoints(session.control_points, session.point_clouds_container);
@@ -3239,7 +3171,7 @@ void display()
                 int index_point_clouds = -1;
                 int index_local_trajectory = -1;
                 bool found = false;
-                for (size_t a = 0; a < session.point_clouds_container.point_clouds.size(); a++)
+                for (size_t a = 0; a < session.point_clouds_container.point_clouds.size() && !found; a++)
                 {
                     for (size_t b = 0; b < session.point_clouds_container.point_clouds[a].local_trajectory.size(); b++)
                     {
@@ -3336,6 +3268,7 @@ void display()
             Eigen::Map<Eigen::Matrix4f> gizmo_map(m_gizmo);
             if (session_drag_preview_poses.empty())
                 gizmo_map = pivot_frame.matrix().cast<float>();
+            const bool key_rotating = rotateGizmoWithKeys(gizmo_map);
 
             // While a left click picks a point, the gizmo is drawn disabled (grey) and never drags.
             const bool gizmo_enabled = !pointPickingActive();
@@ -3363,18 +3296,20 @@ void display()
                 ImGuizmo::Manipulate(
                     m_ortho_gizmo_view, m_ortho_projection, raylib_widgets::orthoGizmoOperation(camera), ImGuizmo::WORLD, m_gizmo, NULL);
 
-            const bool dragging = ImGuizmo::IsUsing();
+            const bool dragging = ImGuizmo::IsUsing() || key_rotating;
             gizmo_hovered = gizmo_enabled && ImGuizmo::IsOver();
 
             // World-frame motion of the gizmo. Applied on the left of a scan's pose, it moves the scan as if attached
             // to the gizmo, so rotations turn about the pivot.
             const Eigen::Affine3d delta = Eigen::Affine3d(gizmo_map.cast<double>()) * pivot_frame.inverse();
 
-            // Single-session mode moves the gizmo session, "Gizmo all sessions" every session but ground truth.
+            // Moves the gizmo session and the ones attached to it, or with "Gizmo all sessions" every session; never
+            // ground truth.
             for (const SessionID i : sessions.loadedIds())
             {
                 const auto& point_clouds = sessions.at(i).point_clouds_container.point_clouds;
-                const bool moved = i == gizmo_session_id || (gizmo_all_sessions && !sessions.at(i).is_ground_truth);
+                const bool moved = i == gizmo_session_id ||
+                    (!sessions.at(i).is_ground_truth && (gizmo_all_sessions || gizmo_attached_sessions.contains(i)));
                 if (!moved || point_clouds.empty())
                     continue;
 
@@ -3707,6 +3642,7 @@ void display()
 
                     std::cout << "Finished saving all trajectories to CSV files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_timestampLidar_r.csv", "timestampLidar[ns],x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22");
                 if (ImGui::MenuItem("Save all as csv (timestamp Unix)##1"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -3758,6 +3694,7 @@ void display()
                         }
                     }
                 }
+                trajectoryExportTooltip("_trajectory_timestampUnix_r.csv", "timestampUnix[ns],x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22");
                 if (ImGui::MenuItem("Save all as csv (timestamp Lidar, Unix)##1"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -3810,6 +3747,9 @@ void display()
                         }
                     }
                 }
+                trajectoryExportTooltip(
+                    "_trajectory_timestampLidarUnix_r.csv",
+                    "timestampLidar[ns],timestampUnix[ns],x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22");
 
                 ImGui::Separator();
                 ImGui::Text("(x,y,z,qx,qy,qz,qw)");
@@ -3871,6 +3811,7 @@ void display()
 
                     std::cout << "Finished saving all trajectories to CSV files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_timestampLidar_q.csv", "timestampLidar[ns],x,y,z,qx,qy,qz,qw");
                 if (ImGui::MenuItem("Save all as csv (timestamp Unix)##2"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -3928,6 +3869,7 @@ void display()
 
                     std::cout << "Finished saving all trajectories to CSV files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_timestampUnix_q.csv", "timestampUnix[ns],x,y,z,qx,qy,qz,qw");
                 if (ImGui::MenuItem("Save all as csv (timestamp Lidar, Unix)##2"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -3986,6 +3928,7 @@ void display()
 
                     std::cout << "Finished saving all trajectories to CSV files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_timestampLidarUnix_q.csv", "timestampLidar[ns],timestampUnix[ns],x,y,z,qx,qy,qz,qw");
                 if (ImGui::MenuItem("Save all as TUM TXT"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -4038,6 +3981,7 @@ void display()
                     }
                     std::cout << "Finished saving all trajectories to TUM TXT files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_tum.txt", "t[s] x y z qx qy qz qw (TUM format, LiDAR time)");
                 if (ImGui::MenuItem("Save all as TUM TXT (single folder)"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -4114,6 +4058,9 @@ void display()
                     }
                     std::cout << "Finished saving all trajectories to single folder." << std::endl;
                 }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "As \"Save all as TUM TXT\", but the files go to an all_tum_files folder next to the session folders");
 
                 ImGui::EndMenu();
             }
@@ -4269,6 +4216,7 @@ void display()
 
             ImGui::MenuItem("Show axes", "key X", &show_axes);
             ImGui::MenuItem("Show compass/ruler", "key C", &compass_ruler);
+            raylib_widgets::additiveRenderingMenuItem(cloudAccumulator().enabled);
 
             ImGui::MenuItem("Lock Z", "Shift + Z", &lock_z, !is_ortho);
 

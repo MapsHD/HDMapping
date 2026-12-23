@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           clang-tidy --verify-config --config-file=.clang-tidy
-          sources="^$GITHUB_WORKSPACE/(apps|calib_core|core|pybind|raylib_widgets|recording_sources|rosbags|shared)/"
+          sources="^$GITHUB_WORKSPACE/(apps|calib_core|core|raylib_widgets|recording_sources|rosbags|shared)/"
           # clang-tidy processes all compilation commands for each source.
           jq -r '.[].file' build/compile_commands.json | grep -E "$sources" | sort -u |
             xargs -d '\n' -P 4 -n 1 clang-tidy -p build --quiet --config-file=.clang-tidy --header-filter="$sources"
@@ -69,8 +69,3 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/debian-package.yml
-
-  python-bindings:
-    name: Python bindings
-    needs: [clang-format, clang-tidy]
-    uses: ./.github/workflows/python-bindings.yml

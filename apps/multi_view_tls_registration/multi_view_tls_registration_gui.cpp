@@ -42,7 +42,7 @@
 #include <Core/fmt_filesystem.hpp>
 #include <Core/gnss.h>
 #include <Core/icp.h>
-#include <Core/kml_placemarks.h>
+#include <Core/kml_positions.h>
 #include <Core/manual_pose_graph_loop_closure.h>
 #include <Core/ndt.h>
 #include <Core/observation_picking.h>
@@ -2861,47 +2861,15 @@ struct KmlPositions
 
 static std::optional<KmlPositions> loadKmlPositions(const std::string& file_name)
 {
-    const auto placemarks = kml::load_point_placemarks(std::filesystem::path(file_name));
-    if (!placemarks)
-    {
-        spdlog::error("Can't read KML/KMZ file '{}'", file_name);
+    auto projected = kml::load_projected_placemarks(
+        std::filesystem::path(file_name), tls_registration.gnss, session.point_clouds_container.offset.head<2>());
+    if (!projected)
         return std::nullopt;
-    }
-    if (placemarks->empty())
-    {
-        spdlog::warn("No point placemarks in '{}'", file_name);
-        return std::nullopt;
-    }
-
-    GNSS& gnss = tls_registration.gnss;
-    if (gnss.WGS84ReferenceLatitude == 0.0 && gnss.WGS84ReferenceLongitude == 0.0)
-    {
-        gnss.WGS84ReferenceLatitude = placemarks->front().latitude_deg;
-        gnss.WGS84ReferenceLongitude = placemarks->front().longitude_deg;
-        gnss.setWGS84ReferenceFromFirstPose = false;
-        spdlog::info(
-            "No WGS84 reference yet: set it from placemark '{}' (lat {:.8f}, lon {:.8f})",
-            placemarks->front().name,
-            gnss.WGS84ReferenceLatitude,
-            gnss.WGS84ReferenceLongitude);
-    }
 
     KmlPositions result;
-    std::vector<Eigen::Vector3d> lla;
-    for (const auto& p : *placemarks)
-    {
-        lla.emplace_back(p.latitude_deg, p.longitude_deg, gnss.topocentric_reference_height());
+    for (const auto& p : projected->placemarks)
         result.names.push_back(p.name);
-    }
-    const auto enu = gnss.project_lla_using_proj(lla);
-    if (enu.size() != lla.size())
-    {
-        spdlog::error("Can't project KML points to the session frame (PROJ failed)");
-        return std::nullopt;
-    }
-
-    for (const auto& e : enu)
-        result.positions_xy.push_back(e.head<2>() - session.point_clouds_container.offset.head<2>());
+    result.positions_xy = std::move(projected->positions_xy);
     return result;
 }
 

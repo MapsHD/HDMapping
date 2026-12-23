@@ -11,6 +11,7 @@ set(CORE_BASE_SOURCES
     src/imu_rest_detection.cpp
     src/instrument_offset.cpp
     src/kml_placemarks.cpp
+    src/kml_positions.cpp
     src/nmea.cpp
     src/point_cloud.cpp
     src/point_clouds.cpp

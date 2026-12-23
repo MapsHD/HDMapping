@@ -80,8 +80,9 @@ public:
     //! Ellipsoid height of the topocentric origin that project_using_proj() uses.
     double topocentric_reference_height() const;
 
-    //! Unproject the loaded data from topocentric coordinates to WGS84 using the WGS84 reference point
-    std::vector<Eigen::Vector3d> unproject_using_proj(const std::vector<Eigen::Vector3d>& pointcloud);
+    //! Unproject points from the topocentric frame of project_lla_using_proj() to WGS84 (latitude [deg], longitude [deg],
+    //! ellipsoid height [m]), with the same reference point. Returns an empty vector if PROJ fails.
+    std::vector<Eigen::Vector3d> unproject_using_proj(const std::vector<Eigen::Vector3d>& pointcloud) const;
 
     double getGeoidSeparation(double lat_deg, double lon_deg, const std::string& geoidFile);
 

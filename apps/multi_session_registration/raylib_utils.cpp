@@ -578,6 +578,42 @@ void renderControlPoints(const ControlPoints& control_points, const PointClouds&
     }
 }
 
+void renderProjectControlPoints(const ProjectControlPoints& points, const SessionStore& sessions)
+{
+    const Color mark{ 179, 77, 128, 255 };
+    const Color connector{ 0, 77, 153, 255 };
+    const auto toVector3 = [](const Eigen::Vector3d& p)
+    {
+        return Vector3{ static_cast<float>(p.x()), static_cast<float>(p.y()), static_cast<float>(p.z()) };
+    };
+    const auto cross = [&](const Vector3& g)
+    {
+        DrawLine3D(Vector3{ g.x - 0.05f, g.y, g.z }, Vector3{ g.x + 0.05f, g.y, g.z }, mark);
+        DrawLine3D(Vector3{ g.x, g.y - 0.05f, g.z }, Vector3{ g.x, g.y + 0.05f, g.z }, mark);
+    };
+
+    for (const auto& gcp : points.gcps)
+    {
+        const Vector3 g = toVector3(gcp.position);
+        const Vector3 lidar = toVector3(gcp.position + Eigen::Vector3d(0.0, 0.0, gcp.lidar_height_above_ground));
+        cross(g);
+        DrawLine3D(g, lidar, mark);
+        for (const auto& link : gcp.links)
+            if (const auto world = linkWorld(link, sessions))
+                DrawLine3D(toVector3(*world), lidar, connector);
+        addLabel(Vector3{ lidar.x, lidar.y, lidar.z + 0.1f }, gcp.name, WHITE);
+    }
+    for (const auto& cp : points.cps)
+    {
+        const Vector3 g = toVector3(cp.position);
+        cross(g);
+        for (const auto& link : cp.links)
+            if (const auto world = linkWorld(link, sessions))
+                DrawLine3D(toVector3(*world), cp.is_z_0 ? Vector3{ g.x, g.y, 0.0f } : g, connector);
+        addLabel(Vector3{ g.x, g.y, g.z + 0.1f }, cp.name, WHITE);
+    }
+}
+
 void pointsColorMenu()
 {
     if (!ImGui::BeginMenu("Points color"))

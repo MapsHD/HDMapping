@@ -8,6 +8,7 @@
 #include <Core/raylib_utils.hpp>
 #include <Core/session.h>
 
+#include "project_control_points.h"
 #include "session_store.h"
 
 #include <map>
@@ -61,6 +62,9 @@ void renderScanTrajectory(SessionID session_id, int index, int reduce_trajectory
 //! Replace GroundControlPoints::render() / ControlPoints::render(pcs, false), which use legacy GL.
 void renderGroundControlPoints(const GroundControlPoints& ground_control_points, const PointClouds& point_clouds_container);
 void renderControlPoints(const ControlPoints& control_points, const PointClouds& point_clouds_container);
+//! The project's GCPs (cross, lidar height, name) and CPs (cross, name), each with a line to every linked node or
+//! point of a loaded session.
+void renderProjectControlPoints(const ProjectControlPoints& points, const SessionStore& sessions);
 
 //! View > Points color: ScanRenderer's shader color modes (default: session color shaded by intensity).
 void pointsColorMenu();

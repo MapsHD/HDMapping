@@ -1,5 +1,6 @@
 #pragma once
 
+#include "project_control_points.h"
 #include "session_store.h"
 
 //! Loop closure edge from scan `index_from` of session `session_id_from` to scan `index_to` of session `session_id_to`.
@@ -21,5 +22,7 @@ struct Edge
     bool is_valid = true;
 };
 
-//! One iteration of the pose graph over the loaded sessions, in project order.
-bool optimize(SessionStore& sessions, const std::vector<Edge>& edges, TaitBryanPose motion_model_weights);
+//! One iteration of the pose graph over the loaded sessions, in project order. Each link of the project's GCPs and CPs
+//! is an observation, like the GCPs and CPs of the sessions.
+bool optimize(
+    SessionStore& sessions, const std::vector<Edge>& edges, const ProjectControlPoints& control_points, TaitBryanPose motion_model_weights);

@@ -11,7 +11,8 @@
 #include <python-scripts/point-to-feature-metrics/point_to_plane_tait_bryan_wc_jacobian.h>
 #include <python-scripts/point-to-point-metrics/point_to_point_source_to_target_tait_bryan_wc_jacobian.h>
 
-bool optimize(SessionStore& store, const std::vector<Edge>& edges, TaitBryanPose motion_model_weights)
+bool optimize(
+    SessionStore& store, const std::vector<Edge>& edges, const ProjectControlPoints& control_points, TaitBryanPose motion_model_weights)
 {
     // The graph numbers the scans of all loaded sessions one after another, in project order.
     std::vector<Session*> sessions;
@@ -21,6 +22,48 @@ bool optimize(SessionStore& store, const std::vector<Edge>& edges, TaitBryanPose
         session_index[id] = sessions.size();
         sessions.push_back(&store.at(id));
     }
+
+    // Each link of the project's GCPs and CPs is observed like a GCP or CP of its session: they are appended to the
+    // session's own for this call and removed at the end.
+    std::vector<std::pair<size_t, size_t>> own_counts;
+    for (auto* session : sessions)
+        own_counts.emplace_back(session->ground_control_points.gpcs.size(), session->control_points.cps.size());
+    for (const auto& gcp : control_points.gcps)
+        for (const auto& link : gcp.links)
+            if (session_index.contains(link.session) && linkWorld(link, store))
+            {
+                GroundControlPoint g{};
+                gcp.name.copy(g.name, sizeof(g.name) - 1);
+                g.x = gcp.position.x();
+                g.y = gcp.position.y();
+                g.z = gcp.position.z();
+                g.sigma_x = gcp.sigma.x();
+                g.sigma_y = gcp.sigma.y();
+                g.sigma_z = gcp.sigma.z();
+                g.lidar_height_above_ground = gcp.lidar_height_above_ground;
+                g.index_to_node_inner = link.scan;
+                g.index_to_node_outer = link.node;
+                sessions[session_index[link.session]]->ground_control_points.gpcs.push_back(g);
+            }
+    for (const auto& cp : control_points.cps)
+        for (const auto& link : cp.links)
+            if (session_index.contains(link.session) && linkWorld(link, store))
+            {
+                ControlPoint c{};
+                cp.name.copy(c.name, sizeof(c.name) - 1);
+                c.x_source_local = link.local.x();
+                c.y_source_local = link.local.y();
+                c.z_source_local = link.local.z();
+                c.x_target_global = cp.position.x();
+                c.y_target_global = cp.position.y();
+                c.z_target_global = cp.position.z();
+                c.sigma_x = cp.sigma.x();
+                c.sigma_y = cp.sigma.y();
+                c.sigma_z = cp.sigma.z();
+                c.index_to_pose = link.scan;
+                c.is_z_0 = cp.is_z_0;
+                sessions[session_index[link.session]]->control_points.cps.push_back(c);
+            }
 
     for (auto* session : sessions)
     {
@@ -942,6 +985,11 @@ bool optimize(SessionStore& store, const std::vector<Edge>& edges, TaitBryanPose
                 index++;
             }
         }
+    }
+    for (size_t i = 0; i < sessions.size(); i++)
+    {
+        sessions[i]->ground_control_points.gpcs.resize(own_counts[i].first);
+        sessions[i]->control_points.cps.resize(own_counts[i].second);
     }
     return true;
 }

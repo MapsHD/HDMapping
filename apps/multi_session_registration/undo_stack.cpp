@@ -15,6 +15,10 @@ size_t Step3Memento::bytes() const
     size_t total = sizeof(Step3Memento) + edges.capacity() * sizeof(Edge) + gizmo_attached_sessions.size() * sizeof(SessionID);
     for (const auto& [id, session_poses] : poses)
         total += sizeof(id) + session_poses.capacity() * sizeof(Eigen::Affine3d);
+    for (const auto& gcp : control_points.gcps)
+        total += sizeof(gcp) + gcp.name.capacity() + gcp.links.capacity() * sizeof(NodeLink);
+    for (const auto& cp : control_points.cps)
+        total += sizeof(cp) + cp.name.capacity() + cp.links.capacity() * sizeof(PointLink);
     return total;
 }
 

@@ -2,6 +2,7 @@
 
 #include "gizmo_pivot.h"
 #include "multi_session_factor_graph.h"
+#include "project_control_points.h"
 #include "session_store.h"
 
 #include <Eigen/Geometry>
@@ -14,8 +15,8 @@
 #include <unordered_set>
 #include <vector>
 
-//! Snapshot of what the user edits in step 3: every scan pose of every loaded session, all edges and the gizmo state.
-//! Point clouds are not part of it.
+//! Snapshot of what the user edits in step 3: every scan pose of every loaded session, all edges, the project's GCPs and
+//! CPs and the gizmo state. Point clouds are not part of it.
 struct Step3Memento
 {
     std::map<SessionID, std::vector<Eigen::Affine3d>> poses; //!< m_pose of each scan, per loaded session
@@ -28,6 +29,8 @@ struct Step3Memento
     std::optional<ScanPoint> gizmo_pivot; //!< picked pivot; none for the default one
 
     int index_active_edge = -1;
+
+    ProjectControlPoints control_points; //!< georeference, GCPs and CPs; restored by the caller
 
     //! Approximate memory use.
     size_t bytes() const;

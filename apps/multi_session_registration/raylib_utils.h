@@ -3,12 +3,14 @@
 // Step 3's session-rendering helpers, on top of the shared raylib replacement for <Core/utils.hpp>
 // (<Core/raylib_utils.hpp>: camera globals, input loop, line strips, labels, picking rays).
 
+#include <Core/cloud_accumulator.hpp>
 #include <Core/raylib_render.hpp>
 #include <Core/raylib_utils.hpp>
 #include <Core/session.h>
 
 #include "session_store.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -39,47 +41,30 @@ void releaseSessionRenderers();
 //! Section view: sets the clip planes of every session's ScanRenderer (see ScanRenderer::setClipPlanes()). Call
 //! each frame after syncSessionRenderers(), which can recreate the renderers.
 void setSessionClipPlanes(const Eigen::Vector4d* planes, int count);
-//! Replaces PointClouds::render(): session.visible is checked by the caller.
-void renderSession(SessionID session_id, const ObservationPicking& observation_picking, int decimate, int reduce_trajectory);
-//! Replaces PointCloud::render(show_with_initial_pose, ...) for scan `index` of session `session_id`.
-void renderScan(
-    SessionID session_id,
-    int index,
-    bool show_with_initial_pose,
-    const ObservationPicking& observation_picking,
-    int decimate,
-    int reduce_trajectory,
-    bool xz_intersection,
-    bool yz_intersection,
-    bool xy_intersection,
-    double intersection_width,
-    bool visible_imu_diff);
-//! Replaces PointCloud::render(pose, ...): points drawn at `pose`, trajectory at the scan's m_pose.
-//! decimate: draws every n-th point, as in renderSession(); 1 draws all of them.
-//! useSceneColorMode: shade points the same way the live render does (View > Points color's
-//! color_mode, with the current scene's elevation/distance bounds) instead of flat `color` -- for
-//! a gizmo-drag preview that should otherwise look identical to the real render. Off (the default)
-//! keeps existing callers' flat highlight color (e.g. the loop-closure edge preview's red/blue).
-//! xzIntersection/yzIntersection/xyIntersection/intersectionWidth: same cross-section slicing
-//! draw() applies (View > Intersections); off (the default) draws every point, for callers that
-//! want an unsliced preview regardless of the current global setting (e.g. the edge highlight).
-void renderScanAtPose(
-    SessionID session_id,
-    int index,
-    const Eigen::Affine3d& pose,
-    int decimate,
-    int reduce_trajectory,
-    const float color[3],
-    bool useSceneColorMode = false,
-    bool xzIntersection = false,
-    bool yzIntersection = false,
-    bool xyIntersection = false,
-    double intersectionWidth = 0.1);
+//! Draws the points of all visible sessions progressively (see CloudAccumulator). Sessions in `preview_poses` are drawn
+//! at these poses, one per scan (gizmo drag). Call once per frame, after setSessionClipPlanes().
+void renderSessionClouds(const std::map<SessionID, std::vector<Eigen::Affine3d>>& preview_poses, int decimate);
+//! Trajectories of a session; session.visible is checked by the caller.
+void renderSessionTrajectories(SessionID session_id, int reduce_trajectory);
+//! A scan drawn at a pose of its own instead of its m_pose.
+struct PosedScan
+{
+    SessionID session;
+    int index;
+    Eigen::Affine3d pose;
+};
+//! Loop closure view: draws only these scans, progressively like renderSessionClouds() but at full density, in their
+//! render_color. Trajectories are drawn at the scans' m_pose.
+void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajectory);
+//! Trajectory of one scan at its m_pose, as lines.
+void renderScanTrajectory(SessionID session_id, int index, int reduce_trajectory, const float color[3]);
 //! Replace GroundControlPoints::render() / ControlPoints::render(pcs, false), which use legacy GL.
 void renderGroundControlPoints(const GroundControlPoints& ground_control_points, const PointClouds& point_clouds_container);
 void renderControlPoints(const ControlPoints& control_points, const PointClouds& point_clouds_container);
 
 //! View > Points color: ScanRenderer's shader color modes (default: session color shaded by intensity).
 void pointsColorMenu();
+//! Draws renderSessionClouds() and renderScansAtPoses(); holds the "Additive rendering" settings.
+CloudAccumulator& cloudAccumulator();
 //! After loading: red, blue, orange, ... for the first 8 loaded sessions, then a random vivid hue (seeded by position).
 void assignDistinctSessionColors(SessionStore& sessions);

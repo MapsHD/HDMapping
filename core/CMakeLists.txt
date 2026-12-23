@@ -156,7 +156,7 @@ target_precompile_headers(core
 # target (not merged into `core`/`core_no_gui` above) so that raylib is never
 # a dependency of apps that still use GLUT.
 # ============================================================================
-add_library(core_raylib STATIC src/raylib_render.cpp)
+add_library(core_raylib STATIC src/raylib_render.cpp src/cloud_accumulator.cpp)
 target_compile_definitions(core_raylib PRIVATE WITH_GUI=1)
 target_include_directories(core_raylib PRIVATE
     include

@@ -123,8 +123,8 @@ function(add_core_target target_name with_gui)
     endif()
 endfunction()
 
-# core_no_gui is used by python bindings, lidar odometry test subprojects and session_to_mcap (console tools) only - if they are not build just do not waste time building core_no_gui
-if(BUILD_TESTING OR BUILD_WITH_PYBIND OR BUILD_WITH_CLI_TOOLS)
+# core_no_gui is used by the unit tests and the console tools only - if they are not built, do not waste time building it
+if(BUILD_TESTING OR BUILD_WITH_CLI_TOOLS)
     add_core_target(core_no_gui FALSE)
 
     target_precompile_headers(core_no_gui

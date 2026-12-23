@@ -27,7 +27,7 @@ jobs:
     needs: clang-format
     uses: ./.github/workflows/build.yml
 
-  # Windows zip and macOS DMG, made from the build output of the Windows and macOS builds
+  # The Windows zip uses the uploaded Windows build. The macOS build creates its own DMG.
   package:
     name: Package
     needs: build

@@ -7,6 +7,7 @@
 #include <map>
 #include <sstream>
 #include <string_view>
+#include <unordered_set>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -132,20 +133,20 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "Shift+Z", "" },
                                                          { "", "1-9", "" },
                                                          { "", raylib_widgets::kSettingsShortcut, "Toggle Settings" },
-                                                         { "Special keys", "Up arrow", "" },
+                                                         { "Special keys", "Up arrow", "Rotate gizmo +1 deg (Alt: 0.1) about X" },
                                                          { "", "Shift + up arrow", "" },
                                                          { "", SHORTCUT_CTRL " + up arrow", "" },
-                                                         { "", "Down arrow", "" },
+                                                         { "", "Down arrow", "Rotate gizmo -1 deg (Alt: 0.1) about X" },
                                                          { "", "Shift + down arrow", "" },
                                                          { "", SHORTCUT_CTRL " + down arrow", "" },
-                                                         { "", "Left arrow", "" },
+                                                         { "", "Left arrow", "Rotate gizmo -1 deg (Alt: 0.1) about Y" },
                                                          { "", "Shift + left arrow", "" },
                                                          { "", SHORTCUT_CTRL " + left arrow", "" },
-                                                         { "", "Right arrow", "" },
+                                                         { "", "Right arrow", "Rotate gizmo +1 deg (Alt: 0.1) about Y" },
                                                          { "", "Shift + right arrow", "" },
                                                          { "", SHORTCUT_CTRL " + right arrow", "" },
-                                                         { "", "Pg down", "" },
-                                                         { "", "Pg up", "" },
+                                                         { "", "Pg down", "Rotate gizmo -1 deg (Alt: 0.1) about Z" },
+                                                         { "", "Pg up", "Rotate gizmo +1 deg (Alt: 0.1) about Z" },
                                                          { "", "- key", "" },
                                                          { "", "+ key", "" },
                                                          { "Mouse related", "Left click + drag", "" },
@@ -198,6 +199,8 @@ SessionID gt_session_id = InvalidSessionID;
 SessionID old_gt_session_id = InvalidSessionID;
 SessionID gizmo_session_id = InvalidSessionID;
 SessionID old_gizmo_session_id = InvalidSessionID;
+//! Sessions that follow the gizmo session when it is dragged (ground truth never does).
+std::unordered_set<SessionID> gizmo_attached_sessions;
 
 double time_stamp_offset = 0.0;
 
@@ -391,6 +394,46 @@ bool pickGizmoPivot(int x, int y, bool trajectory, ScanPoint& hit)
 bool pointPickingActive()
 {
     return measure_tool.isPicking() || gizmo_pivot.isPicking();
+}
+
+//! Rotates `gizmo` about its origin by 1 degree (0.1 with Alt) per key press or repeat around a world axis: up/down
+//! arrow X, right/left arrow Y, page up/down Z. Orthographic view has Z only, like the mouse gizmo. True while a rotation is in
+//! progress, i.e. until the key is released.
+bool rotateGizmoWithKeys(Eigen::Map<Eigen::Matrix4f>& gizmo)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantCaptureKeyboard || pointPickingActive())
+        return false;
+
+    struct RotationKey
+    {
+        ImGuiKey key;
+        Eigen::Vector3d axis;
+    };
+    static const RotationKey keys[] = {
+        { ImGuiKey_UpArrow, Eigen::Vector3d::UnitX() },    { ImGuiKey_DownArrow, -Eigen::Vector3d::UnitX() },
+        { ImGuiKey_RightArrow, Eigen::Vector3d::UnitY() }, { ImGuiKey_LeftArrow, -Eigen::Vector3d::UnitY() },
+        { ImGuiKey_PageUp, Eigen::Vector3d::UnitZ() },     { ImGuiKey_PageDown, -Eigen::Vector3d::UnitZ() },
+    };
+
+    // Shift/Ctrl + arrows move the camera; a mouse drag owns the gizmo until it ends.
+    const bool can_rotate = !io.KeyCtrl && !io.KeyShift && !ImGuizmo::IsUsing();
+    const double step_deg = io.KeyAlt ? 0.1 : 1.0;
+    bool key_down = false;
+    bool rotated = false;
+    for (const auto& [key, axis] : keys)
+    {
+        if (is_ortho && axis.z() == 0.0)
+            continue;
+        key_down |= ImGui::IsKeyDown(key);
+        if (can_rotate && ImGui::IsKeyPressed(key, true))
+        {
+            const Eigen::Matrix3d rotation = Eigen::AngleAxisd(step_deg * DEG_TO_RAD, axis).toRotationMatrix();
+            gizmo.topLeftCorner<3, 3>() = (rotation * gizmo.topLeftCorner<3, 3>().cast<double>()).cast<float>();
+            rotated = true;
+        }
+    }
+    return rotated || (key_down && !session_drag_preview_poses.empty());
 }
 
 //! Gives every session's point clouds the current point_size (View > Points size, keys 1-9).
@@ -1012,6 +1055,7 @@ void on_loop_closure_gui_open()
     {
         gizmo_session_id = InvalidSessionID;
         old_gizmo_session_id = InvalidSessionID;
+        gizmo_attached_sessions.clear();
         for (const SessionID id : sessions.loadedIds())
             sessions.at(id).is_gizmo = false;
     }
@@ -1880,6 +1924,7 @@ bool loadProject(const std::string& file_name)
     old_gt_session_id = InvalidSessionID;
     gizmo_session_id = InvalidSessionID;
     old_gizmo_session_id = InvalidSessionID;
+    gizmo_attached_sessions.clear();
     visible_sessions.clear();
     number_visible_sessions = 0;
     is_loop_closure_gui = false;
@@ -2184,7 +2229,10 @@ void removeSessions(const std::set<SessionID>& marked)
     old_gizmo_session_id = gizmo_session_id;
 
     for (const SessionID id : marked)
+    {
         session_drag_preview_poses.erase(id);
+        gizmo_attached_sessions.erase(id);
+    }
 }
 
 void generate_loop_closures(const SessionStore& sessions, std::vector<Edge>& edges)
@@ -2609,7 +2657,7 @@ void settings_gui()
             ImGui::Separator();
 
             const bool sessions_ready = loaded_sessions && sessions.allLoaded();
-            if (ImGui::BeginTable("Sessions", sessions_ready ? 5 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+            if (ImGui::BeginTable("Sessions", sessions_ready ? 6 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
             {
                 ImGui::TableSetupColumn("Session", ImGuiTableColumnFlags_WidthStretch);
                 if (sessions_ready)
@@ -2617,6 +2665,7 @@ void settings_gui()
                     ImGui::TableSetupColumn("Visible", ImGuiTableColumnFlags_WidthFixed);
                     ImGui::TableSetupColumn("Ground truth", ImGuiTableColumnFlags_WidthFixed);
                     ImGui::TableSetupColumn("Gizmo", ImGuiTableColumnFlags_WidthFixed);
+                    ImGui::TableSetupColumn("Attach", ImGuiTableColumnFlags_WidthFixed);
                     ImGui::TableSetupColumn("Color", ImGuiTableColumnFlags_WidthFixed);
                 }
                 ImGui::TableHeadersRow();
@@ -2675,8 +2724,28 @@ void settings_gui()
                         if (ImGui::RadioButton("##gizmo", gizmo_session_id == id))
                             gizmo_session_id = old_gizmo_session_id == id ? InvalidSessionID : id;
                         ImGui::EndDisabled();
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip(
+                                "Move this session with the gizmo. Keys rotate it by 1 deg, with Alt 0.1 deg (click the 3D view first):\n"
+                                "up/down arrow: X, right/left arrow: Y, page up/down: Z (only Z in orthographic view)");
 
                         ImGui::TableSetColumnIndex(4);
+                        ImGui::BeginDisabled(
+                            gizmo_session_id == InvalidSessionID || gizmo_session_id == id || session.is_ground_truth ||
+                            gizmo_all_sessions);
+                        bool attached = gizmo_attached_sessions.contains(id);
+                        if (ImGui::Checkbox("##attach", &attached))
+                        {
+                            if (attached)
+                                gizmo_attached_sessions.insert(id);
+                            else
+                                gizmo_attached_sessions.erase(id);
+                        }
+                        ImGui::EndDisabled();
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("Session follows the gizmo session when it is moved");
+
+                        ImGui::TableSetColumnIndex(5);
                         ImGui::BeginDisabled(!session.visible);
                         ImGui::ColorEdit3("##color", session.render_color, ImGuiColorEditFlags_NoInputs);
                         ImGui::EndDisabled();
@@ -3348,6 +3417,7 @@ void display()
             Eigen::Map<Eigen::Matrix4f> gizmo_map(m_gizmo);
             if (session_drag_preview_poses.empty())
                 gizmo_map = pivot_frame.matrix().cast<float>();
+            const bool key_rotating = rotateGizmoWithKeys(gizmo_map);
 
             // While a left click picks a point, the gizmo is drawn disabled (grey) and never drags.
             const bool gizmo_enabled = !pointPickingActive();
@@ -3375,18 +3445,20 @@ void display()
                 ImGuizmo::Manipulate(
                     m_ortho_gizmo_view, m_ortho_projection, raylib_widgets::orthoGizmoOperation(camera), ImGuizmo::WORLD, m_gizmo, NULL);
 
-            const bool dragging = ImGuizmo::IsUsing();
+            const bool dragging = ImGuizmo::IsUsing() || key_rotating;
             gizmo_hovered = gizmo_enabled && ImGuizmo::IsOver();
 
             // World-frame motion of the gizmo. Applied on the left of a scan's pose, it moves the scan as if attached
             // to the gizmo, so rotations turn about the pivot.
             const Eigen::Affine3d delta = Eigen::Affine3d(gizmo_map.cast<double>()) * pivot_frame.inverse();
 
-            // Single-session mode moves the gizmo session, "Gizmo all sessions" every session but ground truth.
+            // Moves the gizmo session and the ones attached to it, or with "Gizmo all sessions" every session; never
+            // ground truth.
             for (const SessionID i : sessions.loadedIds())
             {
                 const auto& point_clouds = sessions.at(i).point_clouds_container.point_clouds;
-                const bool moved = i == gizmo_session_id || (gizmo_all_sessions && !sessions.at(i).is_ground_truth);
+                const bool moved = i == gizmo_session_id ||
+                    (!sessions.at(i).is_ground_truth && (gizmo_all_sessions || gizmo_attached_sessions.contains(i)));
                 if (!moved || point_clouds.empty())
                     continue;
 

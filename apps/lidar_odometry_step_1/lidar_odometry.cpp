@@ -470,7 +470,7 @@ void calculate_trajectory(Trajectory& trajectory, Imu& imu_data, LidarOdometryPa
 
     std::cout << "start calculating trajectory.." << std::endl;
 
-    // a second run in the same process (GUI, Python) starts from nothing, as the first one does
+    // a second run in the same process (GUI) starts from nothing, as the first one does
     trajectory.clear();
     params.estimated_gyro_bias_dps = Eigen::Vector3d::Zero();
 

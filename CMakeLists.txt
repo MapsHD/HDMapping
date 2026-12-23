@@ -30,7 +30,6 @@ option(BUILD_WITH_BUNDLED_FREEGLUT "Build with bundled FreeGlut" ON)
 option(BUILD_WITH_BUNDLED_GLEW "Build with bundled GLEW" ON)
 option(BUILD_WITH_BUNDLED_LIBLASZIP "Build with bundled Lib LASZIP" ON)
 option(BUILD_WITH_BUNDLED_ONETBB "Build with bundled oneTBB" ON)
-option(BUILD_WITH_PYBIND "Enable pybind11 bindings" OFF)
 # Declared before add_subdirectory(core): core builds core_no_gui, which the tests link, only when this is ON.
 option(BUILD_TESTING "Build HDMapping unit tests" OFF)
 option(HDMAPPING_ASSERT_ALWAYS_ABORT "Make HDMAPPING_ASSERT() abort on failure even in release (NDEBUG) builds" OFF)

@@ -2306,7 +2306,8 @@ void display()
 
             if (ImGui::MenuItem("Orthographic", "key O", &is_ortho))
             {
-                if (is_ortho)
+                // The top view starts north up; a side view keeps its direction.
+                if (is_ortho && !camera.orthoSideView)
                 {
                     new_rotation_center = rotation_center;
                     new_rotate_x = 0.0;

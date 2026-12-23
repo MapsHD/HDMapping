@@ -27,6 +27,7 @@ add_library(raylib_widgets STATIC
     src/Timeline.cpp
     src/MeasureTool.cpp
     src/SectionTool.cpp
+    src/AdditiveRendering.cpp
 )
 
 target_include_directories(raylib_widgets PUBLIC include ${EIGEN3_INCLUDE_DIR})

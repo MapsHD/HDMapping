@@ -130,6 +130,14 @@ namespace raylib_widgets
         float orthoZoom = 10.f;
         float orthoShiftX = 0.f, orthoShiftY = 0.f;
         float orthoZCenterH = 0.f;
+        //! Direction of the ortho view built by updateOrtho(). False: straight down, turned about Z by
+        //! rotateX + rotateY. True (side view): horizontal with Z up, from the direction euler.rotateY gives in the
+        //! perspective view. setEulerPreset() turns it on for Front/Back/Left/Right and off for the other presets, in
+        //! either projection; orbiting the perspective view turns it on while that view is close to horizontal. So
+        //! switching to ortho keeps the kind of view.
+        bool orthoSideView = false;
+        //! Set by updateOrtho(): this app's ortho view is the updateOrtho() one, the only one with side views.
+        bool orthoLookAtUsed = false;
         // Mirrors the original's app_state.mouse_sensitivity: fabs(translate.z)/100,
         // recomputed by zoom()/setEulerPreset(Reset) -- scales keyboard-shortcut
         // and perspective-pan step sizes so they still feel proportional at any
@@ -198,6 +206,11 @@ namespace raylib_widgets
         // job, same as today), and leaves RL_MODELVIEW active + identity after,
         // like the original.
         void updateOrtho(float aspect);
+
+        //! World-to-eye rotation of the updateOrtho() view (rows: screen right, screen up, towards the viewer).
+        Eigen::Matrix3f orthoViewRotation() const;
+        //! World axis (0 x, 1 y, 2 z) closest to the viewing direction of the updateOrtho() view.
+        int orthoViewAxis() const;
 
         // Stores rlGetMatrixModelview()/rlGetMatrixProjection() into
         // frameView3D/frameProj3D. Call once per frame right after

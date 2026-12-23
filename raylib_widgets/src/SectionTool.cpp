@@ -1,6 +1,7 @@
 #include "RaylibWidgets/SectionTool.h"
 
 #include "RaylibWidgets/OrbitCamera.h"
+#include "RaylibWidgets/OrthoGizmo.h"
 
 #include "raylib.h"
 #include "raymath.h"
@@ -159,12 +160,7 @@ namespace raylib_widgets
         else
         {
             changed = ImGuizmo::Manipulate(
-                camera.orthoGizmoView,
-                camera.orthoProjection,
-                ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Y | ImGuizmo::ROTATE_Z,
-                ImGuizmo::WORLD,
-                m,
-                nullptr);
+                camera.orthoGizmoView, camera.orthoProjection, orthoGizmoOperation(camera), ImGuizmo::WORLD, m, nullptr);
         }
 
         ImGuizmo::PopID();

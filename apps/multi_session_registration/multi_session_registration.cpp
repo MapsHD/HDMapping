@@ -22,6 +22,7 @@
 
 #include <Eigen/Eigen>
 
+#include <Core/control_point_importer.h>
 #include <Core/export_laz.h>
 #include <Core/icp.h>
 #include <Core/instrument_offset.h>
@@ -2258,7 +2259,7 @@ void loadDroppedFiles()
     bool imported_kml = false;
     for (const auto& path : paths)
     {
-        if (ext_of(path) == ".kmz" || ext_of(path) == ".kml")
+        if (findControlPointImporter(path))
         {
             control_points_window.importKml(project_control_points, path.string(), pushUndo);
             imported_kml = true;
@@ -2269,7 +2270,7 @@ void loadDroppedFiles()
     for (const auto& path : paths)
     {
         const std::string ext = ext_of(path);
-        if (ext == ".kmz" || ext == ".kml")
+        if (findControlPointImporter(path))
             continue;
         if (ext != ".mjs" && ext != ".json" && !Session::is_point_cloud_file(path.string()))
         {

@@ -1,7 +1,7 @@
 #include "project_control_points.h"
 
+#include <Core/control_point_importer.h>
 #include <Core/gnss.h>
-#include <Core/kml_positions.h>
 
 #include <spdlog/spdlog.h>
 
@@ -63,7 +63,7 @@ std::optional<int> ProjectControlPoints::importKml(
     const std::filesystem::path& path, bool as_gcp, double sigma_xy, double lidar_height_above_ground)
 {
     GNSS gnss = gnssOf(georeference);
-    const auto projected = kml::load_projected_placemarks(path, gnss);
+    const auto projected = loadProjectedControlPoints(path, gnss);
     if (!projected)
         return std::nullopt;
     if (!georeference.is_set)
@@ -74,9 +74,9 @@ std::optional<int> ProjectControlPoints::importKml(
     }
 
     int added = 0;
-    for (size_t k = 0; k < projected->placemarks.size(); k++)
+    for (size_t k = 0; k < projected->points.size(); k++)
     {
-        const std::string& name = projected->placemarks[k].name;
+        const std::string& name = projected->points[k].name;
         if (nameTaken(*this, name))
         {
             spdlog::info("Point '{}' already exists, skipped", name);
@@ -106,7 +106,7 @@ std::optional<int> ProjectControlPoints::importKml(
     spdlog::info(
         "Imported {} of {} point(s) from '{}' as unlinked {}. Link each and set its Z",
         added,
-        projected->placemarks.size(),
+        projected->points.size(),
         path.string(),
         as_gcp ? "GCPs" : "CPs");
     return added;

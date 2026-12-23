@@ -5461,6 +5461,7 @@ void display()
     static bool was_loop_closure_gui = false;
     if (was_loop_closure_gui && !is_loop_closure_gui)
     {
+        scan_renderer.clearMarks();
         for (auto& pc : session.point_clouds_container.point_clouds)
         {
             pc.visible = true;

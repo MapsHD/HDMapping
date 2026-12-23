@@ -77,7 +77,21 @@ std::optional<int> ProjectControlPoints::importKml(
     for (size_t k = 0; k < projected->points.size(); k++)
     {
         const std::string& name = projected->points[k].name;
-        if (nameTaken(*this, name))
+        const bool taken = as_gcp ? std::any_of(
+                                        gcps.begin(),
+                                        gcps.end(),
+                                        [&](const ProjectGcp& g)
+                                        {
+                                            return g.name == name;
+                                        })
+                                  : std::any_of(
+                                        cps.begin(),
+                                        cps.end(),
+                                        [&](const ProjectCp& c)
+                                        {
+                                            return c.name == name;
+                                        });
+        if (taken)
         {
             spdlog::info("Point '{}' already exists, skipped", name);
             continue;

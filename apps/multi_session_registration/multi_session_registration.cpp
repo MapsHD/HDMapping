@@ -3458,6 +3458,7 @@ void display()
                 Vector3{ static_cast<float>(picked->x()), static_cast<float>(picked->y()), static_cast<float>(picked->z()) },
                 0.05f,
                 YELLOW);
+        control_points_window.drawHovered(project_control_points, sessions);
     }
     measure_tool.draw3D();
 

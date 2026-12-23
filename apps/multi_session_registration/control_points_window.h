@@ -33,20 +33,18 @@ public:
     void stopPicking();
     //! Left button press (down) or release in the 3D view. A release close to the press picks.
     void onLeftButton(bool down, int x, int y, const PickFn& pick, const SessionStore& sessions);
-    //! True if the CP tab is shown, so a dropped KMZ/KML file is imported as CPs.
-    bool cpTabActive() const
-    {
-        return cp_tab_;
-    }
     //! Forgets the picked node and point, e.g. when the project changes.
     void clearPicked();
-    //! Imports a KMZ/KML file as GCPs or, with the CP tab shown, CPs, with the window's import settings.
+    //! Imports a KMZ/KML file as both GCPs and CPs, with the window's import settings.
     void importKml(ProjectControlPoints& points, const std::string& file_name, const PushUndoFn& push_undo);
     //! Asks for a file and writes the CSV of ProjectControlPoints::exportCsv().
     static void exportCsv(const ProjectControlPoints& points, const SessionStore& sessions);
 
     //! World position of the picked node or point (shown in the 3D view); none if nothing is picked.
     std::optional<Eigen::Vector3d> pickedWorld(const SessionStore& sessions) const;
+    //! Marks the GCP or CP hovered in the window as step 2 does: a sphere and a tall beacon line so it can be found at
+    //! any zoom, yellow (plus a preview line from the picked node or point while Link is hovered), red for Remove.
+    void drawHovered(const ProjectControlPoints& points, const SessionStore& sessions) const;
 
 private:
     void georeferenceGui(ProjectControlPoints& points, const PushUndoFn& push_undo);
@@ -62,6 +60,18 @@ private:
 
     std::optional<NodeLink> picked_node_;
     std::optional<PointLink> picked_point_;
+    enum class HoverAction
+    {
+        Show,
+        Link,
+        Remove
+    };
+    void setHovered(size_t index, bool gcp, HoverAction action);
+
+    //! GCP (or, with `hovered_gcp_` false, CP) whose header or button is hovered; -1 for none. gui() updates it.
+    int hovered_index_ = -1;
+    bool hovered_gcp_ = false;
+    HoverAction hovered_action_ = HoverAction::Show;
 
     double import_sigma_xy_ = 2.0;
     double lidar_height_above_ground_ = 0.15;

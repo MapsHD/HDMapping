@@ -88,6 +88,7 @@ namespace
     Vector3 label_pos{};
     float label_color[3] = { 1.f, 1.f, 1.f };
     std::vector<Label> labels;
+    std::vector<std::pair<Vector3, Color>> screen_markers;
 
     // beginPoints()/endPoints(): interleaved position + color, streamed through one dynamic VBO in
     // fixed-size chunks so the buffer stays small however many points a frame draws.
@@ -777,6 +778,11 @@ void addLabel(const Vector3& position, const std::string& text, Color color)
     labels.push_back({ position, text, color });
 }
 
+void addScreenMarker(const Vector3& position, Color color)
+{
+    screen_markers.emplace_back(position, color);
+}
+
 std::vector<std::string> takeDroppedFiles()
 {
     std::vector<std::string> paths;
@@ -793,6 +799,15 @@ void end3DAndDrawLabels()
 {
     const ImGuiIO& io = ImGui::GetIO();
     raylib_widgets::end3DMatrixStack(io.DisplaySize.x, io.DisplaySize.y);
+
+    for (const auto& [p, color] : screen_markers)
+    {
+        // A ring of fixed size on screen, outlined, so the point is found at any zoom.
+        const Vector2 s = worldToScreen(p);
+        DrawRing(s, 20.f, 27.f, 0.f, 360.f, 48, BLACK);
+        DrawRing(s, 21.f, 26.f, 0.f, 360.f, 48, color);
+    }
+    screen_markers.clear();
 
     for (const auto& l : labels)
     {

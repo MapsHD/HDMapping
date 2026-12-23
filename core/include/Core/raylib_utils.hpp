@@ -160,7 +160,9 @@ void labelPos3f(float x, float y, float z);
 void labelText(const std::string& text);
 //! Queues a text label at a world position in an explicit color.
 void addLabel(const Vector3& position, const std::string& text, Color color);
-//! Switches to 2D and draws the queued labels; call after all 3D drawing, before the compass.
+//! Queues a ring of fixed screen size around a world position, drawn with the labels.
+void addScreenMarker(const Vector3& position, Color color);
+//! Switches to 2D and draws the queued screen markers and labels; call after all 3D drawing, before the compass.
 void end3DAndDrawLabels();
 
 //! Paths dropped onto the window since the last call (empty if none); call once per frame.

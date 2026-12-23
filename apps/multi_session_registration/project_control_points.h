@@ -92,7 +92,7 @@ public:
     }
 
     //! Adds the point placemarks of a KMZ/KML file as unlinked GCPs (`as_gcp`) or CPs with unknown height. Sets the
-    //! georeference from the first placemark if unset. Names already present are skipped. Returns the number added, or
+    //! georeference from the first placemark if unset. Names already in that list are skipped. Returns the number added, or
     //! none if the file can't be read or projected.
     std::optional<int> importKml(const std::filesystem::path& path, bool as_gcp, double sigma_xy, double lidar_height_above_ground);
 

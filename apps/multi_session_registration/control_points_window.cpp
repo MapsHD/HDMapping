@@ -1,10 +1,11 @@
 #include "control_points_window.h"
 
 #include <Core/control_point_importer.h>
+#include <Core/pfd_wrapper.hpp>
+#include <Core/raylib_utils.hpp>
 
 #include "raylib.h"
-
-#include <Core/pfd_wrapper.hpp>
+#include "rlgl.h"
 
 #include <imgui.h>
 #include <portable-file-dialogs.h>
@@ -104,6 +105,7 @@ namespace
 
 void ControlPointsWindow::gui(ProjectControlPoints& points, const SessionStore& sessions, const PushUndoFn& push_undo)
 {
+    hovered_index_ = -1;
     if (!open)
     {
         stopPicking();
@@ -130,7 +132,7 @@ void ControlPointsWindow::gui(ProjectControlPoints& points, const SessionStore& 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("For new GCPs: height of the lidar above the ground point the operator stood on");
     ImGui::PopItemWidth();
-    if (ImGui::Button(cp_tab_ ? "Import KMZ/KML as CPs..." : "Import KMZ/KML as GCPs..."))
+    if (ImGui::Button("Import KMZ/KML..."))
     {
         const std::string file_name = mandeye::fd::OpenFileDialogOneFile("Import KMZ/KML", controlPointFileFilter());
         if (!file_name.empty())
@@ -138,7 +140,7 @@ void ControlPointsWindow::gui(ProjectControlPoints& points, const SessionStore& 
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Adds the file's point placemarks unlinked, with unknown height.\n"
+            "Adds the file's point placemarks as unlinked GCPs and CPs, with unknown height.\n"
             "The first placemark sets the georeference if there is none.\n"
             "You can also drop a KMZ/KML file on the window.");
     ImGui::SameLine();
@@ -284,7 +286,10 @@ void ControlPointsWindow::gcpTab(ProjectControlPoints& points, const SessionStor
         ProjectGcp& gcp = points.gcps[i];
         ImGui::PushID(static_cast<int>(i));
         const std::string header = gcp.name + " (" + std::to_string(gcp.links.size()) + " link(s))###gcp";
-        if (ImGui::CollapsingHeader(header.c_str()))
+        const bool expanded = ImGui::CollapsingHeader(header.c_str());
+        if (ImGui::IsItemHovered())
+            setHovered(i, true, HoverAction::Show);
+        if (expanded)
         {
             ImGui::PushItemWidth(kNumberWidth * 2);
             inputName("Name", gcp.name);
@@ -326,6 +331,8 @@ void ControlPointsWindow::gcpTab(ProjectControlPoints& points, const SessionStor
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                setHovered(i, true, HoverAction::Link);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Add the picked trajectory node as one more place the operator stood on this GCP. Coordinates are kept");
             ImGui::SameLine();
             const auto first_link = gcp.links.empty() ? std::nullopt : linkWorld(gcp.links.front(), sessions);
@@ -343,6 +350,8 @@ void ControlPointsWindow::gcpTab(ProjectControlPoints& points, const SessionStor
             ImGui::SameLine();
             if (ImGui::Button("Remove GCP"))
                 remove_gcp = static_cast<int>(i);
+            if (ImGui::IsItemHovered())
+                setHovered(i, true, HoverAction::Remove);
         }
         ImGui::PopID();
     }
@@ -386,7 +395,10 @@ void ControlPointsWindow::cpTab(ProjectControlPoints& points, const SessionStore
         ProjectCp& cp = points.cps[i];
         ImGui::PushID(static_cast<int>(i));
         const std::string header = cp.name + " (" + std::to_string(cp.links.size()) + " link(s))###cp";
-        if (ImGui::CollapsingHeader(header.c_str()))
+        const bool expanded = ImGui::CollapsingHeader(header.c_str());
+        if (ImGui::IsItemHovered())
+            setHovered(i, false, HoverAction::Show);
+        if (expanded)
         {
             ImGui::PushItemWidth(kNumberWidth * 2);
             inputName("Name", cp.name);
@@ -432,6 +444,8 @@ void ControlPointsWindow::cpTab(ProjectControlPoints& points, const SessionStore
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                setHovered(i, false, HoverAction::Link);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Add the picked point as one more place this CP is seen. Coordinates are kept");
             ImGui::SameLine();
             const auto first_link = cp.links.empty() ? std::nullopt : linkWorld(cp.links.front(), sessions);
@@ -447,6 +461,8 @@ void ControlPointsWindow::cpTab(ProjectControlPoints& points, const SessionStore
             ImGui::SameLine();
             if (ImGui::Button("Remove CP"))
                 remove_cp = static_cast<int>(i);
+            if (ImGui::IsItemHovered())
+                setHovered(i, false, HoverAction::Remove);
         }
         ImGui::PopID();
     }
@@ -520,15 +536,17 @@ void ControlPointsWindow::clearPicked()
 void ControlPointsWindow::importKml(ProjectControlPoints& points, const std::string& file_name, const PushUndoFn& push_undo)
 {
     ProjectControlPoints imported = points;
-    const auto added = imported.importKml(std::filesystem::path(file_name), !cp_tab_, import_sigma_xy_, lidar_height_above_ground_);
-    if (!added)
+    const std::filesystem::path path(file_name);
+    const auto added_gcps = imported.importKml(path, true, import_sigma_xy_, lidar_height_above_ground_);
+    const auto added_cps = added_gcps ? imported.importKml(path, false, import_sigma_xy_, lidar_height_above_ground_) : std::nullopt;
+    if (!added_gcps || !added_cps)
     {
         pfd::message("Import KMZ/KML", "Can't import '" + file_name + "', see the log.", pfd::choice::ok, pfd::icon::warning);
         return;
     }
-    if (*added == 0 && imported.georeference.is_set == points.georeference.is_set)
+    if (*added_gcps + *added_cps == 0 && imported.georeference.is_set == points.georeference.is_set)
         return;
-    push_undo(cp_tab_ ? "Import CPs" : "Import GCPs");
+    push_undo("Import GCPs and CPs");
     points = std::move(imported);
     open = true;
 }
@@ -551,4 +569,67 @@ std::optional<Eigen::Vector3d> ControlPointsWindow::pickedWorld(const SessionSto
     if (cp_tab_)
         return picked_point_ ? linkWorld(*picked_point_, sessions) : std::nullopt;
     return picked_node_ ? linkWorld(*picked_node_, sessions) : std::nullopt;
+}
+
+void ControlPointsWindow::setHovered(size_t index, bool gcp, HoverAction action)
+{
+    hovered_index_ = static_cast<int>(index);
+    hovered_gcp_ = gcp;
+    hovered_action_ = action;
+}
+
+void ControlPointsWindow::drawHovered(const ProjectControlPoints& points, const SessionStore& sessions) const
+{
+    if (hovered_index_ < 0)
+        return;
+    const auto i = static_cast<size_t>(hovered_index_);
+    if (hovered_gcp_ ? i >= points.gcps.size() : i >= points.cps.size())
+        return;
+
+    const auto toVector3 = [](const Eigen::Vector3d& p)
+    {
+        return Vector3{ static_cast<float>(p.x()), static_cast<float>(p.y()), static_cast<float>(p.z()) };
+    };
+    // The GCP mark is at the lidar, above the ground point, where its links connect.
+    const Eigen::Vector3d position = hovered_gcp_
+        ? points.gcps[i].position + Eigen::Vector3d(0.0, 0.0, points.gcps[i].lidar_height_above_ground)
+        : points.cps[i].position;
+    const Vector3 top = toVector3(position);
+    const Color color = hovered_action_ == HoverAction::Remove ? RED : YELLOW;
+    constexpr float beacon_height = 20.0f;
+
+    // Drawn over the point clouds: the point may be inside or behind them.
+    rlDrawRenderBatchActive();
+    rlDisableDepthTest();
+    DrawSphere(top, 0.25f, Fade(color, 0.7f));
+    DrawCylinderEx(top, Vector3{ top.x, top.y, top.z + beacon_height }, 0.04f, 0.04f, 8, color);
+
+    std::vector<Eigen::Vector3d> links;
+    if (hovered_gcp_)
+    {
+        for (const auto& link : points.gcps[i].links)
+            if (const auto world = linkWorld(link, sessions))
+                links.push_back(*world);
+    }
+    else
+    {
+        for (const auto& link : points.cps[i].links)
+            if (const auto world = linkWorld(link, sessions))
+                links.push_back(*world);
+    }
+    for (const auto& link : links)
+        DrawSphere(toVector3(link), 0.1f, Fade(color, 0.6f));
+
+    if (hovered_action_ == HoverAction::Link)
+        if (const auto picked = hovered_gcp_ ? (picked_node_ ? linkWorld(*picked_node_, sessions) : std::nullopt)
+                                             : (picked_point_ ? linkWorld(*picked_point_, sessions) : std::nullopt))
+        {
+            DrawSphere(toVector3(*picked), 0.1f, Fade(color, 0.6f));
+            DrawLine3D(toVector3(*picked), top, color);
+        }
+    rlDrawRenderBatchActive();
+    rlEnableDepthTest();
+
+    addScreenMarker(top, color);
+    addLabel(Vector3{ top.x, top.y, top.z + 0.3f }, hovered_gcp_ ? points.gcps[i].name : points.cps[i].name, color);
 }

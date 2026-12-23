@@ -1560,6 +1560,18 @@ void save_trajectories_to_laz(
     }
 }
 
+//! Tooltip of a "Save all marked trajectories" export: the file written for each session and the columns of its lines.
+static void trajectoryExportTooltip(const char* file_name_suffix, const char* columns)
+{
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Save each session's trajectory as <session folder>%s next to its session file.\n"
+            "One line per pose: %s\n"
+            "(world frame, visible scans only)",
+            file_name_suffix,
+            columns);
+}
+
 // Step 3 has no single active session (unlike step 2's "Export xz/yz/xy intersection", which
 // picks one output file for the one session via a save dialog), so this calls the shared
 // save_intersection() (Core/export_laz.h) once per session, auto-named -- same pattern as
@@ -3707,6 +3719,7 @@ void display()
 
                     std::cout << "Finished saving all trajectories to CSV files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_timestampLidar_r.csv", "timestampLidar[ns],x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22");
                 if (ImGui::MenuItem("Save all as csv (timestamp Unix)##1"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -3758,6 +3771,7 @@ void display()
                         }
                     }
                 }
+                trajectoryExportTooltip("_trajectory_timestampUnix_r.csv", "timestampUnix[ns],x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22");
                 if (ImGui::MenuItem("Save all as csv (timestamp Lidar, Unix)##1"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -3810,6 +3824,9 @@ void display()
                         }
                     }
                 }
+                trajectoryExportTooltip(
+                    "_trajectory_timestampLidarUnix_r.csv",
+                    "timestampLidar[ns],timestampUnix[ns],x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22");
 
                 ImGui::Separator();
                 ImGui::Text("(x,y,z,qx,qy,qz,qw)");
@@ -3871,6 +3888,7 @@ void display()
 
                     std::cout << "Finished saving all trajectories to CSV files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_timestampLidar_q.csv", "timestampLidar[ns],x,y,z,qx,qy,qz,qw");
                 if (ImGui::MenuItem("Save all as csv (timestamp Unix)##2"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -3928,6 +3946,7 @@ void display()
 
                     std::cout << "Finished saving all trajectories to CSV files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_timestampUnix_q.csv", "timestampUnix[ns],x,y,z,qx,qy,qz,qw");
                 if (ImGui::MenuItem("Save all as csv (timestamp Lidar, Unix)##2"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -3986,6 +4005,7 @@ void display()
 
                     std::cout << "Finished saving all trajectories to CSV files." << std::endl;
                 }
+                trajectoryExportTooltip("_trajectory_timestampLidarUnix_q.csv", "timestampLidar[ns],timestampUnix[ns],x,y,z,qx,qy,qz,qw");
                 if (ImGui::MenuItem("Save all as TUM TXT"))
                 {
                     for (const SessionID id : sessions.ids())
@@ -4038,11 +4058,7 @@ void display()
                     }
                     std::cout << "Finished saving all trajectories to TUM TXT files." << std::endl;
                 }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(
-                        "Save each session's trajectory as <session folder>_trajectory_tum.txt next to its session file.\n"
-                        "TUM format, one line per pose: t[s] x y z qx qy qz qw\n"
-                        "(LiDAR timestamp, world frame, visible scans only)");
+                trajectoryExportTooltip("_trajectory_tum.txt", "t[s] x y z qx qy qz qw (TUM format, LiDAR time)");
                 if (ImGui::MenuItem("Save all as TUM TXT (single folder)"))
                 {
                     for (const SessionID id : sessions.ids())

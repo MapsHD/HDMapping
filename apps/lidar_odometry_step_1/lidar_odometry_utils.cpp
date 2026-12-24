@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <regex>
 #include <system_error>
+#include <tbb/enumerable_thread_specific.h>
+#include <tbb/parallel_for.h>
 #include <tbb/parallel_for_each.h>
 #include <tbb/parallel_invoke.h>
 
@@ -86,6 +88,54 @@ void update_rgd(
     update_rgd_ray(rgd_params, buckets, points_global, viewport, lookup_count, points_global.size() < 100000);
 }
 
+// Casts rays from the points to the viewport in parallel, counting hits as if each was cast right after adding its point.
+static void cast_rays(
+    NDTBucketMapType& buckets,
+    const std::vector<Point3Di>& points_global,
+    const Eigen::Vector3d& viewport,
+    const Eigen::Vector3d& bucket_size,
+    size_t buckets_before,
+    const std::vector<int>& added_by_point)
+{
+    constexpr char max_hits = 30;
+    const double step = bucket_size.norm();
+    tbb::enumerable_thread_specific<std::vector<NDT::Bucket*>> hits_per_thread;
+
+    tbb::parallel_for(
+        tbb::blocked_range<size_t>(0, points_global.size()),
+        [&](const tbb::blocked_range<size_t>& range)
+        {
+            auto& hits = hits_per_thread.local();
+            for (size_t i = range.begin(); i != range.end(); ++i)
+            {
+                const Eigen::Vector3d& point = points_global[i].point;
+                Eigen::Vector3d direction = viewport - point;
+                const int steps = static_cast<int>(std::ceil(direction.norm() / step)) - 1;
+                direction.normalize();
+
+                // starts two steps from the point, to leave the surface it lies on alone
+                for (int j = 1; j < steps; ++j)
+                {
+                    const Eigen::Vector3d sample = point + direction * (step * (j + 1));
+                    const auto it = buckets.find(get_rgd_index_3d(sample, bucket_size));
+                    if (it == buckets.end() || it->second.number_of_hits >= max_hits)
+                        continue;
+
+                    const size_t bucket = static_cast<size_t>(it - buckets.begin());
+                    if (bucket >= buckets_before && static_cast<size_t>(added_by_point[bucket - buckets_before]) > i)
+                        continue; // added by a later point
+
+                    hits.push_back(&it->second);
+                }
+            }
+        });
+
+    for (const auto& hits : hits_per_thread)
+        for (NDT::Bucket* bucket : hits)
+            if (bucket->number_of_hits < max_hits)
+                bucket->number_of_hits++;
+}
+
 // update_rgd with the ray-cast decision made by the caller: a buffer streamed in chunks takes the decision its
 // WHOLE size would have taken, so the buckets are the ones the whole buffer at once would have produced.
 void update_rgd_ray(
@@ -98,8 +148,13 @@ void update_rgd_ray(
 {
     Eigen::Vector3d b(rgd_params.resolution_X, rgd_params.resolution_Y, rgd_params.resolution_Z);
 
+    // buckets are appended to the map in order: bucket buckets_before + k was added by point added_by_point[k]
+    const size_t buckets_before = buckets.size();
+    std::vector<int> added_by_point;
+
     for (int i = 0; i < points_global.size(); i++)
     {
+        const size_t buckets_before_point = buckets.size();
         auto index_of_bucket = get_rgd_index_3d(points_global[i].point, b);
 
         auto bucket_it = buckets.find(index_of_bucket);
@@ -209,46 +264,12 @@ void update_rgd_ray(
                 ++(*lookup_count);*/
         }
 
-        /////////
-        // number_of_hits
-        // Eigen::Vector3d direction = points_global[i].point - viewport;
-        // direction.normalize();
-        // double bucket_norm = b.norm();
-        if (ray_cast)
-        {
-            Eigen::Vector3d direction = viewport - points_global[i].point;
-            double distance = direction.norm();
-            double b_norm = b.norm();
-            int steps = static_cast<int>(std::ceil(distance / b_norm));
-
-            direction.normalize();
-
-            steps -= 1;
-
-            if (steps > 1)
-            {
-                for (int j = 1; j < steps; ++j)
-                {
-                    Eigen::Vector3d b_front = points_global[i].point + direction * (b_norm * (j + 1));
-
-                    auto index_of_bucket = get_rgd_index_3d(b_front, b);
-
-                    auto bucket_it = buckets.find(index_of_bucket);
-
-                    if (bucket_it != buckets.end())
-                    {
-                        auto& this_bucket = bucket_it->second;
-                        char noh = this_bucket.number_of_hits;
-
-                        if (noh < 30)
-                        {
-                            this_bucket.number_of_hits++;
-                        }
-                    }
-                }
-            }
-        }
+        if (ray_cast && buckets.size() != buckets_before_point)
+            added_by_point.push_back(i);
     }
+
+    if (ray_cast)
+        cast_rays(buckets, points_global, viewport, b, buckets_before, added_by_point);
 }
 
 void update_rgd_hierarchy(

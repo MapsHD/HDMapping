@@ -44,3 +44,24 @@ TEST_CASE("control point importer: first point sets the reference, heights are e
     CHECK(projected->positions[0].z() == doctest::Approx(97.0).epsilon(1e-6));
     CHECK(projected->positions[1].z() == doctest::Approx(107.0).epsilon(1e-4));
 }
+
+TEST_CASE("control point importer: SW Maps remarks name the points, repeated remarks stay unique")
+{
+    const auto path = std::filesystem::temp_directory_path() / "hdmapping_test_swmaps_remarks.kml";
+    {
+        std::ofstream out(path);
+        out << R"(<kml><Document>
+<Placemark><name>Layer1 1</name><description> <![CDATA[<h4>Layer: Layer1</h4><p>Remarks: balcony</p><p>Fix Quality: RtkFix</p>]]></description><Point><coordinates>16.9,52.4,0</coordinates></Point></Placemark>
+<Placemark><name>Layer1 2</name><description> <![CDATA[<h4>Layer: Layer1</h4><p>Remarks: balcony</p>]]></description><Point><coordinates>16.9,52.401,0</coordinates></Point></Placemark>
+<Placemark><name>Layer1 3</name><description> <![CDATA[<h4>Layer: Layer1</h4><p>Remarks: </p>]]></description><Point><coordinates>16.9,52.402,0</coordinates></Point></Placemark>
+</Document></kml>)";
+    }
+    const auto points = findControlPointImporter(path)->read(path);
+    std::filesystem::remove(path);
+
+    REQUIRE(points);
+    REQUIRE(points->size() == 3);
+    CHECK((*points)[0].name == "balcony");
+    CHECK((*points)[1].name == "balcony (Layer1 2)");
+    CHECK((*points)[2].name == "Layer1 3");
+}

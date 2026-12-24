@@ -3,6 +3,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include <set>
+
 std::string KmlControlPointImporter::formatName() const
 {
     return "Google Earth";
@@ -22,7 +24,14 @@ std::optional<std::vector<ImportedControlPoint>> KmlControlPointImporter::read(c
         return std::nullopt;
     }
     std::vector<ImportedControlPoint> points;
+    std::set<std::string> used_names;
     for (const auto& p : *placemarks)
-        points.push_back(ImportedControlPoint{ p.name, p.latitude_deg, p.longitude_deg, p.altitude_m });
+    {
+        std::string name = p.remarks.empty() ? p.name : p.remarks;
+        if (!p.remarks.empty() && used_names.count(name) > 0)
+            name += " (" + p.name + ")";
+        used_names.insert(name);
+        points.push_back(ImportedControlPoint{ name, p.latitude_deg, p.longitude_deg, p.altitude_m });
+    }
     return points;
 }

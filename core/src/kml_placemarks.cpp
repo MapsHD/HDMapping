@@ -95,6 +95,18 @@ namespace kml
             return decode_text(xml.substr(gt + 1, end - gt - 1));
         }
 
+        // Value of the "<p>Remarks: ...</p>" line in the HTML description of a SW Maps export. Empty if absent.
+        std::string swmaps_remarks(const std::string& description)
+        {
+            const std::string key = "<p>Remarks:";
+            const size_t start = description.find(key);
+            if (start == std::string::npos)
+                return "";
+            const size_t value = start + key.size();
+            const size_t end = description.find("</p>", value);
+            return end == std::string::npos ? "" : decode_text(description.substr(value, end - value));
+        }
+
         uint16_t read_u16(const std::vector<unsigned char>& b, size_t pos)
         {
             return static_cast<uint16_t>(b[pos] | (b[pos + 1] << 8));
@@ -153,8 +165,9 @@ namespace kml
                     {
                         if (!(iss >> p.altitude_m))
                             p.altitude_m = 0.0;
-                        // The Placemark's own <name> comes before its geometry.
+                        // The Placemark's own <name> and <description> come before its geometry.
                         p.name = element_text(kml_text, "name", pos, point).value_or("");
+                        p.remarks = swmaps_remarks(element_text(kml_text, "description", pos, point).value_or(""));
                         result.push_back(p);
                     }
                 }

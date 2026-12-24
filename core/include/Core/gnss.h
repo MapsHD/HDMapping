@@ -47,9 +47,15 @@ public:
         ;
     };
 
-    //! \brief Get available geoid models from PROJ library
-    //! \return vector of geoid model names
+    //! \brief Get available geoid models: the WGS84 ellipsoid and the *.gtx / *.tif grids in the working directory, its
+    //! proj, share/proj and data/proj subfolders and the folder in HD_MAPPING_ASSETS
+    //! \return vector of geoid model names (full paths of the grids)
     static std::vector<std::string> get_available_geoids();
+    //! File name of `geoid` (one of get_available_geoids()) to store in a session or project, so it works on another
+    //! machine; empty for the ellipsoid.
+    static std::string geoid_file_name(const std::string& geoid);
+    //! The get_available_geoids() entry with file name `file_name`; empty, after a warning, if this machine lacks it.
+    static std::string find_geoid(const std::string& file_name);
 
     //! \brief Load GNSS data from file and converts to PUWG92
     //! \param input_file_names - vector of file names
@@ -109,5 +115,7 @@ public:
     double WGS84ReferenceLatitude = 0;
     double WGS84ReferenceLongitude = 0;
     double geoidSeparation = 0; //! Distance from WGS84 elipsoid to geoid at reference
+    //! Geoid grid (get_available_geoids()) that heights are exported above in a CRS; empty for the ellipsoid.
+    std::string geoid;
     bool setWGS84ReferenceFromFirstPose = true;
 };

@@ -19,6 +19,15 @@ TEST_CASE("georeferenced export: EPSG code of each CRS")
     CHECK(GNSS::crtEpsgCode("unknown", 52.2, 20.94) == 0);
 }
 
+TEST_CASE("georeferenced export: a geoid is stored by file name")
+{
+    CHECK(GNSS::geoid_file_name("/data/proj/pl_gugik_geoid2021-PL-EVRF2007-NH.tif") == "pl_gugik_geoid2021-PL-EVRF2007-NH.tif");
+    CHECK(GNSS::geoid_file_name("") == "");
+    CHECK(GNSS::geoid_file_name("WGS84Ellipsoid") == "");
+    CHECK(GNSS::find_geoid("") == "");
+    CHECK(GNSS::find_geoid("hdmapping_no_such_geoid.tif") == "");
+}
+
 TEST_CASE("georeferenced export: GeoJSON is longitude, latitude, height")
 {
     const auto path = std::filesystem::temp_directory_path() / "hdmapping_test_export.geojson";

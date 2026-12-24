@@ -17,6 +17,8 @@ struct Georeference
     bool is_set = false;
     double latitude_deg = 0.0;
     double longitude_deg = 0.0;
+    //! Geoid grid (GNSS::get_available_geoids()) that heights are exported above in a CRS; empty for the ellipsoid.
+    std::string geoid;
 
     //! WGS84 (latitude [deg], longitude [deg], ellipsoid height [m]) of an ENU point; none if unset or PROJ fails.
     std::optional<Eigen::Vector3d> toWgs84(const Eigen::Vector3d& enu) const;

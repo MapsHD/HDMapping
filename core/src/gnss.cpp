@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <laszip/laszip_api.h>
 #include <proj.h>
+#include <spdlog/spdlog.h>
 const std::string Elipsooid = "WGS84Ellipsoid";
 
 // path to find
@@ -32,7 +33,7 @@ std::vector<std::string> GNSS::get_available_geoids()
     unique.insert(Elipsooid);
 
     // Respect HD_MAPPING_PROJ environment variable if set. It can point to a directory
-    // containing geoid grid files (*.gtx). If present, search it first.
+    // containing geoid grid files (*.gtx, *.tif). If present, search it first.
     std::vector<std::string> paths = PathCandidate;
     const char* env_proj = std::getenv("HD_MAPPING_ASSETS");
     if (env_proj && std::string(env_proj).size() > 0)
@@ -62,12 +63,13 @@ std::vector<std::string> GNSS::get_available_geoids()
                     break;
                 }
                 const auto& entry = *dir_it;
-                if (entry.is_regular_file(ec) && !ec && entry.path().extension() == ".gtx")
-                    if (entry.is_regular_file() && entry.path().extension() == ".gtx")
-                    {
-                        std::cout << "found geoid model: " << entry.path().string() << std::endl;
-                        unique.insert(entry.path().string());
-                    }
+                // .gtx, or GeoTIFF as PROJ's CDN (cdn.proj.org) distributes grids.
+                const auto ext = entry.path().extension();
+                if (entry.is_regular_file(ec) && !ec && (ext == ".gtx" || ext == ".tif"))
+                {
+                    std::cout << "found geoid model: " << entry.path().string() << std::endl;
+                    unique.insert(entry.path().string());
+                }
             }
         }
     }
@@ -668,6 +670,25 @@ std::vector<Eigen::Vector3d> GNSS::CRTConvert(
     proj_context_destroy(ctx);
 
     return result;
+}
+
+std::string GNSS::geoid_file_name(const std::string& geoid)
+{
+    if (geoid.empty() || geoid == Elipsooid)
+        return "";
+    return std::filesystem::path(geoid).filename().string();
+}
+
+std::string GNSS::find_geoid(const std::string& file_name)
+{
+    if (file_name.empty())
+        return "";
+    for (const auto& geoid : get_available_geoids())
+        if (geoid_file_name(geoid) == file_name)
+            return geoid;
+    spdlog::warn(
+        "Geoid grid '{}' not found (searched the working directory and HD_MAPPING_ASSETS): heights stay above the ellipsoid", file_name);
+    return "";
 }
 
 int GNSS::crtEpsgCode(const std::string& targetCRT, double lat_deg, double lon_deg)

@@ -10,14 +10,10 @@
 namespace qgis_export
 {
     //! Merges the visible scans of the visible loaded sessions, with their current poses, and writes them to a LAS/LAZ
-    //! file in `crt` (one of CRTs::SupportedCRTs) with heights above `geoid` (the ellipsoid if empty), the CRS in the
-    //! header. point_source_ID = session position among the loaded sessions. Returns false, after logging why, on error.
+    //! file in `crt` (one of CRTs::SupportedCRTs) with heights above the georeference's geoid, the CRS in the header. point_source_ID =
+    //! session position among the loaded sessions. Returns false, after logging why, on error.
     bool savePointCloudsInCrs(
-        const std::string& file_name,
-        const SessionStore& sessions,
-        const Georeference& georeference,
-        const std::string& crt,
-        const std::string& geoid);
+        const std::string& file_name, const SessionStore& sessions, const Georeference& georeference, const std::string& crt);
 
     //! Writes control_points.geojson (GCPs and CPs, with their RMS residual) and trajectories.geojson (one line per loaded
     //! session) in WGS84 to `folder`, ready to drop on QGIS. Returns false, after logging why, on error.

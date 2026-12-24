@@ -1,5 +1,6 @@
 #include "project_file.h"
 
+#include <Core/gnss.h>
 #include <HDMapping/BuildInfo.h>
 #include <HDMapping/SessionPaths.h>
 
@@ -21,6 +22,7 @@ namespace
             out.georeference.is_set = true;
             out.georeference.latitude_deg = j.at("latitude").get<double>();
             out.georeference.longitude_deg = j.at("longitude").get<double>();
+            out.georeference.geoid = GNSS::find_geoid(j.value("geoid", std::string()));
         }
 
         const auto read_position = [](const nlohmann::json& j, Eigen::Vector3d& position, Eigen::Vector3d& sigma)
@@ -77,9 +79,14 @@ namespace
     {
         const auto& georeference = points.georeference;
         if (georeference.is_set)
+        {
             data["georeference"] = { { "latitude", georeference.latitude_deg },
                                      { "longitude", georeference.longitude_deg },
                                      { "ellipsoid_height", 0.0 } };
+            // The grid's file name, found again on load through GNSS::get_available_geoids(); absent for the ellipsoid.
+            if (const std::string geoid = GNSS::geoid_file_name(georeference.geoid); !geoid.empty())
+                data["georeference"]["geoid"] = geoid;
+        }
 
         const auto position_json = [&](const std::string& name, const Eigen::Vector3d& position, const Eigen::Vector3d& sigma)
         {

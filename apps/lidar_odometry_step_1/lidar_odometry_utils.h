@@ -474,6 +474,7 @@ void rotate_imu(
 //! uint16 LAS extra-bytes attribute "ring" (0 for every point when the file has none)
 //! @param keep_every - only every keep_every-th point record of the file is considered, the others are skipped
 //! before any other filter; 1 keeps all
+//! @param throw_on_read_error - throw std::ios_base::failure instead of returning a partial cloud on a LASzip point read error
 //! @return vector of points of @ref Point3Di type
 std::vector<Point3Di> load_point_cloud(
     const std::string& lazFile,
@@ -482,7 +483,8 @@ std::vector<Point3Di> load_point_cloud(
     double filter_threshold_xy_outer,
     const std::unordered_map<int, Eigen::Affine3d>& calibrations,
     std::vector<uint16_t>* rings = nullptr,
-    size_t keep_every = 1);
+    size_t keep_every = 1,
+    bool throw_on_read_error = false);
 
 //! A stretch of time without LiDAR points, in seconds.
 struct LidarGap

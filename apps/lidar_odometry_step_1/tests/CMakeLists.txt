@@ -2,29 +2,34 @@ cmake_minimum_required(VERSION 4.0.0)
 
 project(lidar_odometry_step_1_tests)
 
+include(${REPOSITORY_DIRECTORY}/recording_sources/recording_sources.cmake)
+
 # Unit tests for lidar_odometry_utils.h/.cpp: the MLvxCalib namespace, which
 # parses Livox extrinsic/IMU calibration files (.json/.mjc and .sn),
 # find_lidar_gaps(), average_imu_to_rate() and rotate_imu(). Compiles
 # the real lidar_odometry_utils.cpp (no GUI code path, WITH_GUI left
 # undefined) instead of the whole lidar_odometry_step_1 app, so the include
 # dirs/link libraries below are the subset that TU actually needs: laszip and
-# TBB because load_point_cloud()/decimate() (compiled into the same TU) use
-# them even though the tests never call those functions, core_no_gui for
+# TBB for load_point_cloud() and decimate(), core_no_gui for
 # Core/ndt.h & Core/hash_utils.h symbols, and vqf/Fusion/unordered_dense/
 # spdlog/UTL for the rest of lidar_odometry_utils.h's includes. Uses doctest,
 # same as shared/tests.
 add_executable(lidar_odometry_step_1_tests
     test_mlvx_calib.cpp
     test_lidar_gaps.cpp
+    test_laz_csv_source.cpp
     test_plan_nodes.cpp
     test_imu_load.cpp
     test_normal_histogram.cpp
+    ${RECORDING_SOURCE_CORE_FILES}
     ../lidar_odometry_utils.cpp
     ../output_folders.cpp
     test_output_folders.cpp
 )
 
 target_include_directories(lidar_odometry_step_1_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${REPOSITORY_DIRECTORY}/recording_sources
     ${THIRDPARTY_DIRECTORY}/doctest
     ${REPOSITORY_DIRECTORY}/core/include
     ${THIRDPARTY_DIRECTORY}

@@ -641,7 +641,8 @@ std::vector<Point3Di> load_point_cloud(
     double filter_threshold_xy_outer,
     const std::unordered_map<int, Eigen::Affine3d>& calibrations,
     std::vector<uint16_t>* rings,
-    size_t keep_every)
+    size_t keep_every,
+    bool throw_on_read_error)
 {
     std::vector<Point3Di> points;
     laszip_POINTER laszip_reader;
@@ -689,11 +690,14 @@ std::vector<Point3Di> load_point_cloud(
     {
         if (laszip_read_point(laszip_reader))
         {
-            spdlog::error("DLL ERROR: reading point {}", j);
             laszip_close_reader(laszip_reader);
             laszip_destroy(laszip_reader);
+            if (throw_on_read_error)
+                throw std::ios_base::failure(
+                    "LASzip failed to read point " + std::to_string(j) + " in '" + lazFile + "'",
+                    std::make_error_code(std::errc::io_error));
+            spdlog::error("DLL ERROR: reading point {}", j);
             return points;
-            // std::abort();
         }
 
         // the record still has to be read (LAZ decodes sequentially), but it is not converted or stored

@@ -15,6 +15,7 @@
 #undef ShowCursor
 #endif
 
+#include "christmas_snow.h"
 #include "lidar_odometry.h"
 #include "lidar_odometry_utils.h"
 #include "recording_source_factory.h"
@@ -3133,6 +3134,9 @@ void display()
 
     if (compass_ruler)
         drawMiniCompassWithRuler();
+
+    static ChristmasSnow christmas_snow;
+    christmas_snow.draw();
 
     rlImGuiEnd();
 }

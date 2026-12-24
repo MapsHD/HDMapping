@@ -402,7 +402,8 @@ void view_kbd_shortcuts()
 
     if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_R, false))
         cor_gui = true;
-    if (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false) && !camera.isOrtho)
+    // Not with Ctrl: Ctrl+Shift+Z is redo in step 3.
+    if (io.KeyShift && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false) && !camera.isOrtho)
         camera.lockZ = !camera.lockZ;
 
     if (io.KeyCtrl || io.KeyAlt || io.KeyShift)

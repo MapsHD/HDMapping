@@ -37,7 +37,7 @@ endif()
 
 
 add_executable(
-  lidar_odometry_step_1 lidar_odometry_gui.cpp ${SOURCES} ${RECORDING_SOURCE_FILES}
+  lidar_odometry_step_1 lidar_odometry_gui.cpp christmas_snow.h christmas_snow.cpp ${SOURCES} ${RECORDING_SOURCE_FILES}
   )
 
 target_compile_definitions(lidar_odometry_step_1 PRIVATE WITH_GUI=1)

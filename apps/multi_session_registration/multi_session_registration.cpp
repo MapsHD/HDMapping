@@ -65,6 +65,7 @@
 #include "project_file.h"
 #include "raylib_utils.h"
 #include "session_store.h"
+#include "undo_stack.h"
 
 std::string winTitle = std::string("Step 3 (Multi session registration) ") + HDMAPPING_CONFIGURE_PROJECT_VERSION;
 
@@ -128,9 +129,10 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "X", "" },
                                                          { "", SHORTCUT_CTRL "+X", "" },
                                                          { "", "Y", "" },
-                                                         { "", SHORTCUT_CTRL "+Y", "" },
+                                                         { "", SHORTCUT_CTRL "+Y", "Redo" },
                                                          { "", "Z", "" },
-                                                         { "", SHORTCUT_CTRL "+Z", "" },
+                                                         { "", SHORTCUT_CTRL "+Z", "Undo" },
+                                                         { "", SHORTCUT_CTRL "+Shift+Z", "Redo" },
                                                          { "", "Shift+Z", "" },
                                                          { "", "1-9", "" },
                                                          { "", raylib_widgets::kSettingsShortcut, "Toggle Settings" },
@@ -244,6 +246,7 @@ bool gui_xy_grid_01x01 = false;
 raylib_widgets::MeasureTool measure_tool;
 raylib_widgets::SectionTool section_tool;
 GizmoPivot gizmo_pivot;
+UndoStack undo_stack;
 
 TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 ///////////////////////////////////////////////////////////////////////////////////
@@ -445,6 +448,8 @@ void applyPointSizeToSessions()
             point_cloud.point_size = point_size;
 }
 
+void pushUndo(const char* label);
+
 void ndt_gui()
 {
     static bool compute_mean_and_cov_for_bucket = false;
@@ -470,6 +475,7 @@ void ndt_gui()
 
         if (ImGui::Button("NDT optimization"))
         {
+            pushUndo("NDT optimization");
             for (const SessionID id : sessions.loadedIds())
             {
                 sessions.at(id).is_gizmo = false;
@@ -934,6 +940,117 @@ void setActiveEdge(const int i)
         setGizmoFromActiveEdge();
 }
 
+//! The current state for the undo stack: scan poses, edges and gizmo state.
+Step3Memento captureState()
+{
+    Step3Memento memento = captureMemento(sessions, edges);
+    memento.gizmo_session = gizmo_session_id;
+    memento.gizmo_attached_sessions = gizmo_attached_sessions;
+    memento.gizmo_all_sessions = gizmo_all_sessions;
+    memento.gizmo_pivot = gizmo_pivot.picked();
+    memento.index_active_edge = index_active_edge;
+    return memento;
+}
+
+//! Records the current state as the one before the action `label`. Call just before the action changes anything.
+void pushUndo(const char* label)
+{
+    undo_stack.push(captureState(), label);
+}
+
+//! Puts back a state from the undo stack. Which gizmo is active stays as it is now; the gizmo state of the step
+//! (attached sessions, "Gizmo all sessions", pivot) is used only if it was recorded for the same gizmo session.
+void restoreState(const Step3Memento& memento)
+{
+    const size_t edge_count_before = edges.size();
+    restoreMemento(memento, sessions, edges);
+    session_drag_preview_poses.clear();
+    measure_tool.clear();
+
+    if (gizmo_session_id != InvalidSessionID && memento.gizmo_session == gizmo_session_id)
+    {
+        gizmo_attached_sessions.clear();
+        for (const SessionID id : memento.gizmo_attached_sessions)
+            if (sessions.isLoaded(id))
+                gizmo_attached_sessions.insert(id);
+        gizmo_all_sessions = memento.gizmo_all_sessions;
+        // validate() drops a pivot that no longer fits.
+        gizmo_pivot.setPicked(memento.gizmo_pivot);
+    }
+
+    // Adding and deleting edges renumber them, so with another edge list the active edge is the step's one.
+    if (edges.size() != edge_count_before)
+        index_active_edge = memento.index_active_edge;
+    if (index_active_edge >= (int)edges.size())
+        index_active_edge = (int)edges.size() - 1;
+
+    if (is_loop_closure_gui && manipulate_active_edge && canEdgeBeActivated(index_active_edge))
+    {
+        // Also moves the edge gizmo to the restored edge; left where it was, it would write its pose into that edge.
+        setActiveEdge(index_active_edge);
+    }
+    else
+    {
+        manipulate_active_edge = false;
+        edge_gizmo = false;
+    }
+}
+
+//! True while a gizmo drag or key rotation is in progress; undo and redo wait for it to end.
+bool gizmoDragInProgress()
+{
+    return ImGuizmo::IsUsing() || !session_drag_preview_poses.empty();
+}
+
+void undo()
+{
+    if (gizmoDragInProgress() || !undo_stack.canUndo())
+        return;
+    if (const auto state = undo_stack.undo(captureState()))
+        restoreState(*state);
+}
+
+void redo()
+{
+    if (gizmoDragInProgress() || !undo_stack.canRedo())
+        return;
+    if (const auto state = undo_stack.redo(captureState()))
+        restoreState(*state);
+}
+
+//! "Undo" and "Redo" items placed directly on the main menu bar, each with the name of its action in the tooltip.
+void undoRedoMenuBarItems()
+{
+    const bool busy = gizmoDragInProgress();
+    if (ImGui::MenuItem("Undo", nullptr, false, !busy && undo_stack.canUndo()))
+        undo();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && undo_stack.canUndo())
+        ImGui::SetTooltip("Undo: %s (" SHORTCUT_CTRL "+Z)", undo_stack.undoLabel().c_str());
+    if (ImGui::MenuItem("Redo", nullptr, false, !busy && undo_stack.canRedo()))
+        redo();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && undo_stack.canRedo())
+        ImGui::SetTooltip("Redo: %s (" SHORTCUT_CTRL "+Y)", undo_stack.redoLabel().c_str());
+}
+
+//! "Undo" and "Redo" buttons on one line, each with the name of its action in the tooltip.
+void undoRedoButtons()
+{
+    const bool busy = gizmoDragInProgress();
+    ImGui::BeginDisabled(busy || !undo_stack.canUndo());
+    if (ImGui::Button("Undo"))
+        undo();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && undo_stack.canUndo())
+        ImGui::SetTooltip("Undo: %s (" SHORTCUT_CTRL "+Z)", undo_stack.undoLabel().c_str());
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(busy || !undo_stack.canRedo());
+    if (ImGui::Button("Redo"))
+        redo();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && undo_stack.canRedo())
+        ImGui::SetTooltip("Redo: %s (" SHORTCUT_CTRL "+Y)", undo_stack.redoLabel().c_str());
+    ImGui::EndDisabled();
+}
+
 // Shared by icp_active_edge() and loop_closure_gui()'s plain "ICP" button: when either
 // endpoint session of the active edge is ground truth, fills source_out/target_out with the
 // other scan's points and the ground-truth scan's points trimmed to that scan's bounding box
@@ -1028,6 +1145,7 @@ void icp_active_edge(float search_radius, int number_of_iterations = 30)
         std::cout << "Two sessions are ground truth!!! ICP is disabled" << std::endl;
         return;
     }
+    pushUndo("ICP");
 
     PairWiseICP icp;
     auto m_pose = affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
@@ -1083,6 +1201,7 @@ void loop_closure_gui()
 
         if (ImGui::Button("Optimize GRAPH"))
         {
+            pushUndo("Optimize graph");
             for (int i = 0; i < 100; i++)
             {
                 std::cout << "Iteration [" << i + 1 << "] of: " << 100 << std::endl;
@@ -1090,6 +1209,9 @@ void loop_closure_gui()
             }
             optimized = true;
         }
+
+        ImGui::SameLine();
+        undoRedoButtons();
 
         ImGui::Checkbox("update_rotation_center", &update_rotation_center);
 
@@ -1184,6 +1306,7 @@ void loop_closure_gui()
         }
         if (ImGui::Button("Add edge"))
         {
+            pushUndo("Add edge");
             Edge edge;
             edge.index_from = index_loop_closure_source;
             edge.index_to = index_loop_closure_target;
@@ -1267,6 +1390,7 @@ void loop_closure_gui()
         // the same edge; deleting the active edge itself leaves manipulate mode, as "remove active edge" does.
         if (delete_edge_index != -1)
         {
+            pushUndo("Delete edge");
             edges.erase(edges.begin() + delete_edge_index);
 
             if (delete_edge_index == index_active_edge)
@@ -1338,6 +1462,7 @@ void loop_closure_gui()
                 {
                     if (ImGui::Button("ICP"))
                     {
+                        pushUndo("ICP");
                         std::cout << "Iterative Closest Point" << std::endl;
                         if (sessions.at(edges[index_active_edge].session_id_from).is_ground_truth &&
                             sessions.at(edges[index_active_edge].session_id_to).is_ground_truth)
@@ -1917,6 +2042,7 @@ bool loadProject(const std::string& file_name)
 {
     if (!loadProjectFile(file_name, sessions, edges))
         return false;
+    undo_stack.clear();
 
     // The selection and edge editing state named sessions of the previous project.
     first_session_id = InvalidSessionID;
@@ -2193,6 +2319,7 @@ void loadSessions()
 //! Removes the sessions in `marked`. Edges to a removed session are marked invalid; edge editing is closed.
 void removeSessions(const std::set<SessionID>& marked)
 {
+    undo_stack.clear();
     for (const SessionID id : marked)
     {
         if (!sessions.contains(id))
@@ -2458,6 +2585,7 @@ void settings_gui()
         ImGui::SameLine();
         if (ImGui::Button("Set to origin"))
         {
+            pushUndo("Set to origin");
             const std::vector<SessionID> loaded = sessions.loadedIds();
             bool is_first_gt = false;
 
@@ -2864,6 +2992,7 @@ void settings_gui()
 
                     if (ImGui::Button(bn.c_str()))
                     {
+                        pushUndo("Optimize");
                         for (int i = 0; i < nr_iter; i++)
                         {
                             std::cout << "Iteration [" << i + 1 << "] of: " << nr_iter << std::endl;
@@ -2876,22 +3005,32 @@ void settings_gui()
                     //{
                     ImGui::SameLine();
                     if (ImGui::Button("Revert"))
+                    {
+                        pushUndo("Revert");
                         revert(sessions);
+                    }
                     ImGui::SameLine();
                     if (ImGui::Button("Save results"))
                         save_results(sessions);
                     ImGui::SameLine();
                     if (ImGui::Button("Revert to initial"))
+                    {
+                        pushUndo("Revert to initial");
                         revert_to_initial(sessions);
+                    }
                     //}
+                    ImGui::SameLine();
+                    undoRedoButtons();
 
                     if (ImGui::Button("Generate loop closures"))
                     {
+                        pushUndo("Generate loop closures");
                         generate_loop_closures(sessions, edges);
                     }
 
                     if (ImGui::Button("ICP all edges"))
                     {
+                        pushUndo("ICP all edges");
                         icp_all_edges(sessions, edges, search_radius);
                     }
                     ImGui::SameLine();
@@ -3232,26 +3371,6 @@ void display()
 
     if (!is_loop_closure_gui)
     {
-        // Commits `candidate_poses` into session i's point clouds for real: writes m_pose,
-        // pose and the gui_translation/gui_rotation mirrors. This is the only place that
-        // mutates the session data model, so it's the only frame syncSessionRenderers()
-        // sees a pose change and rebuilds that session's GPU buffers.
-        auto commit_session_poses = [](SessionID id, const std::vector<Eigen::Affine3d>& candidate_poses)
-        {
-            for (size_t j = 0; j < candidate_poses.size(); j++)
-            {
-                auto& pc = sessions.at(id).point_clouds_container.point_clouds[j];
-                pc.m_pose = candidate_poses[j];
-                pc.pose = pose_tait_bryan_from_affine_matrix(pc.m_pose);
-                pc.gui_translation[0] = (float)pc.pose.px;
-                pc.gui_translation[1] = (float)pc.pose.py;
-                pc.gui_translation[2] = (float)pc.pose.pz;
-                pc.gui_rotation[0] = (float)(pc.pose.om * RAD_TO_DEG);
-                pc.gui_rotation[1] = (float)(pc.pose.fi * RAD_TO_DEG);
-                pc.gui_rotation[2] = (float)(pc.pose.ka * RAD_TO_DEG);
-            }
-        };
-
         const bool session_gizmo = sessions.isLoaded(gizmo_session_id) && sessions.at(gizmo_session_id).is_gizmo &&
             !sessions.at(gizmo_session_id).is_ground_truth && !sessions.at(gizmo_session_id).point_clouds_container.point_clouds.empty();
 
@@ -3303,6 +3422,10 @@ void display()
             // to the gizmo, so rotations turn about the pivot.
             const Eigen::Affine3d delta = Eigen::Affine3d(gizmo_map.cast<double>()) * pivot_frame.inverse();
 
+            // One undo step per drag, taken before the first session is committed below.
+            if (!dragging && !session_drag_preview_poses.empty() && delta.matrix() != Eigen::Matrix4d::Identity())
+                pushUndo("Move sessions");
+
             // Moves the gizmo session and the ones attached to it, or with "Gizmo all sessions" every session; never
             // ground truth.
             for (const SessionID i : sessions.loadedIds())
@@ -3330,7 +3453,7 @@ void display()
                 {
                     // Drag just ended: commit the final pose for real, exactly once -- the only frame this
                     // session's GPU buffers actually get rebuilt.
-                    commit_session_poses(i, candidate_poses);
+                    setScanPoses(sessions.at(i), candidate_poses);
 
                     if (delta.matrix() != Eigen::Matrix4d::Identity())
                     {
@@ -3380,11 +3503,28 @@ void display()
 
             m_g.matrix() = Eigen::Map<const Eigen::Matrix4f>(m_gizmo).cast<double>();
 
+            // One undo step per drag: the state from when the drag started, kept until the drag ends and dropped if
+            // the edge did not move.
+            static std::optional<Step3Memento> edge_drag_start;
+            if (ImGuizmo::IsUsing() && !edge_drag_start)
+                edge_drag_start = captureState();
+
             const int& index_src = edges[index_active_edge].index_from;
 
             const Eigen::Affine3d& m_src =
                 sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_src).m_pose;
             edges[index_active_edge].relative_pose_tb = pose_tait_bryan_from_affine_matrix(m_src.inverse() * m_g);
+
+            if (!ImGuizmo::IsUsing() && edge_drag_start)
+            {
+                const bool same_edges = edge_drag_start->edges.size() == edges.size();
+                const TaitBryanPose& after = edges[index_active_edge].relative_pose_tb;
+                const TaitBryanPose& before = same_edges ? edge_drag_start->edges[index_active_edge].relative_pose_tb : after;
+                if (before.px != after.px || before.py != after.py || before.pz != after.pz || before.om != after.om ||
+                    before.fi != after.fi || before.ka != after.ka)
+                    undo_stack.push(std::move(*edge_drag_start), "Move edge");
+                edge_drag_start.reset();
+            }
         }
     }
 
@@ -3438,6 +3578,15 @@ void display()
 
     if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
         openProject();
+
+    // A focused text field has its own Ctrl+Z.
+    if (io.KeyCtrl && !io.WantTextInput)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_Y, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))
+            redo();
+        else if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+            undo();
+    }
 
     if (!sessions.empty())
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
@@ -4069,6 +4218,8 @@ void display()
 
             ImGui::EndMenu();
         }
+
+        undoRedoMenuBarItems();
 
         if (ImGui::BeginMenu("Tools"))
         {

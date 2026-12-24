@@ -2,13 +2,15 @@ cmake_minimum_required(VERSION 4.0.0)
 
 project(multi_session_registration_tests)
 
-# Unit tests for step 3's SessionStore and project file (.mjp) reading and writing. Compiles those sources, not the
+# Unit tests for step 3's SessionStore, project file (.mjp) reading and writing, and undo stack. Compiles those sources, not the
 # whole app; core_no_gui provides Session. Uses doctest, same as shared/tests.
 add_executable(multi_session_registration_tests
     test_session_store.cpp
     test_project_file.cpp
+    test_undo_stack.cpp
     ../session_store.cpp
     ../project_file.cpp
+    ../undo_stack.cpp
 )
 
 target_include_directories(multi_session_registration_tests PRIVATE

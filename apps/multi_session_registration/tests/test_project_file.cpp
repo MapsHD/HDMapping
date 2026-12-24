@@ -203,7 +203,7 @@ TEST_CASE("the georeference, GCPs and CPs with several links are saved and read 
     std::vector<Edge> edges;
 
     ProjectControlPoints points;
-    points.georeference = { true, 52.4, 16.9 };
+    points.georeference = { true, 52.4, 16.9, "/no/such/folder/hdmapping_test_geoid.tif" };
     ProjectGcp gcp;
     gcp.name = "G1";
     gcp.position = { 10.0, 20.0, 1.5 };
@@ -223,6 +223,7 @@ TEST_CASE("the georeference, GCPs and CPs with several links are saved and read 
 
     const nlohmann::json data = read(project);
     CHECK(data["georeference"]["latitude"] == 52.4);
+    CHECK(data["georeference"]["geoid"] == "hdmapping_test_geoid.tif"); // the file name, found again on load
     REQUIRE(data["ground_control_points"].size() == 1);
     CHECK(data["ground_control_points"][0]["links"].size() == 2); // the link to session 99 is not saved
     // WGS84 is written next to ENU: 20 m north of the origin.
@@ -234,6 +235,7 @@ TEST_CASE("the georeference, GCPs and CPs with several links are saved and read 
     REQUIRE(loadProjectFile(project.string(), reloaded, reloaded_edges, reloaded_points));
     CHECK(reloaded_points.georeference.is_set);
     CHECK(reloaded_points.georeference.longitude_deg == 16.9);
+    CHECK(reloaded_points.georeference.geoid.empty()); // that grid isn't on this machine: the ellipsoid
     REQUIRE(reloaded_points.gcps.size() == 1);
     CHECK(reloaded_points.gcps[0].name == "G1");
     CHECK(reloaded_points.gcps[0].position == gcp.position);

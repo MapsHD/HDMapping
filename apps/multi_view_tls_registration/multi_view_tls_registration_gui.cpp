@@ -1147,7 +1147,6 @@ void commitGizmoDrag()
 }
 bool session_loaded = false;
 std::vector<std::string> geoids;
-std::string selected_geoid_model;
 
 // these functions performs experiment from paper
 //@article
@@ -2834,7 +2833,9 @@ void lio_segments_gui()
 // top-level keys:
 //
 //   "enu_origin"        - the WGS84 lat/lon (+ geoid separation) the GNSS
-//                         topocentric projection is referenced to. Previously
+//                         topocentric projection is referenced to, and the
+//                         file name of the geoid grid exports use ("geoid",
+//                         absent for the ellipsoid). Previously
 //                         this was always re-derived from the first GNSS pose on
 //                         every projection/load; saving it lets a reopened
 //                         session keep the exact same origin even before GNSS
@@ -2971,6 +2972,8 @@ static void writeGnssTumToSessionFile(const std::string& path, const GNSS& gnss,
         jorigin["longitude"] = gnss.WGS84ReferenceLongitude;
         jorigin["geoid_separation"] = gnss.geoidSeparation;
         jorigin["set_from_first_pose"] = gnss.setWGS84ReferenceFromFirstPose;
+        if (const std::string geoid = GNSS::geoid_file_name(gnss.geoid); !geoid.empty())
+            jorigin["geoid"] = geoid;
         data["enu_origin"] = jorigin;
 
         nlohmann::json jgnss = nlohmann::json::array();
@@ -3045,6 +3048,7 @@ static void readGnssTumFromSessionFile(const std::string& path, GNSS& gnss, TUM&
             // first GNSS pose; honour an explicit flag if the session carries
             // one, otherwise assume the stored origin should be used as-is.
             gnss.setWGS84ReferenceFromFirstPose = jorigin.value("set_from_first_pose", false);
+            gnss.geoid = GNSS::find_geoid(jorigin.value("geoid", std::string()));
             spdlog::info(
                 "Loaded ENU origin from session: lat={}, lon={}, geoid_separation={}",
                 gnss.WGS84ReferenceLatitude,
@@ -6511,9 +6515,9 @@ void display()
                     ImGui::Separator();
                     for (const auto& geoid : geoids)
                     {
-                        if (ImGui::MenuItem(std::string("Set geoid to " + geoid).c_str(), nullptr, selected_geoid_model == geoid))
+                        if (ImGui::MenuItem(std::string("Set geoid to " + geoid).c_str(), nullptr, tls_registration.gnss.geoid == geoid))
                         {
-                            selected_geoid_model = geoid;
+                            tls_registration.gnss.geoid = geoid;
                         }
                     }
                     ImGui::Separator();
@@ -6527,7 +6531,7 @@ void display()
 
                             const auto [pointcloud, intensity, timestamps] = prepareVisibleData();
                             const auto lla_points = tls_registration.gnss.unproject_using_proj(pointcloud);
-                            exportLazInCrs(output_file_name, lla_points, intensity, timestamps, crtName, selected_geoid_model);
+                            exportLazInCrs(output_file_name, lla_points, intensity, timestamps, crtName, tls_registration.gnss.geoid);
                         }
                     }
 
@@ -6548,7 +6552,7 @@ void display()
                                 timestamps.push_back(gnss.timestamp);
                             }
 
-                            exportLazInCrs(output_file_name, lla_points, intensity, timestamps, crtName, selected_geoid_model);
+                            exportLazInCrs(output_file_name, lla_points, intensity, timestamps, crtName, tls_registration.gnss.geoid);
                         }
                     }
 

@@ -3811,11 +3811,15 @@ void display()
             if (ImGui::BeginMenu("Save all point clouds as single LAZ in", loaded_sessions && sessions.anyLoaded() && georeferenced))
             {
                 // Same CRSs and geoids as step 2's "Save metascan points in".
+                // The chosen geoid is part of the georeference, saved in the project.
                 static const std::vector<std::string> geoids = GNSS::get_available_geoids();
-                static std::string selected_geoid;
+                std::string& selected_geoid = project_control_points.georeference.geoid;
                 for (const auto& geoid : geoids)
-                    if (ImGui::MenuItem(("Set geoid to " + geoid).c_str(), nullptr, selected_geoid == geoid))
+                    if (ImGui::MenuItem(("Set geoid to " + geoid).c_str(), nullptr, selected_geoid == geoid) && selected_geoid != geoid)
+                    {
+                        pushUndo("Set geoid");
                         selected_geoid = geoid;
+                    }
                 ImGui::Separator();
                 for (const auto& crt : CRTs::SupportedCRTs)
                 {
@@ -3824,8 +3828,7 @@ void display()
                         const std::string output_file_name = mandeye::fd::SaveFileDialog(
                             "Save all point clouds as single LAZ", mandeye::fd::LAS_LAZ_filter, ".laz", "all_sessions_" + crt + ".laz");
                         if (!output_file_name.empty() &&
-                            !qgis_export::savePointCloudsInCrs(
-                                output_file_name, sessions, project_control_points.georeference, crt, selected_geoid))
+                            !qgis_export::savePointCloudsInCrs(output_file_name, sessions, project_control_points.georeference, crt))
                             pfd::message(
                                 "Export failed",
                                 "Could not write '" + output_file_name + "', see the log.",

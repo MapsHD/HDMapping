@@ -7,11 +7,7 @@
 namespace qgis_export
 {
     bool savePointCloudsInCrs(
-        const std::string& file_name,
-        const SessionStore& sessions,
-        const Georeference& georeference,
-        const std::string& crt,
-        const std::string& geoid)
+        const std::string& file_name, const SessionStore& sessions, const Georeference& georeference, const std::string& crt)
     {
         std::vector<Eigen::Vector3d> enu;
         std::vector<unsigned short> intensity;
@@ -44,7 +40,7 @@ namespace qgis_export
             spdlog::error("Can't convert the points to WGS84: no georeference, no visible points, or PROJ failed");
             return false;
         }
-        return exportLazInCrs(file_name, lla, intensity, timestamps, crt, geoid, &point_source_ids);
+        return exportLazInCrs(file_name, lla, intensity, timestamps, crt, georeference.geoid, &point_source_ids);
     }
 
     bool exportGeoJson(const std::filesystem::path& folder, const ProjectControlPoints& points, const SessionStore& sessions)

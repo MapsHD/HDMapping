@@ -8,7 +8,7 @@ We provide an end-to-end mobile mapping framework that does not require any inst
 - **HDMapping_Georeferencing** (GNSS-RTK, Control Points, Ground Control Points, TLS, ALS).
 - **HDMapping_TLS** (Multi View Terrestrial Laser Scanner Registration)
 - **Search_And_Rescue** [[SAR]](https://github.com/MapsHD/SearchAndRescue)
-- **Integration with QGIS [[movie]](https://www.youtube.com/watch?v=24kGuwcZY9s)
+- **Integration with QGIS** [[movie]](https://www.youtube.com/watch?v=24kGuwcZY9s)
 
 [![CI](https://github.com/MapsHD/HDMapping/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MapsHD/HDMapping/actions/workflows/ci.yml)
 

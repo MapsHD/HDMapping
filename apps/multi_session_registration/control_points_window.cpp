@@ -8,7 +8,16 @@
 #include "rlgl.h"
 
 #include <imgui.h>
+#ifdef _WIN32
+// windows.h (pulled in by portable-file-dialogs.h) declares CloseWindow/ShowCursor like raylib.h does.
+#define CloseWindow CloseWindow_win32
+#define ShowCursor ShowCursor_win32
+#endif
 #include <portable-file-dialogs.h>
+#ifdef _WIN32
+#undef CloseWindow
+#undef ShowCursor
+#endif
 #include <spdlog/spdlog.h>
 
 #include <cstdlib>

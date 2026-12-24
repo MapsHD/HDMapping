@@ -1081,7 +1081,7 @@ void rebuildAllData(bool preserve_position)
 
 //! Loads the files of a Mandeye data folder, or the prepared recording when source is set (input_file_names is then
 //! empty).
-std::string load_warning; //!< why the loaded recording shows nothing; shown until dismissed
+std::string load_warning; //!< why a recording failed to load or shows nothing; shown until dismissed
 
 //! @return Why the loaded recording shows nothing, or empty when it shows something.
 //! @note The viewer places points along the IMU trajectory, so it needs IMU samples spanning the points' time.
@@ -1138,10 +1138,12 @@ void loadFiles(std::vector<std::string> input_file_names, const std::shared_ptr<
 
     if (source)
         source->setKeepEvery(static_cast<size_t>(std::max(1, load_decimation)));
-    const bool loaded = source ? load_data(source, params, pointsPerFile, imu_data, file_spans)
-                               : load_data(input_file_names, params, pointsPerFile, imu_data, false, file_spans);
+    InputFileSpans spans;
+    const bool loaded = source ? load_data(source, params, pointsPerFile, imu_data, spans)
+                               : load_data(input_file_names, params, pointsPerFile, imu_data, false, spans);
     if (loaded)
     {
+        file_spans = std::move(spans);
         // clear possible previous data
 
         all_data.clear();
@@ -1323,6 +1325,13 @@ void loadFiles(std::vector<std::string> input_file_names, const std::shared_ptr<
         if (!load_warning.empty())
             spdlog::warn("{}", load_warning);
     }
+    else
+    {
+        const auto errors = params.run_report->errors();
+        load_warning = errors.empty() ? "Could not load recording." : errors.back();
+        if (!all_data.empty())
+            load_warning += "\nThe previous recording is still displayed.";
+    }
 }
 
 //! Appends the files of a Mandeye data folder (and its CAMERA_0 photos) to input_file_names.
@@ -1428,7 +1437,7 @@ void load_warning_window()
 {
     bool open = true;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::Begin("Nothing to show", &open, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::Begin(all_data.empty() ? "Nothing to show" : "Recording not loaded", &open, ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", load_warning.c_str());
     ImGui::End();
     if (!open)

@@ -39,7 +39,7 @@ static bool save_cache_data(LidarOdometryParams& params, const std::string& path
     return true;
 }
 
-//! Prints why compute_step_1 stopped and records it in the run report, whose errors the GUI shows. Returns false.
+//! Prints why Step 1 stopped and records it in the run report, whose errors the GUI shows. Returns false.
 static bool step_1_failed(const LidarOdometryParams& params, const std::string& reason)
 {
     std::cerr << reason << std::endl;
@@ -188,6 +188,7 @@ static bool load_from_source(
     std::vector<std::vector<Point3Di>>& pointsPerFile,
     Imu& imu_data,
     InputFileSpans& fileSpans)
+try
 {
     const fs::path working_directory = source->workingDirectory();
     imu_data.clear(); // the sources append; a second run in the same process must not keep the previous recording's samples
@@ -412,6 +413,9 @@ static bool load_from_source(
 
     std::cout << "TOTAL: " << totalPoints << "\n..loading finished.\n\n";
     return true;
+} catch (const std::ios_base::failure& e)
+{
+    return step_1_failed(params, e.what());
 }
 
 bool load_data(

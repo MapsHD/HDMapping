@@ -295,7 +295,7 @@ std::string LazCsvSource::chunkName(size_t i) const
 std::vector<Point3Di> LazCsvSource::loadPoints(size_t i, const PointFilter& filter) const
 {
     auto data = load_point_cloud(
-        laz_files_[i].c_str(), filter.omit_timestamp_zero, filter.xy_inner, filter.xy_outer, calibration_, nullptr, keepEvery());
+        laz_files_[i], filter.omit_timestamp_zero, filter.xy_inner, filter.xy_outer, calibration_, nullptr, keepEvery(), true);
     std::sort(
         data.begin(),
         data.end(),

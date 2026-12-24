@@ -25,7 +25,14 @@ bool RawCloudLoader::ensure(std::vector<std::vector<Point3Di>>& ppf, size_t i)
     };
     if (const std::string why = stamp_change(*this, i); !why.empty())
         return refuse("changed or vanished since it was first read", why);
-    ppf[i] = source->loadPoints(i, filter);
+    try
+    {
+        ppf[i] = source->loadPoints(i, filter);
+    } catch (const std::ios_base::failure& e)
+    {
+        error = e.what();
+        return false;
+    }
     if (has_extrinsic)
     {
         for (auto& p : ppf[i])

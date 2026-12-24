@@ -401,8 +401,8 @@ bool pointPickingActive()
 }
 
 //! Rotates `gizmo` about its origin by 1 degree (0.1 with Alt) per key press or repeat around a world axis: up/down
-//! arrow X, right/left arrow Y, page up/down Z. Orthographic view has Z only, like the mouse gizmo. True while a rotation is in
-//! progress, i.e. until the key is released.
+//! arrow X, right/left arrow Y, page up/down Z. Orthographic view has only the axis it looks along (Z from the top, X or Y
+//! from the side), like the mouse gizmo. True while a rotation is in progress, i.e. until the key is released.
 bool rotateGizmoWithKeys(Eigen::Map<Eigen::Matrix4f>& gizmo)
 {
     const ImGuiIO& io = ImGui::GetIO();
@@ -423,11 +423,12 @@ bool rotateGizmoWithKeys(Eigen::Map<Eigen::Matrix4f>& gizmo)
     // Shift/Ctrl + arrows move the camera; a mouse drag owns the gizmo until it ends.
     const bool can_rotate = !io.KeyCtrl && !io.KeyShift && !ImGuizmo::IsUsing();
     const double step_deg = io.KeyAlt ? 0.1 : 1.0;
+    const int ortho_view_axis = camera.orthoViewAxis();
     bool key_down = false;
     bool rotated = false;
     for (const auto& [key, axis] : keys)
     {
-        if (is_ortho && axis.z() == 0.0)
+        if (is_ortho && axis[ortho_view_axis] == 0.0)
             continue;
         key_down |= ImGui::IsKeyDown(key);
         if (can_rotate && ImGui::IsKeyPressed(key, true))
@@ -2864,7 +2865,8 @@ void settings_gui()
                         if (ImGui::IsItemHovered())
                             ImGui::SetTooltip(
                                 "Move this session with the gizmo. Keys rotate it by 1 deg, with Alt 0.1 deg (click the 3D view first):\n"
-                                "up/down arrow: X, right/left arrow: Y, page up/down: Z (only Z in orthographic view)");
+                                "up/down arrow: X, right/left arrow: Y, page up/down: Z\n"
+                                "(orthographic view: only the axis it looks along, like the mouse gizmo)");
 
                         ImGui::TableSetColumnIndex(4);
                         ImGui::BeginDisabled(

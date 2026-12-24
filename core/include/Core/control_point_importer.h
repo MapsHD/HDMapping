@@ -10,19 +10,20 @@
 #include <string>
 #include <vector>
 
-//! A named WGS84 point read from a GCP/CP file. Its height is not used: points are imported with unknown height.
+//! A named WGS84 point read from a GCP/CP file, e.g. surveyed with RTK.
 struct ImportedControlPoint
 {
     std::string name;
     double latitude_deg = 0.0;
     double longitude_deg = 0.0;
+    double ellipsoid_height_m = 0.0; //!< Height above the WGS84 ellipsoid
 };
 
-//! Points of a GCP/CP file and their horizontal positions in the topocentric (ENU) frame of a GNSS.
+//! Points of a GCP/CP file and their positions in the topocentric (ENU) frame of a GNSS.
 struct ProjectedControlPoints
 {
     std::vector<ImportedControlPoint> points;
-    std::vector<Eigen::Vector2d> positions_xy; //!< East and north [m] of each point, minus the offset
+    std::vector<Eigen::Vector3d> positions; //!< East, north and up [m] of each point, minus the offset
 };
 
 //! Reads GCPs/CPs from one file format. A format derives from it, implements read() and is added to
@@ -43,7 +44,7 @@ public:
     //! `gnss` has none yet, the first point becomes it and a later GNSS load keeps it. Returns std::nullopt, after
     //! logging why, if the file can't be read, holds no point or PROJ fails.
     std::optional<ProjectedControlPoints> load(
-        const std::filesystem::path& path, GNSS& gnss, const Eigen::Vector2d& offset_xy = Eigen::Vector2d::Zero()) const;
+        const std::filesystem::path& path, GNSS& gnss, const Eigen::Vector3d& offset = Eigen::Vector3d::Zero()) const;
 };
 
 //! Every supported GCP/CP file format.
@@ -57,4 +58,4 @@ std::vector<std::string> controlPointFileFilter();
 
 //! findControlPointImporter() and ControlPointImporter::load(); logs and returns std::nullopt for an unsupported file.
 std::optional<ProjectedControlPoints> loadProjectedControlPoints(
-    const std::filesystem::path& path, GNSS& gnss, const Eigen::Vector2d& offset_xy = Eigen::Vector2d::Zero());
+    const std::filesystem::path& path, GNSS& gnss, const Eigen::Vector3d& offset = Eigen::Vector3d::Zero());

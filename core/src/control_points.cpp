@@ -20,10 +20,10 @@ int ControlPoints::count_linked(const PointClouds& point_clouds_container) const
         }));
 }
 
-int ControlPoints::add_unlinked(const std::vector<std::string>& names, const std::vector<Eigen::Vector2d>& positions_xy, double sigma_xy)
+int ControlPoints::add_unlinked(const std::vector<std::string>& names, const std::vector<Eigen::Vector3d>& positions, double sigma)
 {
     int added = 0;
-    for (size_t k = 0; k < positions_xy.size() && k < names.size(); k++)
+    for (size_t k = 0; k < positions.size() && k < names.size(); k++)
     {
         ControlPoint cp{};
         std::strncpy(cp.name, names[k].c_str(), sizeof(cp.name) - 1);
@@ -40,12 +40,12 @@ int ControlPoints::add_unlinked(const std::vector<std::string>& names, const std
             continue;
         }
 
-        cp.x_target_global = positions_xy[k].x();
-        cp.y_target_global = positions_xy[k].y();
-        cp.z_target_global = 0.0;
-        cp.sigma_x = sigma_xy;
-        cp.sigma_y = sigma_xy;
-        cp.sigma_z = unknown_height_sigma_z;
+        cp.x_target_global = positions[k].x();
+        cp.y_target_global = positions[k].y();
+        cp.z_target_global = positions[k].z();
+        cp.sigma_x = sigma;
+        cp.sigma_y = sigma;
+        cp.sigma_z = sigma;
         cp.index_to_pose = -1;
         cps.push_back(cp);
         added++;

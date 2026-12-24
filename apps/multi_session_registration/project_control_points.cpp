@@ -96,8 +96,8 @@ std::optional<int> ProjectControlPoints::importKml(
             spdlog::info("Point '{}' already exists, skipped", name);
             continue;
         }
-        const Eigen::Vector3d position(projected->positions_xy[k].x(), projected->positions_xy[k].y(), 0.0);
-        const Eigen::Vector3d sigma(sigma_xy, sigma_xy, unknown_height_sigma_z);
+        const Eigen::Vector3d& position = projected->positions[k];
+        const Eigen::Vector3d sigma = Eigen::Vector3d::Constant(sigma_xy);
         if (as_gcp)
         {
             ProjectGcp gcp;
@@ -118,7 +118,7 @@ std::optional<int> ProjectControlPoints::importKml(
         added++;
     }
     spdlog::info(
-        "Imported {} of {} point(s) from '{}' as unlinked {}. Link each and set its Z",
+        "Imported {} of {} point(s) from '{}' as unlinked {}. Link each",
         added,
         projected->points.size(),
         path.string(),

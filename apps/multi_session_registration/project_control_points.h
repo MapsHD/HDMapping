@@ -79,9 +79,6 @@ struct LinkResidual
 class ProjectControlPoints
 {
 public:
-    //! sigma_z [m] of a point whose height is unknown (imported from KMZ/KML), so it doesn't constrain the vertical.
-    static constexpr double unknown_height_sigma_z = 100.0;
-
     Georeference georeference;
     std::vector<ProjectGcp> gcps;
     std::vector<ProjectCp> cps;
@@ -91,7 +88,7 @@ public:
         return gcps.empty() && cps.empty();
     }
 
-    //! Adds the point placemarks of a KMZ/KML file as unlinked GCPs (`as_gcp`) or CPs with unknown height. Sets the
+    //! Adds the points of a GCP/CP file as unlinked GCPs (`as_gcp`) or CPs, with sigma `sigma_xy` on every axis. Sets the
     //! georeference from the first placemark if unset. Names already in that list are skipped. Returns the number added, or
     //! none if the file can't be read or projected.
     std::optional<int> importKml(const std::filesystem::path& path, bool as_gcp, double sigma_xy, double lidar_height_above_ground);

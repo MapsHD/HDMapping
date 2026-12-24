@@ -9,11 +9,10 @@
 #include <algorithm>
 #include <cstring>
 
-int GroundControlPoints::add_unlinked(
-    const std::vector<std::string>& names, const std::vector<Eigen::Vector2d>& positions_xy, double sigma_xy)
+int GroundControlPoints::add_unlinked(const std::vector<std::string>& names, const std::vector<Eigen::Vector3d>& positions, double sigma)
 {
     int added = 0;
-    for (size_t k = 0; k < positions_xy.size() && k < names.size(); k++)
+    for (size_t k = 0; k < positions.size() && k < names.size(); k++)
     {
         GroundControlPoint gcp{};
         std::strncpy(gcp.name, names[k].c_str(), sizeof(gcp.name) - 1);
@@ -30,12 +29,12 @@ int GroundControlPoints::add_unlinked(
             continue;
         }
 
-        gcp.x = positions_xy[k].x();
-        gcp.y = positions_xy[k].y();
-        gcp.z = 0.0;
-        gcp.sigma_x = sigma_xy;
-        gcp.sigma_y = sigma_xy;
-        gcp.sigma_z = unknown_height_sigma_z;
+        gcp.x = positions[k].x();
+        gcp.y = positions[k].y();
+        gcp.z = positions[k].z();
+        gcp.sigma_x = sigma;
+        gcp.sigma_y = sigma;
+        gcp.sigma_z = sigma;
         gcp.lidar_height_above_ground = default_lidar_height_above_ground;
         gcp.index_to_node_inner = -1;
         gcp.index_to_node_outer = -1;

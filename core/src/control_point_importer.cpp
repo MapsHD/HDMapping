@@ -7,7 +7,7 @@
 #include <cctype>
 
 std::optional<ProjectedControlPoints> ControlPointImporter::load(
-    const std::filesystem::path& path, GNSS& gnss, const Eigen::Vector2d& offset_xy) const
+    const std::filesystem::path& path, GNSS& gnss, const Eigen::Vector3d& offset) const
 {
     auto points = read(path);
     if (!points)
@@ -17,6 +17,14 @@ std::optional<ProjectedControlPoints> ControlPointImporter::load(
         spdlog::warn("No points in '{}'", path.string());
         return std::nullopt;
     }
+    if (std::all_of(
+            points->begin(),
+            points->end(),
+            [](const ImportedControlPoint& p)
+            {
+                return p.ellipsoid_height_m == 0.0;
+            }))
+        spdlog::warn("Every height in '{}' is 0: the file may have no heights (e.g. Google Earth). Set Z by hand", path.string());
 
     if (gnss.WGS84ReferenceLatitude == 0.0 && gnss.WGS84ReferenceLongitude == 0.0)
     {
@@ -32,7 +40,7 @@ std::optional<ProjectedControlPoints> ControlPointImporter::load(
 
     std::vector<Eigen::Vector3d> lla;
     for (const auto& p : *points)
-        lla.emplace_back(p.latitude_deg, p.longitude_deg, gnss.topocentric_reference_height());
+        lla.emplace_back(p.latitude_deg, p.longitude_deg, p.ellipsoid_height_m);
     const auto enu = gnss.project_lla_using_proj(lla);
     if (enu.size() != lla.size())
     {
@@ -43,7 +51,7 @@ std::optional<ProjectedControlPoints> ControlPointImporter::load(
     ProjectedControlPoints result;
     result.points = std::move(*points);
     for (const auto& e : enu)
-        result.positions_xy.push_back(e.head<2>() - offset_xy);
+        result.positions.push_back(e - offset);
     return result;
 }
 
@@ -100,7 +108,7 @@ std::vector<std::string> controlPointFileFilter()
 }
 
 std::optional<ProjectedControlPoints> loadProjectedControlPoints(
-    const std::filesystem::path& path, GNSS& gnss, const Eigen::Vector2d& offset_xy)
+    const std::filesystem::path& path, GNSS& gnss, const Eigen::Vector3d& offset)
 {
     const ControlPointImporter* importer = findControlPointImporter(path);
     if (!importer)
@@ -108,5 +116,5 @@ std::optional<ProjectedControlPoints> loadProjectedControlPoints(
         spdlog::error("No GCP/CP importer for '{}'", path.string());
         return std::nullopt;
     }
-    return importer->load(path, gnss, offset_xy);
+    return importer->load(path, gnss, offset);
 }

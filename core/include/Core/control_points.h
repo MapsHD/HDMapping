@@ -49,13 +49,9 @@ public:
     //! Number of CPs linked to a source point, see is_linked().
     int count_linked(const PointClouds& point_clouds_container) const;
 
-    //! sigma_z [m] of a CP whose target height is unknown, so it doesn't constrain the vertical.
-    static constexpr double unknown_height_sigma_z = 100.0;
-
-    //! Adds an unlinked CP for each named horizontal target position. The height is unknown: z_target_global is 0 with
-    //! a loose sigma_z until it is set from a source point. Names already present are skipped. Returns the number of
-    //! CPs added.
-    int add_unlinked(const std::vector<std::string>& names, const std::vector<Eigen::Vector2d>& positions_xy, double sigma_xy);
+    //! Adds an unlinked CP for each named target position, with sigma `sigma` on every axis. Names already present are
+    //! skipped. Returns the number of CPs added.
+    int add_unlinked(const std::vector<std::string>& names, const std::vector<Eigen::Vector3d>& positions, double sigma);
 
 #if WITH_GUI == 1
     void imgui(PointClouds& point_clouds_container, const Eigen::Vector3f& rotation_center);

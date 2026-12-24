@@ -71,9 +71,6 @@ namespace
         ImGui::SameLine();
         ImGui::InputDouble("U [m]##s", &sigma.z(), 0.0, 0.0, "%.3f");
         undoOnActivate(push_undo, "Edit point");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(
-                "%.0f m: height unknown (KMZ/KML import), the height is not constrained", ProjectControlPoints::unknown_height_sigma_z);
         ImGui::PopItemWidth();
         for (int i = 0; i < 3; i++)
             sigma[i] = std::max(sigma[i], 1e-4);
@@ -123,9 +120,9 @@ void ControlPointsWindow::gui(ProjectControlPoints& points, const SessionStore& 
 
     ImGui::Separator();
     ImGui::PushItemWidth(kNumberWidth);
-    ImGui::InputDouble("Import sigma XY [m]", &import_sigma_xy_, 0.0, 0.0, "%.3f");
+    ImGui::InputDouble("Import sigma [m]", &import_sigma_xy_, 0.0, 0.0, "%.3f");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Horizontal sigma of imported points, e.g. the accuracy of the imagery they were placed on");
+        ImGui::SetTooltip("Sigma of imported points on each axis, e.g. the accuracy of the RTK survey");
     import_sigma_xy_ = std::max(import_sigma_xy_, 1e-3);
     ImGui::SameLine();
     ImGui::InputDouble("Lidar height above ground [m]", &lidar_height_above_ground_, 0.0, 0.0, "%.3f");
@@ -140,7 +137,7 @@ void ControlPointsWindow::gui(ProjectControlPoints& points, const SessionStore& 
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Adds the file's point placemarks as unlinked GCPs and CPs, with unknown height.\n"
+            "Adds the file's point placemarks as unlinked GCPs and CPs. Altitudes are WGS84 ellipsoid heights.\n"
             "The first placemark sets the georeference if there is none.\n"
             "You can also drop a KMZ/KML file on the window.");
     ImGui::SameLine();

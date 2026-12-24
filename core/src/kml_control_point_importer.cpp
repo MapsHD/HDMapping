@@ -23,6 +23,6 @@ std::optional<std::vector<ImportedControlPoint>> KmlControlPointImporter::read(c
     }
     std::vector<ImportedControlPoint> points;
     for (const auto& p : *placemarks)
-        points.push_back(ImportedControlPoint{ p.name, p.latitude_deg, p.longitude_deg });
+        points.push_back(ImportedControlPoint{ p.name, p.latitude_deg, p.longitude_deg, p.altitude_m });
     return points;
 }

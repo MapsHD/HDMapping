@@ -14,7 +14,7 @@ namespace kml
         std::string name;
         double latitude_deg = 0.0;
         double longitude_deg = 0.0;
-        double altitude_m = 0.0; //!< As written in the file; meaningless for the default altitudeMode clampToGround.
+        double altitude_m = 0.0; //!< As written in the file: an RTK app writes the ellipsoid height, Google Earth 0.
     };
 
     //! Returns every Placemark with a Point geometry in the KML document text. Other geometries are skipped.

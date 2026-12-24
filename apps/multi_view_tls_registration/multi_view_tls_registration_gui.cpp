@@ -2846,9 +2846,8 @@ void lio_segments_gui()
 // -----------------------------------------------------------------------------
 // GCPs and CPs from a Google Earth KMZ/KML file. Points are WGS84 and are projected with the session's ENU origin. The
 // first source to set that origin keeps it: if GNSS wasn't loaded, the first placemark becomes the origin and a later
-// "GNSS > Load GNSS" keeps it. KML heights are ignored (Google Earth clamps them to the ground), so the points are
-// imported unlinked with unknown height: the user links each GCP to a trajectory node, or each CP to a picked point,
-// and sets Z from it.
+// "GNSS > Load GNSS" keeps it. KML altitudes are WGS84 ellipsoid heights (RTK). The points are imported unlinked: the
+// user links each GCP to a trajectory node, or each CP to a picked point.
 static double gcp_import_sigma_xy = 2.0;
 static double cp_import_sigma_xy = 2.0;
 
@@ -2856,20 +2855,20 @@ static double cp_import_sigma_xy = 2.0;
 struct KmlPositions
 {
     std::vector<std::string> names;
-    std::vector<Eigen::Vector2d> positions_xy;
+    std::vector<Eigen::Vector3d> positions;
 };
 
 static std::optional<KmlPositions> loadKmlPositions(const std::string& file_name)
 {
-    auto projected = loadProjectedControlPoints(
-        std::filesystem::path(file_name), tls_registration.gnss, session.point_clouds_container.offset.head<2>());
+    auto projected =
+        loadProjectedControlPoints(std::filesystem::path(file_name), tls_registration.gnss, session.point_clouds_container.offset);
     if (!projected)
         return std::nullopt;
 
     KmlPositions result;
     for (const auto& p : projected->points)
         result.names.push_back(p.name);
-    result.positions_xy = std::move(projected->positions_xy);
+    result.positions = std::move(projected->positions);
     return result;
 }
 
@@ -2878,9 +2877,9 @@ static void importGroundControlPointsFromKml(const std::string& file_name)
     const auto kml_positions = loadKmlPositions(file_name);
     if (!kml_positions)
         return;
-    const int added = session.ground_control_points.add_unlinked(kml_positions->names, kml_positions->positions_xy, gcp_import_sigma_xy);
+    const int added = session.ground_control_points.add_unlinked(kml_positions->names, kml_positions->positions, gcp_import_sigma_xy);
     spdlog::info(
-        "Imported {} of {} point(s) from '{}' as unlinked GCPs. Link each to a trajectory node and set its Z",
+        "Imported {} of {} point(s) from '{}' as unlinked GCPs. Link each to a trajectory node",
         added,
         kml_positions->names.size(),
         file_name);
@@ -2891,12 +2890,9 @@ static void importControlPointsFromKml(const std::string& file_name)
     const auto kml_positions = loadKmlPositions(file_name);
     if (!kml_positions)
         return;
-    const int added = session.control_points.add_unlinked(kml_positions->names, kml_positions->positions_xy, cp_import_sigma_xy);
+    const int added = session.control_points.add_unlinked(kml_positions->names, kml_positions->positions, cp_import_sigma_xy);
     spdlog::info(
-        "Imported {} of {} point(s) from '{}' as unlinked CPs. Link each to a picked point and set its Z",
-        added,
-        kml_positions->names.size(),
-        file_name);
+        "Imported {} of {} point(s) from '{}' as unlinked CPs. Link each to a picked point", added, kml_positions->names.size(), file_name);
 }
 
 static void writeGnssTumToSessionFile(const std::string& path, const GNSS& gnss, const TUM& tum)
@@ -5508,9 +5504,9 @@ void display()
 
                 ImGui::Separator();
                 ImGui::SetNextItemWidth(120.0f);
-                ImGui::InputDouble("Imported CP sigma XY [m]", &cp_import_sigma_xy, 0.0, 0.0, "%.2f");
+                ImGui::InputDouble("Imported CP sigma [m]", &cp_import_sigma_xy, 0.0, 0.0, "%.2f");
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Horizontal sigma of imported CPs. Google Earth imagery is typically good to a few meters");
+                    ImGui::SetTooltip("Sigma of imported CPs on each axis, e.g. the accuracy of the RTK survey");
                 if (ImGui::Button("Import CPs from KMZ/KML"))
                 {
                     const auto file_name = mandeye::fd::OpenFileDialogOneFile("Load KMZ/KML file", controlPointFileFilter());
@@ -5519,7 +5515,7 @@ void display()
                 }
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(
-                        "Point placemarks (e.g. from Google Earth) become unlinked CPs; KML heights are ignored.\n"
+                        "Point placemarks (e.g. surveyed with RTK) become unlinked CPs; altitudes are WGS84 ellipsoid heights.\n"
                         "Uses the session's WGS84 reference, or sets it from the first placemark if there is none.");
             }
             ImGui::End();
@@ -5537,9 +5533,9 @@ void display()
             {
                 ImGui::Separator();
                 ImGui::SetNextItemWidth(120.0f);
-                ImGui::InputDouble("Imported GCP sigma XY [m]", &gcp_import_sigma_xy, 0.0, 0.0, "%.2f");
+                ImGui::InputDouble("Imported GCP sigma [m]", &gcp_import_sigma_xy, 0.0, 0.0, "%.2f");
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Horizontal sigma of imported GCPs. Google Earth imagery is typically good to a few meters");
+                    ImGui::SetTooltip("Sigma of imported GCPs on each axis, e.g. the accuracy of the RTK survey");
                 if (ImGui::Button("Import GCPs from KMZ/KML"))
                 {
                     const auto file_name = mandeye::fd::OpenFileDialogOneFile("Load KMZ/KML file", controlPointFileFilter());
@@ -5548,7 +5544,7 @@ void display()
                 }
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(
-                        "Point placemarks (e.g. from Google Earth) become unlinked GCPs; KML heights are ignored.\n"
+                        "Point placemarks (e.g. surveyed with RTK) become unlinked GCPs; altitudes are WGS84 ellipsoid heights.\n"
                         "Uses the session's WGS84 reference, or sets it from the first placemark if there is none.");
             }
             ImGui::End();

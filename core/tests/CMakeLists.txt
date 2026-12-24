@@ -40,3 +40,8 @@ endif()
 
 include(CTest)
 add_test(NAME hdmapping_core_tests COMMAND hdmapping_core_tests)
+if(WIN32 AND PROJ_DB)
+    # The prebuilt PROJ finds proj.db only where deploy_mandeye.bat copies it; the CRS export tests need it.
+    cmake_path(GET PROJ_DB PARENT_PATH proj_data_dir)
+    set_tests_properties(hdmapping_core_tests PROPERTIES ENVIRONMENT "PROJ_DATA=${proj_data_dir}")
+endif()

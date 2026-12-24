@@ -3289,7 +3289,8 @@ int main(int argc, char* argv[])
         {
             // Load parameters from file using original TomlIO class
             TomlIO toml_io;
-            toml_io.LoadParametersFromTomlFile(argv[2], params);
+            if (!toml_io.LoadParametersFromTomlFile(argv[2], params))
+                return 1;
             std::cout << "Parameters loaded OK from: " << argv[2] << std::endl;
 
             std::string working_directory;

@@ -464,10 +464,8 @@ std::vector<Eigen::Vector3d> GNSS::unproject_using_proj(const std::vector<Eigen:
 
     for (const auto& p : pointcloud)
     {
-        PJ_COORD c;
-        c.xyz.x = p.x(); // East
-        c.xyz.y = p.y(); // North
-        c.xyz.z = p.z(); // Up
+        // proj_coord() also sets the time; left uninitialized, it can make proj_trans() fail.
+        PJ_COORD c = proj_coord(p.x(), p.y(), p.z(), 0); // East, North, Up
 
         PJ_COORD r = proj_trans(P, PJ_FWD, c);
 
@@ -622,11 +620,16 @@ std::vector<Eigen::Vector3d> GNSS::CRTConvert(
         return result;
     }
 
-    P_crs = proj_normalize_for_visualization(ctx, P_crs);
+    // Normalizing returns a new object: free the original.
+    PJ* P_normalized = proj_normalize_for_visualization(ctx, P_crs);
+    proj_destroy(P_crs);
+    P_crs = P_normalized;
     if (!P_crs)
     {
         std::cerr << "Failed to normalize CRS transformation for visualization\n";
-        proj_destroy(P_crs);
+        if (P_geoid)
+            proj_destroy(P_geoid);
+        proj_context_destroy(ctx);
         return {};
     }
 

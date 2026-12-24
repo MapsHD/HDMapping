@@ -6,6 +6,7 @@ set(CORE_BASE_SOURCES
     src/color_las_loader.cpp
     src/control_point_importer.cpp
     src/control_points.cpp
+    src/georeferenced_export.cpp
     src/gnss.cpp
     src/ground_control_points.cpp
     src/imu_preintegration.cpp

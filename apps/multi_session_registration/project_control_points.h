@@ -20,6 +20,8 @@ struct Georeference
 
     //! WGS84 (latitude [deg], longitude [deg], ellipsoid height [m]) of an ENU point; none if unset or PROJ fails.
     std::optional<Eigen::Vector3d> toWgs84(const Eigen::Vector3d& enu) const;
+    //! toWgs84() of many points at once; empty if unset or PROJ fails.
+    std::vector<Eigen::Vector3d> toWgs84(const std::vector<Eigen::Vector3d>& enu) const;
 };
 
 //! Trajectory node `node` of scan `scan` of session `session`.
@@ -98,6 +100,8 @@ public:
 
     //! Residuals of the links to loaded sessions, in the order of gcps then cps.
     std::vector<LinkResidual> residuals(const SessionStore& sessions) const;
+    //! RMS of the residual norms of the links of GCP (`is_gcp`) or CP `point`; -1 if it has no links to loaded sessions.
+    static double rmsResidual(const std::vector<LinkResidual>& residuals, bool is_gcp, size_t point);
 
     //! Writes every GCP and CP with ENU and WGS84 coordinates and the RMS residual of its links (CSV). False if the file
     //! can't be written.

@@ -576,26 +576,7 @@ std::vector<Eigen::Vector3d> GNSS::CRTConvert(
         return result;
     }
 
-    std::string target = "";
-
-    if (targetCRT == CRTs::PUWG92_ID)
-    {
-        target = "EPSG:2180";
-    }
-    else if (targetCRT == CRTs::WEBMERC_ID)
-    {
-        target = "EPSG:3857";
-    }
-    else if (targetCRT == CRTs::UTM_AUTO_ID)
-    {
-        double lat = llaPointcloud[0].x();
-        double lon = llaPointcloud[0].y();
-
-        int zone = int(std::floor((lon + 180.0) / 6.0)) + 1;
-        bool north = (lat >= 0.0);
-
-        target = "+proj=utm +zone=" + std::to_string(zone) + (north ? " +north " : " +south ") + "+datum=WGS84 +units=m +no_defs";
-    }
+    const std::string target = "EPSG:" + std::to_string(crtEpsgCode(targetCRT, llaPointcloud[0].x(), llaPointcloud[0].y()));
 
     std::cout << "target CRT " << target << std::endl;
 
@@ -687,6 +668,21 @@ std::vector<Eigen::Vector3d> GNSS::CRTConvert(
     proj_context_destroy(ctx);
 
     return result;
+}
+
+int GNSS::crtEpsgCode(const std::string& targetCRT, double lat_deg, double lon_deg)
+{
+    if (targetCRT == CRTs::PUWG92_ID)
+        return 2180;
+    if (targetCRT == CRTs::WEBMERC_ID)
+        return 3857;
+    if (targetCRT == CRTs::UTM_AUTO_ID)
+    {
+        // WGS 84 / UTM zone N: 326NN in the north, 327NN in the south.
+        const int zone = int(std::floor((lon_deg + 180.0) / 6.0)) + 1;
+        return (lat_deg >= 0.0 ? 32600 : 32700) + zone;
+    }
+    return 0;
 }
 
 double GNSS::getGeoidSeparation(double lat_deg, double lon_deg, const std::string& geoidFile)

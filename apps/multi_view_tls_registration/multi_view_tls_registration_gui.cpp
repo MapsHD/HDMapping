@@ -41,6 +41,7 @@
 #include <Core/e57_utils.h>
 #include <Core/export_laz.h>
 #include <Core/fmt_filesystem.hpp>
+#include <Core/georeferenced_export.h>
 #include <Core/gnss.h>
 #include <Core/icp.h>
 #include <Core/manual_pose_graph_loop_closure.h>
@@ -2883,6 +2884,61 @@ static void importGroundControlPointsFromKml(const std::string& file_name)
         added,
         kml_positions->names.size(),
         file_name);
+}
+
+//! Writes the session's GCPs, CPs (control_points.geojson) and trajectory (trajectories.geojson) in WGS84 to `folder`,
+//! for QGIS. Positions are the session frame plus its offset, unprojected with the session's ENU origin.
+static void exportForQgis(const std::filesystem::path& folder)
+{
+    const Eigen::Vector3d offset = session.point_clouds_container.offset;
+    std::vector<Eigen::Vector3d> enu;
+    std::vector<GeoJsonFeature> points;
+    for (const auto& g : session.ground_control_points.gpcs)
+    {
+        enu.push_back(Eigen::Vector3d(g.x, g.y, g.z) + offset);
+        points.push_back(
+            { {},
+              { { "type", "GCP" },
+                { "name", g.name },
+                { "sigma_x", g.sigma_x },
+                { "sigma_y", g.sigma_y },
+                { "sigma_z", g.sigma_z },
+                { "lidar_height_above_ground", g.lidar_height_above_ground },
+                { "linked", is_linked(g, session.point_clouds_container) } } });
+    }
+    for (const auto& c : session.control_points.cps)
+    {
+        enu.push_back(Eigen::Vector3d(c.x_target_global, c.y_target_global, c.z_target_global) + offset);
+        points.push_back(
+            { {},
+              { { "type", "CP" },
+                { "name", c.name },
+                { "sigma_x", c.sigma_x },
+                { "sigma_y", c.sigma_y },
+                { "sigma_z", c.sigma_z },
+                { "is_z_0", c.is_z_0 },
+                { "linked", is_linked(c, session.point_clouds_container) } } });
+    }
+    const auto lla = tls_registration.gnss.unproject_using_proj(enu);
+    for (size_t i = 0; i < points.size() && i < lla.size(); i++)
+        points[i].lla = { lla[i] };
+
+    std::vector<Eigen::Vector3d> nodes;
+    for (const auto& pc : session.point_clouds_container.point_clouds)
+        for (const auto& node : pc.local_trajectory)
+            nodes.push_back(offset + pc.m_pose * node.m_pose.translation());
+    GeoJsonFeature trajectory;
+    trajectory.lla = tls_registration.gnss.unproject_using_proj(thinPolyline(nodes, 0.5));
+    trajectory.properties = {
+        { "name", session.session_file_name.empty() ? "trajectory" : std::filesystem::path(session.session_file_name).stem().string() }
+    };
+
+    const bool written = lla.size() == enu.size() && writeGeoJson(folder / "control_points.geojson", points) &&
+        writeGeoJson(folder / "trajectories.geojson", { trajectory });
+    if (written)
+        spdlog::info("Wrote {} GCP/CP(s) and the trajectory for QGIS to '{}'", points.size(), folder.string());
+    else
+        pfd::message("Export for QGIS", "Can't write to '" + folder.string() + "', see the log.", pfd::choice::ok, pfd::icon::error);
 }
 
 static void importControlPointsFromKml(const std::string& file_name)
@@ -6471,13 +6527,7 @@ void display()
 
                             const auto [pointcloud, intensity, timestamps] = prepareVisibleData();
                             const auto lla_points = tls_registration.gnss.unproject_using_proj(pointcloud);
-                            auto crt_points = tls_registration.gnss.CRTConvert(lla_points, crtName, selected_geoid_model);
-                            Eigen::Vector3d offset = crt_points.front();
-                            for (auto& p : crt_points)
-                            {
-                                p = p - offset;
-                            }
-                            exportLaz(output_file_name, crt_points, intensity, timestamps, offset.x(), offset.y(), offset.z());
+                            exportLazInCrs(output_file_name, lla_points, intensity, timestamps, crtName, selected_geoid_model);
                         }
                     }
 
@@ -6498,15 +6548,23 @@ void display()
                                 timestamps.push_back(gnss.timestamp);
                             }
 
-                            auto crt_points = tls_registration.gnss.CRTConvert(lla_points, crtName, selected_geoid_model);
-                            Eigen::Vector3d offset = crt_points.front();
-                            for (auto& p : crt_points)
-                            {
-                                p = p - offset;
-                            }
-                            exportLaz(output_file_name, crt_points, intensity, timestamps, offset.x(), offset.y(), offset.z());
+                            exportLazInCrs(output_file_name, lla_points, intensity, timestamps, crtName, selected_geoid_model);
                         }
                     }
+
+                    ImGui::Separator();
+                    const bool has_reference =
+                        tls_registration.gnss.WGS84ReferenceLatitude != 0.0 || tls_registration.gnss.WGS84ReferenceLongitude != 0.0;
+                    if (ImGui::MenuItem("Export for QGIS (GeoJSON)...", nullptr, false, has_reference))
+                    {
+                        const std::string folder = mandeye::fd::SelectFolder("Export for QGIS");
+                        if (!folder.empty())
+                            exportForQgis(folder);
+                    }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip(
+                            "Writes control_points.geojson (GCPs, CPs) and trajectories.geojson in WGS84 to a folder:\n"
+                            "drop them on QGIS. Heights are WGS84 ellipsoid heights. Needs a WGS84 reference (GNSS or KMZ/KML)");
 
                     ImGui::EndMenu();
                 }

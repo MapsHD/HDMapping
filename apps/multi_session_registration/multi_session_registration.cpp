@@ -24,6 +24,7 @@
 
 #include <Core/control_point_importer.h>
 #include <Core/export_laz.h>
+#include <Core/gnss.h>
 #include <Core/icp.h>
 #include <Core/instrument_offset.h>
 #include <Core/ndt.h>
@@ -66,6 +67,7 @@
 #include "multi_session_factor_graph.h"
 #include "project_control_points.h"
 #include "project_file.h"
+#include "qgis_export.h"
 #include "raylib_utils.h"
 #include "session_store.h"
 #include "undo_stack.h"
@@ -3804,6 +3806,50 @@ void display()
                     "Merge the visible scans of all visible sessions, with their current poses, into one las/laz file.\n"
                     "point_source_ID = session position in the list. Points are written as loaded: with 'Downsample during load' on,\n"
                     "the file is downsampled too.");
+
+            const bool georeferenced = project_control_points.georeference.is_set;
+            if (ImGui::BeginMenu("Save all point clouds as single LAZ in", loaded_sessions && sessions.anyLoaded() && georeferenced))
+            {
+                // Same CRSs and geoids as step 2's "Save metascan points in".
+                static const std::vector<std::string> geoids = GNSS::get_available_geoids();
+                static std::string selected_geoid;
+                for (const auto& geoid : geoids)
+                    if (ImGui::MenuItem(("Set geoid to " + geoid).c_str(), nullptr, selected_geoid == geoid))
+                        selected_geoid = geoid;
+                ImGui::Separator();
+                for (const auto& crt : CRTs::SupportedCRTs)
+                {
+                    if (ImGui::MenuItem((crt + " (PROJ)").c_str()))
+                    {
+                        const std::string output_file_name = mandeye::fd::SaveFileDialog(
+                            "Save all point clouds as single LAZ", mandeye::fd::LAS_LAZ_filter, ".laz", "all_sessions_" + crt + ".laz");
+                        if (!output_file_name.empty() &&
+                            !qgis_export::savePointCloudsInCrs(
+                                output_file_name, sessions, project_control_points.georeference, crt, selected_geoid))
+                            pfd::message(
+                                "Export failed",
+                                "Could not write '" + output_file_name + "', see the log.",
+                                pfd::choice::ok,
+                                pfd::icon::error);
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip(
+                    "As 'Save all point clouds as single LAZ', in a projected CRS using the project's georeference (see Tools >\n"
+                    "Ground control points). The CRS is written to the file, so QGIS places it. Heights: ellipsoid, or the geoid set here");
+
+            if (ImGui::MenuItem("Export for QGIS (GeoJSON)...", nullptr, nullptr, georeferenced))
+            {
+                const std::string folder = mandeye::fd::SelectFolder("Export for QGIS");
+                if (!folder.empty() && !qgis_export::exportGeoJson(folder, project_control_points, sessions))
+                    pfd::message("Export for QGIS", "Could not write to '" + folder + "', see the log.", pfd::choice::ok, pfd::icon::error);
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip(
+                    "Writes control_points.geojson (GCPs, CPs, residuals) and trajectories.geojson (loaded sessions) in WGS84 to a\n"
+                    "folder: drop them on QGIS. Heights are WGS84 ellipsoid heights. Needs the project's georeference");
 
             ImGui::Separator();
             if (ImGui::BeginMenu("Save all marked trajectories", sessions.anyLoaded()))

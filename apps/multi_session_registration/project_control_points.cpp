@@ -51,12 +51,20 @@ namespace
 
 std::optional<Eigen::Vector3d> Georeference::toWgs84(const Eigen::Vector3d& enu) const
 {
-    if (!is_set)
-        return std::nullopt;
-    const auto lla = gnssOf(*this).unproject_using_proj({ enu });
+    const auto lla = toWgs84(std::vector<Eigen::Vector3d>{ enu });
     if (lla.size() != 1)
         return std::nullopt;
     return lla.front();
+}
+
+std::vector<Eigen::Vector3d> Georeference::toWgs84(const std::vector<Eigen::Vector3d>& enu) const
+{
+    if (!is_set || enu.empty())
+        return {};
+    auto lla = gnssOf(*this).unproject_using_proj(enu);
+    if (lla.size() != enu.size())
+        return {};
+    return lla;
 }
 
 std::optional<int> ProjectControlPoints::importKml(
@@ -188,6 +196,19 @@ std::vector<LinkResidual> ProjectControlPoints::residuals(const SessionStore& se
     return result;
 }
 
+double ProjectControlPoints::rmsResidual(const std::vector<LinkResidual>& residuals, bool is_gcp, size_t point)
+{
+    double sum = 0.0;
+    int count = 0;
+    for (const auto& r : residuals)
+        if (r.is_gcp == is_gcp && r.point == point)
+        {
+            sum += r.delta.squaredNorm();
+            count++;
+        }
+    return count > 0 ? std::sqrt(sum / count) : -1.0;
+}
+
 bool ProjectControlPoints::exportCsv(const std::filesystem::path& path, const SessionStore& sessions) const
 {
     std::ofstream out(path);
@@ -195,18 +216,9 @@ bool ProjectControlPoints::exportCsv(const std::filesystem::path& path, const Se
         return false;
 
     const auto all_residuals = residuals(sessions);
-    // RMS of the residual norms of the links of one point; -1 without links to loaded sessions.
     const auto rms = [&](bool is_gcp, size_t point)
     {
-        double sum = 0.0;
-        int count = 0;
-        for (const auto& r : all_residuals)
-            if (r.is_gcp == is_gcp && r.point == point)
-            {
-                sum += r.delta.squaredNorm();
-                count++;
-            }
-        return count > 0 ? std::sqrt(sum / count) : -1.0;
+        return rmsResidual(all_residuals, is_gcp, point);
     };
 
     out << std::fixed;

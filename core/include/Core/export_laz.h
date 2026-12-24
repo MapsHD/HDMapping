@@ -29,8 +29,9 @@ public:
     LazWriter(const LazWriter&) = delete;
     LazWriter& operator=(const LazWriter&) = delete;
 
-    //! with_rgb writes LAS point format 3 (format 1 + rgb) instead of format 1.
-    bool open(const std::string& filename, double offset_x, double offset_y, double offset_z, bool with_rgb = false)
+    //! with_rgb writes LAS point format 3 (format 1 + rgb) instead of format 1. A non-zero `epsg` writes that projected
+    //! CRS to the header (GeoTIFF keys), so GIS tools such as QGIS place the points without asking.
+    bool open(const std::string& filename, double offset_x, double offset_y, double offset_z, bool with_rgb = false, int epsg = 0)
     {
         constexpr double scale = 0.0001;
 
@@ -62,6 +63,21 @@ public:
         header->x_offset = offset_x;
         header->y_offset = offset_y;
         header->z_offset = offset_z;
+
+        if (epsg > 0)
+        {
+            // GTModelType = projected, GTRasterType = pixel is area, ProjectedCSType = epsg. LASzip adds the directory header.
+            const laszip_geokey_struct keys[] = {
+                { 1024, 0, 1, 1 },
+                { 1025, 0, 1, 1 },
+                { 3072, 0, 1, static_cast<laszip_U16>(epsg) },
+            };
+            if (laszip_set_geokeys(writer_, 3, keys))
+            {
+                fprintf(stderr, "DLL ERROR: setting geokeys (EPSG:%d)\n", epsg);
+                return false;
+            }
+        }
 
         laszip_BOOL compress = (strstr(filename.c_str(), ".laz") != 0);
         if (laszip_open_writer(writer_, filename.c_str(), compress))
@@ -175,12 +191,13 @@ inline bool exportLaz(
     double offset_y = 0.0,
     double offset_alt = 0.0,
     const std::vector<unsigned short>* point_source_ids = nullptr,
-    const std::vector<std::array<uint8_t, 3>>* colors = nullptr)
+    const std::vector<std::array<uint8_t, 3>>* colors = nullptr,
+    int epsg = 0)
 {
     const bool with_rgb = colors && colors->size() == pointcloud.size() && !colors->empty();
 
     LazWriter writer;
-    if (!writer.open(filename, offset_x, offset_y, offset_alt, with_rgb))
+    if (!writer.open(filename, offset_x, offset_y, offset_alt, with_rgb, epsg))
         return false;
 
     for (size_t i = 0; i < pointcloud.size(); i++)

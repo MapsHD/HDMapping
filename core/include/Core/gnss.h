@@ -93,6 +93,10 @@ public:
     std::vector<Eigen::Vector3d> CRTConvert(
         const std::vector<Eigen::Vector3d>& llaPointcloud, const std::string targetCRT, const std::string geoid);
 
+    //! EPSG code of `targetCRT` (one of CRTs::SupportedCRTs) at WGS84 `lat_deg`, `lon_deg` (UTM_AUTO picks the zone
+    //! there); 0 if unsupported.
+    static int crtEpsgCode(const std::string& targetCRT, double lat_deg, double lon_deg);
+
     void render(const PointClouds& point_clouds_container);
     bool save_to_laz(const std::string& output_file_names, double offset_x, double offset_y, double offset_alt);
 

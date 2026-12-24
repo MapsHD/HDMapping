@@ -11,6 +11,7 @@ add_executable(hdmapping_core_tests
     test_pair_wise_icp.cpp
     test_instrument_offset.cpp
     test_intermediate_points_cache.cpp
+    test_georeferenced_export.cpp
     test_gnss_topocentric.cpp
     test_kml_placemarks.cpp
     test_point_cloud_decimate.cpp
@@ -24,6 +25,7 @@ target_include_directories(hdmapping_core_tests PRIVATE
     ${REPOSITORY_DIRECTORY}/core/include
     ${EIGEN3_INCLUDE_DIR}
     ${LASZIP_INCLUDE_DIR}/LASzip/include
+    ${THIRDPARTY_DIRECTORY}/json/include
 )
 
 target_link_libraries(hdmapping_core_tests PRIVATE

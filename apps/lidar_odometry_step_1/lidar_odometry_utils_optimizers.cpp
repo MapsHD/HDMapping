@@ -2451,6 +2451,8 @@ static bool compute_step_2_impl(
     double acc_distance = 0.0;
     int64_t total_iterations = 0;
     double total_optimization_time_seconds = 0.0;
+    double total_map_update_time_seconds = 0.0;
+    int64_t total_map_updates = 0;
     LookupStats lookup_stats;
     std::vector<Point3Di> points_global;
     std::optional<Eigen::Affine3d> last_map_update_pose;
@@ -2748,10 +2750,24 @@ static bool compute_step_2_impl(
                 // if(reference_points.size() == 0){
                 HDMAP_ZONE_BEGIN(update_rgd_after, "update_rgd");
 
+                const auto revision_before_update = params.buckets_indoor_revision;
+                spdlog::stopwatch stopwatch_map_update;
                 process_worker_step_update_rgd_after(
                     acc_distance, params, points_global, worker_data[i], lookup_stats, intermediate_points, last_map_update_pose);
+                const double elapsed_seconds_map_update = stopwatch_map_update.elapsed().count();
 
                 HDMAP_ZONE_END(update_rgd_after);
+
+                // the revision stays the same when the update was skipped (small translation or large rotation)
+                const bool map_updated = params.buckets_indoor_revision != revision_before_update;
+                total_map_update_time_seconds += elapsed_seconds_map_update;
+                total_map_updates += map_updated ? 1 : 0;
+                spdlog::info(
+                    "map update - {} / {} in {:.3f} [ms]{}",
+                    i + 1,
+                    worker_data.size(),
+                    elapsed_seconds_map_update * 1000.0,
+                    map_updated ? "" : " (skipped)");
             }
 
             if (params.publish_processing_head && !worker_data[i].intermediate_trajectory.empty())
@@ -2783,6 +2799,7 @@ static bool compute_step_2_impl(
         spdlog::info("total_optimization_time: {:.2f}s", total_optimization_time_seconds);
         const double avg_iteration_ms = (total_iterations > 0) ? (total_optimization_time_seconds * 1000.0 / total_iterations) : 0.0;
         spdlog::info("avg_iteration_time: {:.3f}ms", avg_iteration_ms);
+        spdlog::info("total_map_update_time: {:.2f}s in {} updates", total_map_update_time_seconds, total_map_updates);
         spdlog::debug("lookup_stats: indoor={} outdoor_lookups={}", lookup_stats.indoor_lookups, lookup_stats.outdoor_lookups);
         spill.finish();
         return true;

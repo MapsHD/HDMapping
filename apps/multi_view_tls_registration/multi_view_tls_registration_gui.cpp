@@ -1715,9 +1715,9 @@ void pose_graph_slam_gui()
 
         if (PGSpwmtSelection >= 0 && PGSpwmtSelection <= 11)
             tls_registration.pose_graph_slam.pair_wise_matching_type = PoseGraphSLAM::PairWiseMatchingType::general;
-        if (PGSpwmtSelection == 12)
+        if (tls_registration.pose_graph_slam.is_optimize_pcl_ndt)
             tls_registration.pose_graph_slam.pair_wise_matching_type = PoseGraphSLAM::PairWiseMatchingType::pcl_ndt;
-        if (PGSpwmtSelection == 13)
+        if (tls_registration.pose_graph_slam.is_optimize_pcl_icp)
             tls_registration.pose_graph_slam.pair_wise_matching_type = PoseGraphSLAM::PairWiseMatchingType::pcl_icp;
 
         ImGui::Separator();

@@ -3,6 +3,8 @@
 #include "lidar_odometry_utils.h"
 #include "points_global_spill.h"
 #include "run_report.h"
+#include <atomic>
+#include <cstring>
 #include <spdlog/spdlog.h>
 #include <spdlog/stopwatch.h>
 #include <tbb/combinable.h>
@@ -815,7 +817,10 @@ void optimize_lidar_odometry(
     // Per-chunk per-pose accumulators: sums[chunk * num_poses + pose]
     HDMAP_ZONE_BEGIN(hessian_alloc, "hessian_alloc");
     std::vector<PointToPointSums>& sums = hessian_chunks.sums;
+    std::vector<PointToPointSums>& pose_sums = hessian_chunks.pose_sums;
+    std::vector<Eigen::Affine3d>& sums_trajectory = hessian_chunks.sums_trajectory;
     sums.resize(num_chunks * num_poses);
+    pose_sums.resize(num_poses);
     HDMAP_ZONE_END(hessian_alloc);
 
     // table_buckets_nv.resize(256 * 256 * 256, 0.0);
@@ -840,13 +845,27 @@ void optimize_lidar_odometry(
     // per-pose matrices. Fixed chunk boundaries guarantee identical accumulation
     // order for both ST and MT paths.
     const bool use_outdoor = !ablation_study_use_threshold_outer_rgd || !(convergence_result > convergence_delta_threshold_outer_rgd);
+
+    // A pose that is bitwise the same keeps its sums, unless a bucket changed: that can change the weights of any point.
+    const bool keep_sums =
+        !hessian_chunks.buckets_changed && hessian_chunks.sums_use_outdoor == use_outdoor && sums_trajectory.size() == num_poses;
+    std::vector<char> pose_changed(num_poses, 1);
+    if (keep_sums)
+        for (size_t p = 0; p < num_poses; ++p)
+            pose_changed[p] = std::memcmp(sums_trajectory[p].data(), intermediate_trajectory[p].data(), 16 * sizeof(double)) != 0;
+    const bool any_pose_changed = std::find(pose_changed.begin(), pose_changed.end(), 1) != pose_changed.end();
+    sums_trajectory = intermediate_trajectory;
+    hessian_chunks.sums_use_outdoor = use_outdoor;
+
     auto process_chunk = [&](size_t chunk)
     {
         const size_t begin = chunk * chunk_size;
         const size_t end = std::min(begin + chunk_size, num_points);
 
         PointToPointSums* chunk_sums = sums.data() + chunk * num_poses;
-        std::fill_n(chunk_sums, num_poses, PointToPointSums{});
+        for (size_t p = 0; p < num_poses; ++p)
+            if (pose_changed[p])
+                chunk_sums[p] = PointToPointSums{};
 
         for (size_t i = begin; i < end; ++i)
         {
@@ -857,8 +876,11 @@ void optimize_lidar_odometry(
             if (!add_indoor && !add_outdoor)
                 continue;
 
-            const Eigen::Vector3d& point = intermediate_points[i].point;
             const int pose = intermediate_points[i].index_pose;
+            if (!pose_changed[pose])
+                continue;
+
+            const Eigen::Vector3d& point = intermediate_points[i].point;
             const PointTerms point_terms(pose_terms[pose], point);
 
             const auto add = [&](const NDT::Bucket& bucket, double norm, const std::vector<double>& table_buckets_nv, int nv_bin)
@@ -881,19 +903,27 @@ void optimize_lidar_odometry(
         }
     };
 
-    if (multithread)
-        tbb::parallel_for(size_t(0), num_chunks, process_chunk);
-    else
-        for (size_t c = 0; c < num_chunks; ++c)
-            process_chunk(c);
+    if (any_pose_changed)
+    {
+        if (multithread)
+            tbb::parallel_for(size_t(0), num_chunks, process_chunk);
+        else
+            for (size_t c = 0; c < num_chunks; ++c)
+                process_chunk(c);
+    }
 
     // Reduce chunk accumulators in fixed order
     HDMAP_ZONE_BEGIN(hessian_sum, "hessian_sum");
     for (size_t p = 0; p < num_poses; ++p)
     {
-        PointToPointSums total;
-        for (size_t chunk = 0; chunk < num_chunks; ++chunk)
-            total.add(sums[chunk * num_poses + p]);
+        if (pose_changed[p])
+        {
+            PointToPointSums sum; // a local variable: adding directly to pose_sums is slower
+            for (size_t chunk = 0; chunk < num_chunks; ++chunk)
+                sum.add(sums[chunk * num_poses + p]);
+            pose_sums[p] = sum;
+        }
+        const PointToPointSums& total = pose_sums[p];
 
         // the solver reads only the lower triangle
         PoseChainSolver::Block& diagonal = solver.diagonal(p);
@@ -1704,6 +1734,7 @@ bool process_worker_step_lidar_odometry_core(
     CellExitTracker cell_exits(num_points, num_lookup_chunks, worker_data.intermediate_trajectory);
     const auto lookup_point_buckets = [&](bool again)
     {
+        hessian_chunks.buckets_changed = !again;
         cell_exits.add_motion(worker_data.intermediate_trajectory);
         bool any_lookup = false;
         for (size_t c = 0; c < num_lookup_chunks && !any_lookup; ++c)
@@ -1711,8 +1742,10 @@ bool process_worker_step_lidar_odometry_core(
         if (!any_lookup)
             return;
 
+        std::atomic<bool> buckets_changed{ !again };
         auto process_chunk = [&](size_t chunk)
         {
+            bool changed = false;
             auto& changes_indoor = nv_changes_indoor[chunk];
             auto& changes_outdoor = nv_changes_outdoor[chunk];
             auto& stats = chunk_lookup_stats[chunk];
@@ -1744,7 +1777,9 @@ bool process_worker_step_lidar_odometry_core(
                     const auto indoor_it = params.buckets_indoor.find(indoor_key);
                     ++stats.indoor_lookups;
                     pb.key_indoor = indoor_key;
+                    const NDT::Bucket* previous = pb.indoor;
                     pb.indoor = indoor_it != params.buckets_indoor.end() ? &indoor_it->second : nullptr;
+                    changed |= pb.indoor != previous;
                     const int bin = nv_bin_of(pb.indoor);
                     if (bin != pb.nv_bin_indoor)
                         changes_indoor.emplace_back(pb.nv_bin_indoor, bin);
@@ -1760,7 +1795,9 @@ bool process_worker_step_lidar_odometry_core(
                         const auto outdoor_it = params.buckets_outdoor.find(outdoor_key);
                         ++stats.outdoor_lookups;
                         pb.key_outdoor = outdoor_key;
+                        const NDT::Bucket* previous = pb.outdoor;
                         pb.outdoor = outdoor_it != params.buckets_outdoor.end() ? &outdoor_it->second : nullptr;
+                        changed |= pb.outdoor != previous;
                         const int bin = nv_bin_of(pb.outdoor);
                         if (bin != pb.nv_bin_outdoor)
                             changes_outdoor.emplace_back(pb.nv_bin_outdoor, bin);
@@ -1769,6 +1806,8 @@ bool process_worker_step_lidar_odometry_core(
                 }
                 cell_exits.set_limit(chunk, i, pose, std::sqrt(range_squared), wall_distance);
             }
+            if (changed)
+                buckets_changed = true;
         };
 
         if (params.useMultithread)
@@ -1780,6 +1819,7 @@ bool process_worker_step_lidar_odometry_core(
             for (size_t c = 0; c < num_lookup_chunks; ++c)
                 process_chunk(c);
         }
+        hessian_chunks.buckets_changed = buckets_changed;
 
         if (!params.ablation_study_use_anisotropic_weighting)
             return;

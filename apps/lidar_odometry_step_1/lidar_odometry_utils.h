@@ -536,6 +536,11 @@ fs::path get_next_result_path(const std::string& working_directory);
 struct LidarOdometryHessianChunks
 {
     std::vector<PointToPointSums> sums;
+    std::vector<PointToPointSums> pose_sums; //!< sums of all chunks, per pose
+    std::vector<Eigen::Affine3d> sums_trajectory; //!< the poses that the sums were computed at
+    bool sums_use_outdoor = false;
+    //! Set by the caller: a point's bucket is not the one of the previous call, so no sums can be kept.
+    bool buckets_changed = true;
     PoseChainSolver solver;
 };
 

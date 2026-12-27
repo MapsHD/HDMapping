@@ -28,8 +28,6 @@ public:
     float rotation[3];
     float width_length_height[3];
     std::vector<PointInsideIntersection> points;
-
-    void render();
 };
 
 class ObservationPicking
@@ -48,7 +46,6 @@ public:
     bool grid1x1m = false;
     bool grid01x01m = false;
     bool grid001x001m = false;
-    void render();
     void add_picked_to_current_observation(int index_picked, Eigen::Vector3d p);
     void accept_current_observation(const std::vector<Eigen::Affine3d>& m_poses);
     void import_observations(const std::string& filename);

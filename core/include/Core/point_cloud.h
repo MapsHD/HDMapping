@@ -10,10 +10,6 @@
 
 #include <Core/structures.h>
 
-#if WITH_GUI == 1
-#include <Core/observation_picking.h>
-#endif
-
 class PointCloud
 {
 public:
@@ -158,20 +154,6 @@ public:
     void compute_normal_vectors(double search_radious);
     void decimate(double bucket_x, double bucket_y, double bucket_z);
     void shift_to_center();
-#if WITH_GUI == 1
-    void render(
-        bool show_with_initial_pose,
-        const ObservationPicking& observation_picking,
-        int viewer_decmiate_point_cloud,
-        int viewer_reduce_rendered_trajectory,
-        bool xz_intersection,
-        bool yz_intersection,
-        bool xy_intersection,
-        double intersection_width,
-        bool visible_imu_diff,
-        float imu_diff_scale = 10.0f);
-    void render(Eigen::Affine3d pose, int viewer_decmiate_point_cloud, int viewer_reduce_rendered_trajectory, float _render_color[3]);
-#endif
 };
 
 // A user-declared destructor (even "= default") removes the implicit move operations, so every std::move and every

@@ -59,7 +59,7 @@ struct PosedScan
 void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajectory);
 //! Trajectory of one scan at its m_pose, as lines.
 void renderScanTrajectory(SessionID session_id, int index, int reduce_trajectory, const float color[3]);
-//! Replace GroundControlPoints::render() / ControlPoints::render(pcs, false), which use legacy GL.
+//! Replace GroundControlPoints::render() / ControlPoints::render(pcs, false), the former legacy GL methods.
 void renderGroundControlPoints(const GroundControlPoints& ground_control_points, const PointClouds& point_clouds_container);
 void renderControlPoints(const ControlPoints& control_points, const PointClouds& point_clouds_container);
 //! The project's GCPs (cross, lidar height, name) and CPs (cross, name), each with a line to every linked node or

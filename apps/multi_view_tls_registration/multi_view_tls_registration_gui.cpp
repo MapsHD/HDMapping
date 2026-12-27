@@ -13,9 +13,8 @@
 // emulation API (rlMatrixMode/rlBegin/rlVertex3f/... -- a software matrix
 // stack + immediate-mode layer that works under core profile) instead of
 // real gl*() calls. The handful of call sites that used to reach into
-// core's own legacy-GL .render()/::Render() methods (PointClouds::render(),
-// ManualPoseGraphLoopClosure::Render(), etc. -- compiled once into `core`,
-// shared with GLUT apps, so they can't be changed either) are replaced with
+// core's former legacy-GL .render()/::Render() methods (PointClouds::render(),
+// ManualPoseGraphLoopClosure::Render(), etc.) are replaced with
 // Core/raylib_render.hpp's ScanRenderer instead. See each local
 // function/global below for what it replaces.
 #include "external/glad.h"
@@ -257,7 +256,7 @@ void setNewRotationCenter(int x, int y);
 
 bool checkClHelp(int argc, char** argv);
 
-// GPU (rlgl-based) point cloud renderer -- replaces core's legacy-GL
+// GPU (rlgl-based) point cloud renderer -- replaces core's former legacy-GL
 // PointCloud::render()/PointClouds::render() (see Core/raylib_render.hpp).
 // Rebuilt on session load and whenever a scan's pose changes; syncPoses()
 // is called once per frame in display() as a safety net for pose-mutating
@@ -4238,12 +4237,11 @@ void settings_gui()
 // setNewRotationCenter, checkClHelp, updateOrthoView, end3DMatrixStack) now
 // live in rl_utils.cpp/rl_utils.h -- see rl_utils.h's top comment.
 
-// Was ObservationPicking::render() (core/src/observation_picking.cpp) --
-// legacy-GL, compiled once into `core`, shared with the remaining GLUT
-// apps, so it can't be changed. Reimplemented here via rl* renames (the
+// Was ObservationPicking::render() (legacy-GL, removed from `core`).
+// Reimplemented here via rl* renames (the
 // original is pure immediate-mode grid/point/line drawing, no matrix-stack
-// work of its own). The per-intersection wireframe boxes (Intersection::
-// render(), also in `core`) and the GLUT-bitmap-font index labels are not
+// work of its own). The per-intersection wireframe boxes (formerly
+// Intersection::render()) and the GLUT-bitmap-font index labels are not
 // ported (a niche sub-feature of an already-niche picking mode) -- picking
 // itself and the current/committed observation markers below are.
 void observationPickingRender(const ObservationPicking& observation_picking)
@@ -4333,9 +4331,8 @@ static std::vector<double> cloudState(const PointClouds& point_clouds_container)
     return state;
 }
 
-// Was ManualPoseGraphLoopClosure::Render() (core/src/manual_pose_graph_loop_closure.cpp) --
-// legacy-GL, compiled once into `core`, shared with the remaining GLUT
-// apps, so it can't be changed. Reimplemented here using scan_renderer
+// Was ManualPoseGraphLoopClosure::Render() (legacy-GL, removed from
+// `core`). Reimplemented here using scan_renderer
 // (marks for source/target highlighting, straight from each scan's already-
 // cached GPU buffer) plus DrawSphere/DrawCylinderEx/DrawLine3D for the
 // green pose-sequence trail and the per-edge lines/flagpole markers (these
@@ -4643,9 +4640,8 @@ void drawEllipsoid(const Eigen::Matrix3d& transform, const Eigen::Vector3d& cent
     rlEnd();
 }
 
-// Was GroundControlPoints::render() (core/src/ground_control_points.cpp) --
-// legacy-GL, compiled once into `core` and shared with the remaining GLUT
-// apps, so it can't be touched; reimplemented here with raylib's own
+// Was GroundControlPoints::render() (legacy-GL, removed from `core`);
+// reimplemented here with raylib's own
 // DrawLine3D (works against whatever rlgl projection/modelview is currently
 // active, same as renderLoopClosure()'s DrawSphere/DrawCylinderEx calls --
 // no BeginMode3D needed). Name/height text labels are handled separately by
@@ -4730,8 +4726,7 @@ void renderGroundControlPoints(const GroundControlPoints& ground_control_points,
     }
 }
 
-// Was GNSS::render() (core/src/gnss.cpp) -- legacy-GL, compiled once into
-// `core` and shared with the remaining GLUT apps, so it can't be touched;
+// Was GNSS::render() (legacy-GL, removed from `core`);
 // reimplemented here with rlgl's rl*() legacy-emulation API. GL_LINE_STRIP
 // has no rlBegin() equivalent (only RL_LINES/RL_TRIANGLES/RL_QUADS -- see
 // drawUncertaintyEllipse()'s comment for the same constraint elsewhere in
@@ -4889,9 +4884,8 @@ void renderTUM(const TUM& tum, const PointClouds& point_clouds_container)
     }
 }
 
-// Was ControlPoints::render() (core/src/control_points.cpp) -- legacy-GL,
-// compiled once into `core` and shared with the remaining GLUT apps, so it
-// can't be touched; reimplemented here. Two parts, like the original's
+// Was ControlPoints::render() (legacy-GL, removed from `core`);
+// reimplemented here. Two parts, like the original's
 // show_pc flag:
 //  - While editing (control_points.is_imgui), the bulk multi-scan
 //    scan_renderer.draw() call in display() is skipped entirely (see this
@@ -5138,7 +5132,7 @@ void renderLoopClosureLabels(PointClouds& point_clouds_container)
 }
 
 // Was GroundControlPoints::render()'s glRasterPos3f + glutBitmapString
-// calls (core/src/ground_control_points.cpp) -- same reasoning as
+// calls -- same reasoning as
 // renderLoopClosureLabels() (no matrix-anchored bitmap fonts under core
 // profile), projected to screen space and drawn with DrawText instead.
 // Must run after end3DMatrixStack(), like renderLoopClosureLabels().
@@ -5188,7 +5182,7 @@ void renderGroundControlPointsLabels(const GroundControlPoints& ground_control_p
 }
 
 // Was ControlPoints::render()'s glRasterPos3f + glutBitmapString calls
-// (core/src/control_points.cpp) -- same reasoning as
+// -- same reasoning as
 // renderGroundControlPointsLabels() (no matrix-anchored bitmap fonts under
 // core profile, and name/"CP_i" sit only 0.1m apart in world space -- too
 // close to separate on screen at normal zoom -- so they share one anchor
@@ -5649,8 +5643,8 @@ void display()
                 app_state.camera.euler.rotationCenter.x, app_state.camera.euler.rotationCenter.y, app_state.camera.euler.rotationCenter.z);
             const float distanceMax = static_cast<float>(std::max({ session_dims.length, session_dims.width, session_dims.height, 1.0 }));
 
-            // Was PointClouds::render() (legacy-GL, in `core`, shared with
-            // GLUT apps) -- replaced with scan_renderer, which is kept in
+            // Was PointClouds::render() (legacy-GL, removed from
+            // `core`) -- replaced with scan_renderer, which is kept in
             // sync via rebuildAll()/syncPoses() at session-load/pose-change
             // sites and each frame (see main()/loadSession() below).
             const auto drawClouds = [&](PointPart part)

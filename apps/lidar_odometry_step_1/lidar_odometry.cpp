@@ -665,6 +665,16 @@ bool compute_step_1(
             loader->done[i] = 0;
         }
     }
+    // no read may be left running, also after an early return
+    struct ReadAheadGuard
+    {
+        RawCloudLoader* loader;
+        ~ReadAheadGuard()
+        {
+            if (loader)
+                loader->drop_read_ahead();
+        }
+    } read_ahead_guard{ loader.get() };
     for (size_t fi = 0; fi < pointsPerFile.size(); fi++)
     {
         if (loader && !loader->ensure(ppf, fi))
@@ -1141,14 +1151,22 @@ static bool write_result_files(
     std::vector<Eigen::Affine3d> m_poses;
     std::vector<std::string> file_names;
     std::vector<std::vector<int>> index_poses;
-    for (int i = 0; i < worker_data_concatenated.size(); i++)
+
+    //! What became of one scan.
+    struct ScanResult
     {
-        std::cout << "------------------------" << std::endl;
+        bool success = true;
+        bool stop = false; //!< the export cannot go on
+        std::string unreadable_cache;
+        std::vector<int> index_poses;
+    };
+    std::mutex console_mutex;
+    const auto write_scan = [&](int i)
+    {
+        ScanResult result;
         fs::path path(outwd);
         std::string filename = ("scan_lio_" + std::to_string(i) + ".laz");
         path /= filename;
-        std::cout << "saving to: " << path << std::endl;
-        std::vector<int> index_poses_i;
 
         std::vector<Eigen::Vector3d> global_pointcloud;
         std::vector<unsigned short> intensity;
@@ -1162,11 +1180,9 @@ static bool write_result_files(
             if (!load_vector_data(worker_data[node].original_points_cache_file_name.string(), original_points) ||
                 (worker_data[node].original_points_count != 0 && original_points.size() != worker_data[node].original_points_count))
             {
-                if (params.run_report)
-                    params.run_report->fail("Cannot read export cache");
-                std::cout << "problem with load_vector_data file '" << worker_data[node].original_points_cache_file_name.string() << "'"
-                          << std::endl;
-                return false;
+                result.stop = true;
+                result.unreadable_cache = worker_data[node].original_points_cache_file_name.string();
+                return result;
             }
             for (auto& point : original_points)
                 point.index_pose += first_pose;
@@ -1177,7 +1193,7 @@ static bool write_result_files(
             original_points_to_save,
             worker_data_concatenated[i].intermediate_trajectory,
             params.threshould_output_filter,
-            &index_poses_i,
+            &result.index_poses,
             global_pointcloud,
             intensity,
             timestamps,
@@ -1193,31 +1209,27 @@ static bool write_result_files(
             {
                 return c[0] != 0 || c[1] != 0 || c[2] != 0;
             });
-        success =
-            exportLaz(path.string(), global_pointcloud, intensity, timestamps, 0.0, 0.0, 0.0, nullptr, has_colors ? &colors : nullptr) &&
-            success;
-
-        if (params.save_index_pose)
-        {
-            index_poses.push_back(index_poses_i);
-        }
-
-        m_poses.push_back(worker_data_concatenated[i].intermediate_trajectory[0]);
-        file_names.push_back(filename);
+        result.success =
+            exportLaz(path.string(), global_pointcloud, intensity, timestamps, 0.0, 0.0, 0.0, nullptr, has_colors ? &colors : nullptr);
 
         // save trajectory
         std::string trajectory_filename = ("trajectory_lio_" + std::to_string(i) + ".csv");
         fs::path pathtrj(outwd);
         pathtrj /= trajectory_filename;
-        std::cout << "saving to: " << pathtrj << std::endl;
+        {
+            std::scoped_lock lock(console_mutex);
+            std::cout << "saving to: " << path << " and " << pathtrj << std::endl;
+        }
 
         ///
         std::ofstream outfile;
         outfile.open(pathtrj);
         if (!outfile.good())
         {
+            std::scoped_lock lock(console_mutex);
             std::cout << "can not save file: " << pathtrj << std::endl;
-            return false;
+            result.stop = true;
+            return result;
         }
 
         outfile << "timestamp_nanoseconds pose00 pose01 pose02 pose03 pose10 pose11 pose12 pose13 pose20 pose21 pose22 pose23 "
@@ -1237,9 +1249,50 @@ static bool write_result_files(
                     << worker_data_concatenated[i].imu_om_fi_ka[j].z() << " " << std::endl;
         }
         outfile.close();
-        success = static_cast<bool>(outfile) && success;
-        //
+        result.success = static_cast<bool>(outfile) && result.success;
+        return result;
+    };
+
+    // a scan is in memory several times while it is written, so only a few are written at once
+    constexpr int max_scans_at_once = 4;
+    std::vector<ScanResult> results(worker_data_concatenated.size());
+    std::atomic<bool> stop{ false };
+    tbb::task_arena arena(max_scans_at_once);
+    arena.execute(
+        [&]
+        {
+            tbb::parallel_for(
+                size_t(0),
+                results.size(),
+                [&](size_t i)
+                {
+                    if (stop)
+                        return;
+                    results[i] = write_scan(static_cast<int>(i));
+                    if (results[i].stop)
+                        stop = true;
+                },
+                tbb::simple_partitioner());
+        });
+
+    for (size_t i = 0; i < results.size(); i++)
+    {
+        ScanResult& result = results[i];
+        if (!result.unreadable_cache.empty())
+        {
+            if (params.run_report)
+                params.run_report->fail("Cannot read export cache");
+            std::cout << "problem with load_vector_data file '" << result.unreadable_cache << "'" << std::endl;
+        }
+        if (result.stop)
+            return false;
+        success = result.success && success;
+        if (params.save_index_pose)
+            index_poses.push_back(std::move(result.index_poses));
+        m_poses.push_back(worker_data_concatenated[i].intermediate_trajectory[0]);
+        file_names.push_back("scan_lio_" + std::to_string(i) + ".laz");
     }
+
     fs::path path(outwd);
     path /= "session_ini_poses.mri";
     success = save_poses(path.string(), m_poses, file_names) && success;

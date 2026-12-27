@@ -137,6 +137,7 @@ If you downloaded the DMG from the official HDMapping GitHub repository and macO
 - [[Depth-Visual-Inertial Dataset for 3D Indoor Reconstruction - HD Mapping ground truths]](https://zenodo.org/records/23069933)
 - [[OmniWarsawDataset]](https://github.com/MapsHD/OmniWarsawDataset)
 - [[HDMAPPING-CAVE-DATASET-1]](https://zenodo.org/records/24254676)
+- [[FORENSICS-LIO-DATASET]](https://zenodo.org/records/25695095)
 
 # Sponsors
 

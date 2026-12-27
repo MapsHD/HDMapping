@@ -6,9 +6,6 @@ project(mandeye_mission_recorder_calibration)
 set(SOURCES
   mandeye_mission_recorder_calibration.cpp
   ../lidar_odometry_step_1/lidar_odometry_utils.cpp
-  ../lidar_odometry_step_1/lidar_odometry_utils_optimizers.cpp
-  ../lidar_odometry_step_1/pose_chain_solver.cpp
-  ../lidar_odometry_step_1/points_global_spill.cpp
     "../../core/src/utils.cpp"
 )
 
@@ -42,10 +39,9 @@ target_include_directories(
 
 target_link_libraries(
   mandeye_mission_recorder_calibration
-  PRIVATE step1_run_report vqf
+  PRIVATE vqf
   unordered_dense::unordered_dense
   spdlog::spdlog
-  UTL::include
   ${FREEGLUT_LIBRARY}
   ${OPENGL_gl_LIBRARY}
   OpenGL::GLU

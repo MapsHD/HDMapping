@@ -10,7 +10,6 @@ set(SOURCES
     downsample.cpp
     downsample_console.cpp
     downsample_core.cpp
-    ../lidar_odometry_step_1/lidar_odometry_utils.cpp
     "../../core/src/utils.cpp"
 )
 
@@ -37,14 +36,11 @@ target_include_directories(
   ${THIRDPARTY_DIRECTORY}/json/include
   ${THIRDPARTY_DIRECTORY}/portable-file-dialogs-master
   ${LASZIP_INCLUDE_DIR}/LASzip/include
-  ${THIRDPARTY_DIRECTORY}/observation_equations/codes
-  ${THIRDPARTY_DIRECTORY}/vqf/vqf/cpp)
+  ${THIRDPARTY_DIRECTORY}/observation_equations/codes)
 
 target_link_libraries(
   downsample
-  PRIVATE vqf
-  unordered_dense::unordered_dense
-  spdlog::spdlog
+  PRIVATE spdlog::spdlog
   ${FREEGLUT_LIBRARY}
   ${OPENGL_gl_LIBRARY}
   OpenGL::GLU

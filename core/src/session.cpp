@@ -201,7 +201,6 @@ bool Session::load(const std::string& file_name, bool is_decimate, double bucket
             }
         }
 
-#if WITH_GUI == 1
         for (const auto& gcp_json : data["ground_control_points"])
         {
             GroundControlPoint gcp;
@@ -241,7 +240,6 @@ bool Session::load(const std::string& file_name, bool is_decimate, double bucket
 
             std::cout << "adding cp[" << name << "]" << std::endl;
         };
-#endif
 
         std::cout << "-----------------------------" << std::endl;
 
@@ -459,7 +457,6 @@ bool Session::save(
         }
     }
     jj["laz_file_names"] = jlaz_file_names;
-#if WITH_GUI == 1
     nlohmann::json jgcps;
     for (const auto& gcp : ground_control_points.gpcs)
     {
@@ -476,9 +473,7 @@ bool Session::save(
         jgcps.push_back(jgcp);
     }
     jj["ground_control_points"] = jgcps;
-#endif
 
-#if WITH_GUI == 1
     nlohmann::json jcps;
     for (const auto& cp : control_points.cps)
     {
@@ -497,7 +492,6 @@ bool Session::save(
         jcps.push_back(jcp);
     }
     jj["control_points"] = jcps;
-#endif
 
     std::ofstream fs(file_name);
     if (!fs.good())

@@ -6,10 +6,6 @@
 #include <Core/point_cloud.h>
 #include <Core/transformations.h>
 
-#if WITH_GUI == 1
-#include <Core/observation_picking.h>
-#endif
-
 class PointClouds
 {
 public:
@@ -65,24 +61,6 @@ public:
         double bucket_y,
         double bucket_z);
     // std::vector<Eigen::Vector3d> load_points(const std::string& point_clouds_file_name);
-#if WITH_GUI == 1
-    void draw_grids(
-        bool xz_grid_10x10,
-        bool xz_grid_1x1,
-        bool xz_grid_01x01,
-        bool yz_grid_10x10,
-        bool yz_grid_1x1,
-        bool yz_grid_01x01,
-        bool xy_grid_10x10,
-        bool xy_grid_1x1,
-        bool xy_grid_01x01,
-        PointClouds::PointCloudDimensions dims);
-    void render(
-        const ObservationPicking& observation_picking,
-        int viewer_decimate_point_cloud,
-        int viewer_reduce_rendered_trajectory,
-        PointClouds::PointCloudDimensions dims = {});
-#endif
     // bool save_poses();
     bool save_poses(const std::string file_name, bool is_subsession);
     bool save_scans();

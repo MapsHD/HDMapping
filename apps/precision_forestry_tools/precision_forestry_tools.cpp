@@ -598,6 +598,38 @@ void project_gui()
     return;
 }
 
+//! Draws every `decimation`-th point of a visible point cloud, and its trajectory.
+static void render_point_cloud(const PointCloud& pc, int decimation)
+{
+    if (!pc.visible)
+        return;
+
+    glColor3f(pc.render_color[0], pc.render_color[1], pc.render_color[2]);
+    glPointSize(pc.point_size);
+    glBegin(GL_POINTS);
+    for (size_t i = 0; i < pc.points_local.size(); i += decimation)
+    {
+        const Eigen::Vector3d p = pc.m_pose * pc.points_local[i];
+        glVertex3d(p.x(), p.y(), p.z());
+    }
+    glEnd();
+    glPointSize(1);
+
+    if (pc.line_width > 0)
+    {
+        glColor3f(pc.traj_color[0], pc.traj_color[1], pc.traj_color[2]);
+        glLineWidth(pc.line_width);
+        glBegin(GL_LINE_STRIP);
+        for (const auto& node : pc.local_trajectory)
+        {
+            const Eigen::Vector3d p = pc.m_pose * node.m_pose.translation();
+            glVertex3f(p.x(), p.y(), p.z());
+        }
+        glEnd();
+        glLineWidth(1);
+    }
+}
+
 void display()
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -718,8 +750,7 @@ void display()
 
     for (int i = 0; i < session.point_clouds_container.point_clouds.size(); i++)
     {
-        session.point_clouds_container.point_clouds[i].render(
-            false, ObservationPicking(), viewer_decmiate_point_cloud, 1, false, false, false, 100000, false);
+        render_point_cloud(session.point_clouds_container.point_clouds[i], viewer_decmiate_point_cloud);
     }
 
     if (session.point_clouds_container.point_clouds.size() == 1)

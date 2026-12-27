@@ -6,10 +6,6 @@
 #include <WGS84toCartesian/WGS84toCartesian.hpp>
 #include <wgs84_do_puwg92/wgs84_do_puwg92.h>
 
-#if WITH_GUI == 1
-#include <GL/freeglut.h>
-#endif
-
 #include <cstdlib>
 #include <laszip/laszip_api.h>
 #include <proj.h>
@@ -735,61 +731,6 @@ double GNSS::getGeoidSeparation(double lat_deg, double lon_deg, const std::strin
 
     return -r.lpzt.z;
 }
-
-#if WITH_GUI == 1
-void GNSS::render(const PointClouds& point_clouds_container)
-{
-    glColor3f(1, 1, 1);
-    glBegin(GL_LINE_STRIP);
-    for (int i = 0; i < gnss_poses.size(); i++)
-    {
-        glVertex3f(
-            gnss_poses[i].enu_x - point_clouds_container.offset.x(),
-            gnss_poses[i].enu_y - point_clouds_container.offset.y(),
-            gnss_poses[i].enu_z - point_clouds_container.offset.z());
-    }
-    glEnd();
-
-    if (show_correspondences)
-    {
-        glColor3f(1, 0, 0);
-        glBegin(GL_LINES);
-        for (const auto& pc : point_clouds_container.point_clouds)
-        {
-            for (int i = 0; i < gnss_poses.size(); i++)
-            {
-                double time_stamp = gnss_poses[i].timestamp;
-
-                auto it = std::lower_bound(
-                    pc.local_trajectory.begin(),
-                    pc.local_trajectory.end(),
-                    time_stamp,
-                    [](const PointCloud::LocalTrajectoryNode& lhs, const double& time) -> bool
-                    {
-                        return lhs.timestamps.first < time;
-                    });
-
-                int index = it - pc.local_trajectory.begin();
-
-                if (index > 0 && index < pc.local_trajectory.size())
-                {
-                    if (fabs(time_stamp - pc.local_trajectory[index].timestamps.first) < 10e12)
-                    {
-                        auto m = pc.m_pose * pc.local_trajectory[index].m_pose;
-                        glVertex3f(m(0, 3), m(1, 3), m(2, 3));
-
-                        glVertex3f(
-                            gnss_poses[i].enu_x - point_clouds_container.offset.x(),
-                            gnss_poses[i].enu_y - point_clouds_container.offset.y(),
-                            gnss_poses[i].enu_z - point_clouds_container.offset.z());
-                    }
-                }
-            }
-        }
-        glEnd();
-    }
-}
-#endif
 
 bool GNSS::save_to_laz(const std::string& output_file_names, double offset_x, double offset_y, double offset_alt)
 {

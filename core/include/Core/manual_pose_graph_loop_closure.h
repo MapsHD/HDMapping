@@ -100,12 +100,6 @@ public:
         ControlPoints& cps,
         int num_edge_extended_before,
         int num_edge_extended_after);
-    void Render(
-        PointClouds& point_clouds_container,
-        int index_loop_closure_source,
-        int index_loop_closure_target,
-        int num_edge_extended_before,
-        int num_edge_extended_after);
 
 private:
     //! Runs the next "ICP all edges" step; finishes the run after the last one.

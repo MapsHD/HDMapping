@@ -103,7 +103,6 @@ public:
     //! there); 0 if unsupported.
     static int crtEpsgCode(const std::string& targetCRT, double lat_deg, double lon_deg);
 
-    void render(const PointClouds& point_clouds_container);
     bool save_to_laz(const std::string& output_file_names, double offset_x, double offset_y, double offset_alt);
 
     std::vector<GlobalPose> gnss_poses;

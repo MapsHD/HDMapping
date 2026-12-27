@@ -45,11 +45,7 @@ int GroundControlPoints::add_unlinked(const std::vector<std::string>& names, con
 }
 
 #if WITH_GUI == 1
-#include <GL/freeglut.h>
-
 #include <imgui.h>
-#include <imgui_impl_glut.h>
-#include <imgui_impl_opengl2.h>
 #include <imgui_internal.h>
 
 static constexpr float ImGuiNumberWidth = 120.0f;
@@ -393,118 +389,5 @@ void GroundControlPoints::imgui(PointClouds& point_clouds_container)
     }
 
     return;
-}
-
-void GroundControlPoints::render(const PointClouds& point_clouds_container)
-{
-    for (int i = 0; i < gpcs.size(); i++)
-    {
-        if (!is_linked(gpcs[i], point_clouds_container))
-            continue;
-        const auto& p = point_clouds_container.point_clouds[gpcs[i].index_to_node_inner]
-                            .local_trajectory[gpcs[i].index_to_node_outer]
-                            .m_pose.translation();
-        Eigen::Vector3d c = point_clouds_container.point_clouds[gpcs[i].index_to_node_inner].m_pose * p;
-        Eigen::Vector3d g(gpcs[i].x, gpcs[i].y, gpcs[i].z);
-
-        glColor3f(0.7f, 0.3f, 0.5f);
-        glBegin(GL_LINES);
-        glVertex3f(g.x() - 0.05, g.y(), g.z());
-        glVertex3f(g.x() + 0.05, g.y(), g.z());
-
-        glVertex3f(g.x(), g.y() - 0.05, g.z());
-        glVertex3f(g.x(), g.y() + 0.05, g.z());
-
-        glVertex3f(g.x() - 0.01, g.y(), g.z() + gpcs[i].lidar_height_above_ground);
-        glVertex3f(g.x() + 0.01, g.y(), g.z() + gpcs[i].lidar_height_above_ground);
-
-        glVertex3f(g.x(), g.y() - 0.01, g.z() + gpcs[i].lidar_height_above_ground);
-        glVertex3f(g.x(), g.y() + 0.01, g.z() + gpcs[i].lidar_height_above_ground);
-
-        glVertex3f(g.x(), g.y(), g.z());
-        glVertex3f(g.x(), g.y(), g.z() + gpcs[i].lidar_height_above_ground);
-        glEnd();
-
-        glColor3f(0.0f, 0.3f, 0.6f);
-        glBegin(GL_LINES);
-        glVertex3f(c.x(), c.y(), c.z());
-        glVertex3f(gpcs[i].x, gpcs[i].y, gpcs[i].z + gpcs[i].lidar_height_above_ground);
-        glEnd();
-
-        if (draw_uncertainty)
-        {
-            Eigen::Matrix3d covar;
-            covar(0, 0) = gpcs[i].sigma_x * gpcs[i].sigma_x;
-            covar(0, 1) = 0;
-            covar(0, 2) = 0;
-
-            covar(1, 0) = 0;
-            covar(1, 1) = gpcs[i].sigma_y * gpcs[i].sigma_y;
-            covar(1, 2) = 0;
-
-            covar(2, 0) = 0;
-            covar(2, 1) = 0;
-            covar(2, 2) = gpcs[i].sigma_z * gpcs[i].sigma_z;
-
-            Eigen::Vector3d gcp(gpcs[i].x, gpcs[i].y, gpcs[i].z + gpcs[i].lidar_height_above_ground);
-            draw_ellipse(covar, gcp, Eigen::Vector3f(0.5, 0.5, 0.5), 1.0f);
-        }
-
-        glColor3f(0.7f, 0.3f, 0.5f);
-        glRasterPos3f(gpcs[i].x, gpcs[i].y, gpcs[i].z + gpcs[i].lidar_height_above_ground);
-        glutBitmapString(GLUT_BITMAP_TIMES_ROMAN_10, (const unsigned char*)(("GCP_" + std::to_string(i) + ": LiDAR center").c_str()));
-
-        glRasterPos3f(gpcs[i].x, gpcs[i].y, gpcs[i].z);
-        glutBitmapString(
-            GLUT_BITMAP_TIMES_ROMAN_10, (const unsigned char*)(("GCP_" + std::to_string(i) + ": 'plane on the ground'").c_str()));
-
-        glColor3f(0, 0, 0);
-        glRasterPos3f(gpcs[i].x, gpcs[i].y, gpcs[i].z + gpcs[i].lidar_height_above_ground + 0.1);
-        glutBitmapString(GLUT_BITMAP_TIMES_ROMAN_24, (const unsigned char*)gpcs[i].name);
-
-        glRasterPos3f(c.x(), c.y(), c.z());
-        glutBitmapString(
-            GLUT_BITMAP_TIMES_ROMAN_10, (const unsigned char*)(("GCP_" + std::to_string(i) + ": assigned trajectory node").c_str()));
-    }
-
-    return;
-}
-
-void GroundControlPoints::draw_ellipse(const Eigen::Matrix3d& covar, const Eigen::Vector3d& mean, const Eigen::Vector3f& color, float nstd)
-{
-    Eigen::LLT<Eigen::Matrix<double, 3, 3>> cholSolver(covar);
-    Eigen::Matrix3d transform = cholSolver.matrixL();
-
-    const double pi = 3.141592;
-    const double di = 0.02;
-    const double dj = 0.04;
-    const double du = di * 2 * pi;
-    const double dv = dj * pi;
-    glColor3f(color.x(), color.y(), color.z());
-
-    for (double i = 0; i < 1.0; i += di) // horizonal
-    {
-        for (double j = 0; j < 1.0; j += dj) // vertical
-        {
-            double u = i * 2 * pi; // 0     to  2pi
-            double v = (j - 0.5) * pi; //-pi/2 to pi/2
-
-            const Eigen::Vector3d pp0(cos(v) * cos(u), cos(v) * sin(u), sin(v));
-            const Eigen::Vector3d pp1(cos(v) * cos(u + du), cos(v) * sin(u + du), sin(v));
-            const Eigen::Vector3d pp2(cos(v + dv) * cos(u + du), cos(v + dv) * sin(u + du), sin(v + dv));
-            const Eigen::Vector3d pp3(cos(v + dv) * cos(u), cos(v + dv) * sin(u), sin(v + dv));
-            Eigen::Vector3d tp0 = transform * (nstd * pp0) + mean;
-            Eigen::Vector3d tp1 = transform * (nstd * pp1) + mean;
-            Eigen::Vector3d tp2 = transform * (nstd * pp2) + mean;
-            Eigen::Vector3d tp3 = transform * (nstd * pp3) + mean;
-
-            glBegin(GL_LINE_LOOP);
-            glVertex3dv(tp0.data());
-            glVertex3dv(tp1.data());
-            glVertex3dv(tp2.data());
-            glVertex3dv(tp3.data());
-            glEnd();
-        }
-    }
 }
 #endif

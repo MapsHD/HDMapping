@@ -1,3 +1,4 @@
+#include "cell_exit_tracker.h"
 #include "hdmapping_profiler.hpp"
 #include "lidar_odometry_utils.h"
 #include "points_global_spill.h"
@@ -1700,8 +1701,16 @@ bool process_worker_step_lidar_odometry_core(
     std::vector<PointBuckets> point_buckets(num_points);
     std::vector<std::vector<std::pair<int, int>>> nv_changes_indoor(num_lookup_chunks), nv_changes_outdoor(num_lookup_chunks);
     std::vector<LookupStats> chunk_lookup_stats(num_lookup_chunks);
+    CellExitTracker cell_exits(num_points, num_lookup_chunks, worker_data.intermediate_trajectory);
     const auto lookup_point_buckets = [&](bool again)
     {
+        cell_exits.add_motion(worker_data.intermediate_trajectory);
+        bool any_lookup = false;
+        for (size_t c = 0; c < num_lookup_chunks && !any_lookup; ++c)
+            any_lookup = cell_exits.chunk_needs_lookup(c);
+        if (!any_lookup)
+            return;
+
         auto process_chunk = [&](size_t chunk)
         {
             auto& changes_indoor = nv_changes_indoor[chunk];
@@ -1709,6 +1718,9 @@ bool process_worker_step_lidar_odometry_core(
             auto& stats = chunk_lookup_stats[chunk];
             changes_indoor.clear();
             changes_outdoor.clear();
+            if (!cell_exits.chunk_needs_lookup(chunk))
+                return;
+            cell_exits.start_chunk(chunk);
 
             const size_t begin = chunk * lookup_chunk_size;
             const size_t end = std::min(begin + lookup_chunk_size, num_points);
@@ -1719,7 +1731,11 @@ bool process_worker_step_lidar_odometry_core(
                     continue;
 
                 const int pose = intermediate_points[i].index_pose;
+                if (!cell_exits.point_needs_lookup(chunk, i, pose))
+                    continue;
+
                 const Eigen::Vector3d point_global = worker_data.intermediate_trajectory[pose] * intermediate_points[i].point;
+                double wall_distance = CellExitTracker::wall_distance(point_global, bucket_size_indoor);
                 PointBuckets& pb = point_buckets[i];
 
                 const auto indoor_key = get_rgd_index_3d(point_global, bucket_size_indoor);
@@ -1737,6 +1753,7 @@ bool process_worker_step_lidar_odometry_core(
 
                 if (params.ablation_study_use_hierarchical_rgd && range_squared >= outdoor_range_squared)
                 {
+                    wall_distance = std::min(wall_distance, CellExitTracker::wall_distance(point_global, bucket_size_outdoor));
                     const auto outdoor_key = get_rgd_index_3d(point_global, bucket_size_outdoor);
                     if (!again || outdoor_key != pb.key_outdoor)
                     {
@@ -1750,6 +1767,7 @@ bool process_worker_step_lidar_odometry_core(
                         pb.nv_bin_outdoor = bin;
                     }
                 }
+                cell_exits.set_limit(chunk, i, pose, std::sqrt(range_squared), wall_distance);
             }
         };
 

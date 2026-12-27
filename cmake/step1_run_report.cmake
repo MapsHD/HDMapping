@@ -1,4 +1,4 @@
-# Shared by the odometry applications and viewers/calibration tools.
+# Shared by lidar_odometry_step_1 and mandeye_raw_data_viewer.
 add_library(step1_run_report STATIC
     ${REPOSITORY_DIRECTORY}/apps/lidar_odometry_step_1/run_report.cpp
     ${REPOSITORY_DIRECTORY}/apps/lidar_odometry_step_1/run_report.h

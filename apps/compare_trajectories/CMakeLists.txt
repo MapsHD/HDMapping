@@ -5,7 +5,6 @@ project(mandeye_compare_trajectories)
 add_executable(
   mandeye_compare_trajectories
   mandeye_compare_trajectories.cpp
-  ../lidar_odometry_step_1/lidar_odometry_utils.cpp
 )
 
 target_include_directories(

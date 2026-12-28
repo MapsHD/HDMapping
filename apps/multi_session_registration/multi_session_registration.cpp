@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -2507,83 +2508,121 @@ void generate_loop_closures(const SessionStore& sessions, std::vector<Edge>& edg
     }
 }
 
-void icp_all_edges(SessionStore& sessions, std::vector<Edge>& edges, float sr)
+//! Refines one edge with ICP between the scans at its ends (and their num_edge_extended_before/after neighbours).
+//! @return false when ICP failed; the edge is then left as it was.
+bool icp_edge(SessionStore& sessions, Edge& e, float sr, int number_of_iterations)
 {
-    std::cout << "icp_all_edges" << std::endl;
+    const auto& scans_to = sessions.at(e.session_id_to).point_clouds_container.point_clouds;
+    const auto& scans_from = sessions.at(e.session_id_from).point_clouds_container.point_clouds;
 
-    int number_of_iterations = 10;
+    PairWiseICP icp;
+    auto m_pose = affine_matrix_from_pose_tait_bryan(e.relative_pose_tb);
 
-    for (size_t index_active_edge = 0; index_active_edge < edges.size(); index_active_edge++)
+    // Points of scan `center` and its neighbours, in the local frame of scan `center`.
+    const auto collect = [](const std::vector<PointCloud>& scans, int center)
     {
-        if (!edges[index_active_edge].is_valid)
-            continue;
-        PairWiseICP icp;
-        auto m_pose = affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
-
-        std::vector<Eigen::Vector3d> source;
-        auto& e = edges[index_active_edge];
+        std::vector<Eigen::Vector3d> points;
+        const Eigen::Affine3d m_inv = scans[center].m_pose.inverse();
         for (int i = -num_edge_extended_before; i <= num_edge_extended_after; i++)
         {
-            int index_src = e.index_to + i;
-            if (index_src >= 0 &&
-                index_src < sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.size())
+            const int index = center + i;
+            if (index >= 0 && index < static_cast<int>(scans.size()))
             {
-                Eigen::Affine3d m_src =
-                    sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds.at(index_src).m_pose;
-                for (int k = 0; k <
-                     sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds[index_src].points_local.size();
-                     k++)
-                {
-                    Eigen::Vector3d p_g = m_src *
-                        sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds[index_src].points_local[k];
-                    source.push_back(p_g);
-                }
-                // point_clouds_container.point_clouds.at(index_src).render(m_src, 1);
+                const Eigen::Affine3d m = scans[index].m_pose;
+                for (const auto& p : scans[index].points_local)
+                    points.push_back(m_inv * (m * p));
             }
         }
-        std::vector<Eigen::Vector3d> target;
+        return points;
+    };
+    const std::vector<Eigen::Vector3d> source = collect(scans_to, e.index_to);
+    const std::vector<Eigen::Vector3d> target = collect(scans_from, e.index_from);
 
-        for (int i = -num_edge_extended_before; i <= num_edge_extended_after; i++)
+    if (!icp.compute(source, target, sr, number_of_iterations, m_pose))
+        return false;
+    e.relative_pose_tb = pose_tait_bryan_from_affine_matrix(m_pose);
+    return true;
+}
+
+//! "ICP all edges" in progress: it refines one edge per frame, so its popup keeps drawing the progress.
+struct IcpAllEdgesRun
+{
+    bool running = false;
+    size_t edge = 0; //!< next edge to refine
+    size_t failed = 0;
+    float search_radius = 0.0f;
+    std::chrono::steady_clock::time_point start;
+    int frames_drawn = 0; //!< frames the progress popup has been shown; each step blocks the window
+};
+IcpAllEdgesRun icp_all_edges_run;
+
+void start_icp_all_edges(float sr)
+{
+    icp_all_edges_run = IcpAllEdgesRun{};
+    icp_all_edges_run.running = true;
+    icp_all_edges_run.search_radius = sr;
+    icp_all_edges_run.start = std::chrono::steady_clock::now();
+}
+
+//! Progress popup of "ICP all edges" with its Cancel button; runs the next step. Modal, so the edges and sessions
+//! can't be edited during the run. Edges refined before a cancel keep their result.
+void icp_all_edges_popup()
+{
+    auto& run = icp_all_edges_run;
+    constexpr const char* popup_name = "ICP all edges";
+    if (!run.running)
+        return;
+
+    if (!ImGui::IsPopupOpen(popup_name))
+        ImGui::OpenPopup(popup_name);
+    if (ImGui::BeginPopupModal(popup_name, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        const auto format_duration = [](double seconds)
         {
-            int index_trg = e.index_from + i;
-            if (index_trg >= 0 &&
-                index_trg < sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.size())
-            {
-                Eigen::Affine3d m_trg =
-                    sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds.at(index_trg).m_pose;
-                for (int k = 0; k < sessions.at(edges[index_active_edge].session_id_from)
-                                        .point_clouds_container.point_clouds[index_trg]
-                                        .points_local.size();
-                     k++)
-                {
-                    Eigen::Vector3d p_g = m_trg *
-                        sessions.at(edges[index_active_edge].session_id_from)
-                            .point_clouds_container.point_clouds[index_trg]
-                            .points_local[k];
-                    target.push_back(p_g);
-                }
-                // point_clouds_container.point_clouds.at(index_src).render(m_src, 1);
-            }
-        }
-
-        Eigen::Affine3d m_src_inv =
-            sessions.at(edges[index_active_edge].session_id_to).point_clouds_container.point_clouds[e.index_to].m_pose.inverse();
-
-        for (auto& p : source)
+            const int s = static_cast<int>(seconds + 0.5);
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%d:%02d", s / 60, s % 60);
+            return std::string(buf);
+        };
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - run.start).count();
+        char overlay[64];
+        std::snprintf(overlay, sizeof(overlay), "edge %zu of %zu", std::min(run.edge + 1, edges.size()), edges.size());
+        ImGui::ProgressBar(edges.empty() ? 1.0f : static_cast<float>(run.edge) / edges.size(), ImVec2(350, 0), overlay);
+        if (run.edge > 0)
+            ImGui::Text(
+                "%s elapsed, about %s left",
+                format_duration(elapsed).c_str(),
+                format_duration(elapsed * (edges.size() - run.edge) / run.edge).c_str());
+        else
+            ImGui::Text("%s elapsed", format_duration(elapsed).c_str());
+        if (ImGui::Button("Cancel"))
         {
-            p = m_src_inv * p;
+            run.running = false;
+            std::cout << "ICP all edges: cancelled after " << run.edge << " of " << edges.size() << " edges" << std::endl;
         }
+        run.frames_drawn++;
+        if (!run.running)
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
 
-        Eigen::Affine3d m_trg_inv =
-            sessions.at(edges[index_active_edge].session_id_from).point_clouds_container.point_clouds[e.index_from].m_pose.inverse();
+    // A window shows its content from its second frame on.
+    if (!run.running || run.frames_drawn < 3)
+        return;
 
-        for (auto& p : target)
-        {
-            p = m_trg_inv * p;
-        }
-
-        if (icp.compute(source, target, sr, number_of_iterations, m_pose))
-            edges[index_active_edge].relative_pose_tb = pose_tait_bryan_from_affine_matrix(m_pose);
+    while (run.edge < edges.size() && !edges[run.edge].is_valid)
+        run.edge++;
+    if (run.edge < edges.size())
+    {
+        std::cout << "ICP all edges: edge " << run.edge + 1 << " of " << edges.size() << std::endl;
+        if (!icp_edge(sessions, edges[run.edge], run.search_radius, 10))
+            run.failed++;
+        run.edge++;
+    }
+    if (run.edge >= edges.size())
+    {
+        run.running = false;
+        std::cout << "ICP all edges: finished, " << run.failed << " of " << edges.size() << " edges failed" << std::endl;
     }
 }
 
@@ -2888,7 +2927,7 @@ void settings_gui()
             ImGui::Separator();
 
             const bool sessions_ready = loaded_sessions && sessions.allLoaded();
-            if (ImGui::BeginTable("Sessions", sessions_ready ? 6 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+            if (ImGui::BeginTable("Sessions", sessions_ready ? 7 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
             {
                 ImGui::TableSetupColumn("Session", ImGuiTableColumnFlags_WidthStretch);
                 if (sessions_ready)
@@ -2898,6 +2937,7 @@ void settings_gui()
                     ImGui::TableSetupColumn("Gizmo", ImGuiTableColumnFlags_WidthFixed);
                     ImGui::TableSetupColumn("Attach", ImGuiTableColumnFlags_WidthFixed);
                     ImGui::TableSetupColumn("Color", ImGuiTableColumnFlags_WidthFixed);
+                    ImGui::TableSetupColumn("Edges", ImGuiTableColumnFlags_WidthFixed);
                 }
                 ImGui::TableHeadersRow();
 
@@ -2985,6 +3025,31 @@ void settings_gui()
                         {
                             std::copy_n(session.render_color, 3, pc.traj_color);
                             std::copy_n(session.render_color, 3, pc.render_color);
+                        }
+
+                        ImGui::TableSetColumnIndex(6);
+                        // Edges of this session by the session at their other end (its own ID: both ends here).
+                        std::map<SessionID, int> edges_per_session;
+                        int edge_count = 0;
+                        for (const Edge& e : edges)
+                        {
+                            if (e.session_id_from != id && e.session_id_to != id)
+                                continue;
+                            edges_per_session[e.session_id_from == id ? e.session_id_to : e.session_id_from]++;
+                            edge_count++;
+                        }
+                        ImGui::Text("%d", edge_count);
+                        if (ImGui::IsItemHovered() && ImGui::BeginTooltip())
+                        {
+                            ImGui::TextUnformatted("Edges that start or end in this session");
+                            for (const auto& [other_id, count] : edges_per_session)
+                            {
+                                if (other_id == id)
+                                    ImGui::Text("within this session: %d", count);
+                                else
+                                    ImGui::Text("to session %d: %d", static_cast<int>(other_id), count);
+                            }
+                            ImGui::EndTooltip();
                         }
                     }
                     ImGui::PopID();
@@ -3123,11 +3188,13 @@ void settings_gui()
                         pushUndo("Generate loop closures");
                         generate_loop_closures(sessions, edges);
                     }
+                    ImGui::SameLine();
+                    ImGui::Text("(number of edges: %zu)", edges.size());
 
                     if (ImGui::Button("ICP all edges"))
                     {
                         pushUndo("ICP all edges");
-                        icp_all_edges(sessions, edges, search_radius);
+                        start_icp_all_edges(search_radius);
                     }
                     ImGui::SameLine();
                     ImGui::InputDouble("search_radius", &search_radius);
@@ -3639,93 +3706,97 @@ void display()
     if (point_size != point_size_before_keys)
         applyPointSizeToSessions();
 
-    if (IsFileDropped())
-        loadDroppedFiles();
-
-    if (raylib_widgets::isSettingsShortcutPressed())
-        is_settings_gui = !is_settings_gui;
-
-    // No synthetic key/modifier release after handling a shortcut here:
-    // rlImGui only forwards modifier edges, so a faked Ctrl release is never
-    // undone while Ctrl stays held, and the next key press falls through to
-    // the plain-key view shortcuts (e.g. Ctrl+R, R -> camera "Right" preset).
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false))
-        addSession();
-
-    if (!sessions.empty() && !loaded_sessions)
-        if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_L, false))
-            loadSessions();
-
-    // Same enable rule as the "Manual Loop Closure" menu item; closing is always allowed.
-    if (is_loop_closure_gui || number_visible_sessions == 1 || number_visible_sessions == 2)
-        if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_L, false))
-            is_loop_closure_gui = !is_loop_closure_gui;
-
-    // Same enable rule as the "Measure distance" menu item.
-    if (!is_loop_closure_gui && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_M, false))
-        measure_tool.open = !measure_tool.open;
-
-    // Ctrl+G: bring the rotation center to the gizmo (session or edge gizmo, both kept in m_gizmo).
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_G, false))
+    // The shortcuts below edit or replace the edges and sessions that "ICP all edges" is working on.
+    if (!icp_all_edges_run.running)
     {
-        const std::vector<SessionID> loaded = sessions.loadedIds();
-        const bool session_gizmo_visible = std::any_of(
-            loaded.begin(),
-            loaded.end(),
-            [](SessionID id)
-            {
-                const Session& s = sessions.at(id);
-                return s.is_gizmo && !s.is_ground_truth && !s.point_clouds_container.point_clouds.empty();
-            });
-        if (session_gizmo_visible || (edge_gizmo && !edges.empty()))
-            setNewRotationCenter(Eigen::Map<const Eigen::Matrix4f>(m_gizmo).block<3, 1>(0, 3).cast<double>());
-    }
+        if (IsFileDropped())
+            loadDroppedFiles();
 
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
-        openProject();
+        if (raylib_widgets::isSettingsShortcutPressed())
+            is_settings_gui = !is_settings_gui;
 
-    // A focused text field has its own Ctrl+Z.
-    if (io.KeyCtrl && !io.WantTextInput)
-    {
-        if (ImGui::IsKeyPressed(ImGuiKey_Y, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))
-            redo();
-        else if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
-            undo();
-    }
+        // No synthetic key/modifier release after handling a shortcut here:
+        // rlImGui only forwards modifier edges, so a faked Ctrl release is never
+        // undone while Ctrl stays held, and the next key press falls through to
+        // the plain-key view shortcuts (e.g. Ctrl+R, R -> camera "Right" preset).
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false))
+            addSession();
 
-    if (!sessions.empty())
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
-            remove_gui = true;
+        if (!sessions.empty() && !loaded_sessions)
+            if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_L, false))
+                loadSessions();
 
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false)) // random colors per session
-    {
-        for (const SessionID id : sessions.loadedIds())
+        // Same enable rule as the "Manual Loop Closure" menu item; closing is always allowed.
+        if (is_loop_closure_gui || number_visible_sessions == 1 || number_visible_sessions == 2)
+            if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_L, false))
+                is_loop_closure_gui = !is_loop_closure_gui;
+
+        // Same enable rule as the "Measure distance" menu item.
+        if (!is_loop_closure_gui && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_M, false))
+            measure_tool.open = !measure_tool.open;
+
+        // Ctrl+G: bring the rotation center to the gizmo (session or edge gizmo, both kept in m_gizmo).
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_G, false))
         {
-            Session& session = sessions.at(id);
-            session.render_color[0] = float(rand() % 255) / 255.0f;
-            session.render_color[1] = float(rand() % 255) / 255.0f;
-            session.render_color[2] = float(rand() % 255) / 255.0f;
+            const std::vector<SessionID> loaded = sessions.loadedIds();
+            const bool session_gizmo_visible = std::any_of(
+                loaded.begin(),
+                loaded.end(),
+                [](SessionID id)
+                {
+                    const Session& s = sessions.at(id);
+                    return s.is_gizmo && !s.is_ground_truth && !s.point_clouds_container.point_clouds.empty();
+                });
+            if (session_gizmo_visible || (edge_gizmo && !edges.empty()))
+                setNewRotationCenter(Eigen::Map<const Eigen::Matrix4f>(m_gizmo).block<3, 1>(0, 3).cast<double>());
+        }
 
-            for (auto& pc : session.point_clouds_container.point_clouds)
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
+            openProject();
+
+        // A focused text field has its own Ctrl+Z.
+        if (io.KeyCtrl && !io.WantTextInput)
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_Y, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))
+                redo();
+            else if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+                undo();
+        }
+
+        if (!sessions.empty())
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
+                remove_gui = true;
+
+        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false)) // random colors per session
+        {
+            for (const SessionID id : sessions.loadedIds())
             {
-                pc.traj_color[0] = session.render_color[0];
-                pc.traj_color[1] = session.render_color[1];
-                pc.traj_color[2] = session.render_color[2];
-                pc.render_color[0] = session.render_color[0];
-                pc.render_color[1] = session.render_color[1];
-                pc.render_color[2] = session.render_color[2];
+                Session& session = sessions.at(id);
+                session.render_color[0] = float(rand() % 255) / 255.0f;
+                session.render_color[1] = float(rand() % 255) / 255.0f;
+                session.render_color[2] = float(rand() % 255) / 255.0f;
+
+                for (auto& pc : session.point_clouds_container.point_clouds)
+                {
+                    pc.traj_color[0] = session.render_color[0];
+                    pc.traj_color[1] = session.render_color[1];
+                    pc.traj_color[2] = session.render_color[2];
+                    pc.render_color[0] = session.render_color[0];
+                    pc.render_color[1] = session.render_color[1];
+                    pc.render_color[2] = session.render_color[2];
+                }
             }
         }
-    }
 
-    if (sessions.anyLoaded())
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
-        {
-            if (io.KeyShift)
-                saveProjectAs();
-            else
-                saveProject();
-        }
+        if (sessions.anyLoaded())
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
+            {
+                if (io.KeyShift)
+                    saveProjectAs();
+                else
+                    saveProject();
+            }
+    }
 
     if (ImGui::BeginMainMenuBar())
     {
@@ -4665,6 +4736,8 @@ void display()
 
         ImGui::EndPopup();
     }
+
+    icp_all_edges_popup();
 
     if (is_ndt_gui)
         ndt_gui();

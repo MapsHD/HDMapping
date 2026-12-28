@@ -1,6 +1,7 @@
 #include <pch/pch.h>
 
 #include <Core/control_points.h>
+#include <Core/copy_name.h>
 
 #include <python-scripts/point-to-point-metrics/point_to_point_source_to_target_tait_bryan_wc_jacobian.h>
 
@@ -26,7 +27,7 @@ int ControlPoints::add_unlinked(const std::vector<std::string>& names, const std
     for (size_t k = 0; k < positions.size() && k < names.size(); k++)
     {
         ControlPoint cp{};
-        std::strncpy(cp.name, names[k].c_str(), sizeof(cp.name) - 1);
+        copy_name(cp.name, names[k]);
         const bool name_taken = std::any_of(
             cps.begin(),
             cps.end(),

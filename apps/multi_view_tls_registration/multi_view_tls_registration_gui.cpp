@@ -106,7 +106,6 @@
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 
 #include "WGS84toCartesian/WGS84toCartesian.hpp"
-#include "wgs84_do_puwg92/wgs84_do_puwg92.h"
 
 #include <proj.h>
 #ifdef _WIN32
@@ -989,7 +988,6 @@ namespace fs = std::filesystem;
 static bool show_demo_window = true;
 static bool show_another_window = false;
 
-bool gnssWithOffset = false;
 bool tumSubtractFirstPose = false;
 
 // radio button selectors
@@ -6350,27 +6348,6 @@ void display()
 
                 if (ImGui::BeginMenu("GNSS"))
                 {
-                    ImGui::MenuItem("Load with offset -> move to (0,0,0)", nullptr, &gnssWithOffset);
-
-                    if (ImGui::MenuItem("Load GNSS files and convert WGS84 to PUWG92"))
-                    {
-                        std::vector<std::string> input_file_names;
-                        input_file_names = mandeye::fd::OpenFileDialog("Load gnss files", mandeye::fd::Gnss_filter, true);
-
-                        if (input_file_names.size() > 0)
-                        {
-                            Eigen::Vector3d out_offset(0.0, 0.0, 0.0);
-                            if (!tls_registration.gnss.load_data_from_gnss_and_convert_to_92(input_file_names, out_offset, gnssWithOffset))
-                            {
-                                spdlog::error("Error loading GNSS files!");
-                            }
-                            else
-                            {
-                                session.point_clouds_container.offset_to_apply = out_offset;
-                            }
-                        }
-                    }
-
                     ImGui::MenuItem("Set WGS84 reference from 1st pose", nullptr, &tls_registration.gnss.setWGS84ReferenceFromFirstPose);
 
                     if (ImGui::MenuItem("Load GNSS"))
@@ -6455,21 +6432,6 @@ void display()
                         return std::tuple(pointcloud, intensity, timestamps);
                     };
 
-                    if (ImGui::MenuItem("Save metascan points in PUWG92(dep!)"))
-                    {
-                        const auto output_file_name = mandeye::fd::SaveFileDialog(out_fn.c_str(), mandeye::fd::LAS_LAZ_filter, ".laz");
-                        const auto [pointcloud, intensity, timestamps] = prepareVisibleData();
-
-                        const auto lat = tls_registration.gnss.WGS84ReferenceLatitude;
-                        const auto lon = tls_registration.gnss.WGS84ReferenceLongitude;
-                        const auto alt = tls_registration.gnss.gnss_poses[0].alt;
-
-                        double Xpuwg92 = 0.0;
-                        double Ypuwg92 = 0.0;
-                        wgs84_do_puwg92(lat, lon, &Xpuwg92, &Ypuwg92);
-                        Eigen::Vector3d offset(Ypuwg92, Xpuwg92, alt);
-                        exportLaz(output_file_name, pointcloud, intensity, timestamps, offset.x(), offset.y(), offset.z());
-                    }
                     ImGui::Separator();
                     for (const auto& geoid : geoids)
                     {

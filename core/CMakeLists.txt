@@ -42,7 +42,7 @@ set(CORE_MATH_SOURCES
 
 add_library(core_math STATIC ${CORE_MATH_SOURCES})
 target_compile_definitions(core_math PRIVATE WITH_GUI=0)
-target_link_libraries(core_math PRIVATE PROJ::proj spdlog::spdlog vqf Fusion plycpp WGS84toCartesian ${PLATFORM_MISCELLANEOUS_LIBS})
+target_link_libraries(core_math PRIVATE PROJ::proj spdlog::spdlog vqf Fusion plycpp ${PLATFORM_MISCELLANEOUS_LIBS})
 target_include_directories(core_math PRIVATE
     include
     ${EIGEN3_INCLUDE_DIR}
@@ -68,7 +68,7 @@ set(CORE_GUI_SOURCES
 # portable-file-dialogs), split out of CORE_GUI_SOURCES into its own minimal
 # target so non-core GUI consumers (the camera_lidar_* apps, via calib_core)
 # can reuse it without linking core_math/PROJ/vqf/Fusion/plycpp/
-# WGS84toCartesian/imgui/ImGuizmo, none of which pfd_wrapper.cpp
+# imgui/ImGuizmo, none of which pfd_wrapper.cpp
 # actually needs.
 add_library(core_pfd STATIC src/pfd_wrapper.cpp)
 target_include_directories(core_pfd PUBLIC include)
@@ -103,7 +103,7 @@ function(add_core_target target_name with_gui)
     target_compile_definitions(${target_name} PRIVATE ${DEFINES})
     # core_e57 (PUBLIC) provides mandeye::e57io + pulls E57Format/Xerces-C onto
     # the final link line for consumers that call it.
-    target_link_libraries(${target_name} PRIVATE core_math ${PLATFORM_LASZIP_LIB} ${PLATFORM_MISCELLANEOUS_LIBS} PROJ::proj spdlog::spdlog vqf Fusion plycpp WGS84toCartesian PUBLIC core_e57)
+    target_link_libraries(${target_name} PRIVATE core_math ${PLATFORM_LASZIP_LIB} ${PLATFORM_MISCELLANEOUS_LIBS} PROJ::proj spdlog::spdlog vqf Fusion plycpp PUBLIC core_e57)
     target_include_directories(${target_name} PRIVATE
         include
         ${EIGEN3_INCLUDE_DIR}

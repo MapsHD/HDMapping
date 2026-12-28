@@ -105,8 +105,6 @@
 
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 
-#include "WGS84toCartesian/WGS84toCartesian.hpp"
-
 #include <proj.h>
 #ifdef _WIN32
 // Just numeric resource IDs (IDI_ICON1 etc.) -- no windows.h needed to parse

@@ -1,5 +1,6 @@
 #include <pch/pch.h>
 
+#include <Core/copy_name.h>
 #include <Core/session.h>
 
 #include <nlohmann/json.hpp>
@@ -204,8 +205,7 @@ bool Session::load(const std::string& file_name, bool is_decimate, double bucket
         for (const auto& gcp_json : data["ground_control_points"])
         {
             GroundControlPoint gcp;
-            std::string name = gcp_json.value("name", "");
-            strcpy(gcp.name, name.c_str());
+            copy_name(gcp.name, gcp_json.value("name", ""));
             gcp.x = gcp_json.value("x", 0.0);
             gcp.y = gcp_json.value("y", 0.0);
             gcp.z = gcp_json.value("z", 0.0);
@@ -217,14 +217,13 @@ bool Session::load(const std::string& file_name, bool is_decimate, double bucket
             gcp.index_to_node_outer = gcp_json["index_to_node_outer"];
             ground_control_points.gpcs.push_back(gcp);
 
-            std::cout << "adding gcp[" << name << "]" << std::endl;
+            std::cout << "adding gcp[" << gcp.name << "]" << std::endl;
         };
 
         for (const auto& cp_json : data["control_points"])
         {
             ControlPoint cp;
-            std::string name = cp_json.value("name", "");
-            strcpy(cp.name, name.c_str());
+            copy_name(cp.name, cp_json.value("name", ""));
             cp.x_source_local = cp_json.value("x_source_local", 0.0);
             cp.y_source_local = cp_json.value("y_source_local", 0.0);
             cp.z_source_local = cp_json.value("z_source_local", 0.0);
@@ -238,7 +237,7 @@ bool Session::load(const std::string& file_name, bool is_decimate, double bucket
             cp.is_z_0 = cp_json.value("is_z_0", false);
             control_points.cps.push_back(cp);
 
-            std::cout << "adding cp[" << name << "]" << std::endl;
+            std::cout << "adding cp[" << cp.name << "]" << std::endl;
         };
 
         std::cout << "-----------------------------" << std::endl;

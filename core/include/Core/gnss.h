@@ -72,9 +72,6 @@ public:
     //! \ return true if the data was loaded successfully, false otherwise
     bool load_raw_data_from_gnss(const std::vector<std::string>& input_file_names);
 
-    //! Project the loaded GNSS data to Mercator projection using the WGS84 reference point
-    bool project_to_mercator_projection();
-
     //! Project loaded WGS84 data to topocentric coordinates using the WGS84 reference point
     //! \see https://proj.org/en/stable/operations/conversions/topocentric.html
     bool project_using_proj();

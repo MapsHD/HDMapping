@@ -6373,25 +6373,6 @@ void display()
 
                     ImGui::MenuItem("Set WGS84 reference from 1st pose", nullptr, &tls_registration.gnss.setWGS84ReferenceFromFirstPose);
 
-                    ImGui::Text("Load & convert WGS84 to Cartesian by Mercator projection");
-
-                    if (ImGui::MenuItem("Load GNSS (deprecated)"))
-                    {
-                        std::vector<std::string> input_file_names;
-                        input_file_names = mandeye::fd::OpenFileDialog("Load gnss files", mandeye::fd::Gnss_filter, true);
-
-                        if (input_file_names.size() > 0)
-                        {
-                            if (!tls_registration.gnss.load_raw_data_from_gnss(input_file_names))
-                            {
-                                spdlog::error("Error loading GNSS files!");
-                            }
-                            if (!tls_registration.gnss.project_to_mercator_projection())
-                            {
-                                spdlog::error("Error converting WGS84 to Mercator projection!");
-                            }
-                        }
-                    }
                     if (ImGui::MenuItem("Load GNSS"))
                     {
                         std::vector<std::string> input_file_names;
@@ -6412,23 +6393,6 @@ void display()
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Load structured GNSS dataset and decode it into coordinates, using PROJ library");
 
-                    if (ImGui::MenuItem("Load NMEA (deprecated)"))
-                    {
-                        std::vector<std::string> input_file_names;
-                        input_file_names = mandeye::fd::OpenFileDialog("Load nmea files", mandeye::fd::Nmea_filter, true);
-
-                        if (input_file_names.size() > 0)
-                        {
-                            if (!tls_registration.gnss.load_raw_data_from_nmea(input_file_names))
-                                spdlog::error("Error loading NMEA files!");
-                        }
-                        if (!tls_registration.gnss.project_to_mercator_projection())
-                        {
-                            spdlog::error("Error converting WGS84 to Mercator projection!");
-                        }
-                    }
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Load raw GNSS serial output and decode it into coordinates");
                     if (ImGui::MenuItem("Load NMEA"))
                     {
                         std::vector<std::string> input_file_names;

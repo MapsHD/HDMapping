@@ -3,7 +3,6 @@
 #include <Core/gnss.h>
 #include <Core/nmea.h>
 
-#include <WGS84toCartesian/WGS84toCartesian.hpp>
 #include <wgs84_do_puwg92/wgs84_do_puwg92.h>
 
 #include <cstdlib>
@@ -259,37 +258,6 @@ bool GNSS::load_raw_data_from_gnss(const std::vector<std::string>& input_file_na
         {
             return (a.timestamp < b.timestamp);
         });
-    return true;
-}
-
-bool GNSS::project_to_mercator_projection()
-{
-    std::array<double, 2> WGS84Reference{ 0, 0 };
-
-    if (gnss_poses.size() > 0)
-    {
-        if (setWGS84ReferenceFromFirstPose)
-        {
-            WGS84Reference[0] = gnss_poses[0].lat;
-            WGS84Reference[1] = gnss_poses[0].lon;
-            WGS84ReferenceLatitude = gnss_poses[0].lat;
-            WGS84ReferenceLongitude = gnss_poses[0].lon;
-        }
-        else
-        {
-            WGS84Reference[0] = WGS84ReferenceLatitude;
-            WGS84Reference[1] = WGS84ReferenceLongitude;
-        }
-    }
-    for (int i = 0; i < gnss_poses.size(); i++)
-    {
-        std::array<double, 2> WGS84Position{ gnss_poses[i].lat, gnss_poses[i].lon };
-        std::array<double, 2> result{ wgs84::toCartesian(WGS84Reference, WGS84Position) };
-        gnss_poses[i].enu_x = result[0];
-        gnss_poses[i].enu_y = result[1];
-        gnss_poses[i].enu_z = gnss_poses[i].alt;
-    }
-
     return true;
 }
 

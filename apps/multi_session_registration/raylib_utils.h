@@ -72,3 +72,5 @@ void pointsColorMenu();
 CloudAccumulator& cloudAccumulator();
 //! After loading: red, blue, orange, ... for the first 8 loaded sessions, then a random vivid hue (seeded by position).
 void assignDistinctSessionColors(SessionStore& sessions);
+//! ImGui text of the session's ID in the session's color (Settings window); default text color if it is not loaded.
+void textSessionId(const SessionStore& sessions, SessionID id);

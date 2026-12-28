@@ -13,6 +13,7 @@ set(SOURCES
     project_file.cpp
     raylib_utils.cpp
     session_store.cpp
+    trajectory_revisit_detector.cpp
     undo_stack.cpp
 )
 

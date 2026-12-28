@@ -1,5 +1,7 @@
 #include "raylib_utils.h"
 
+#include <imgui.h>
+
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -675,4 +677,16 @@ void assignDistinctSessionColors(SessionStore& sessions)
             std::copy(c, c + 3, pc.traj_color);
         }
     }
+}
+
+void textSessionId(const SessionStore& sessions, SessionID id)
+{
+    const std::string text = std::to_string(id);
+    if (sessions.isLoaded(id))
+    {
+        const float* c = sessions.at(id).render_color;
+        ImGui::TextColored(ImVec4(c[0], c[1], c[2], 1.0f), "%s", text.c_str());
+    }
+    else
+        ImGui::TextUnformatted(text.c_str());
 }

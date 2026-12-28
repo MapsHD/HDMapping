@@ -1,5 +1,7 @@
 #include "control_points_window.h"
 
+#include "raylib_utils.h"
+
 #include <Core/control_point_importer.h>
 #include <Core/pfd_wrapper.hpp>
 #include <Core/raylib_utils.hpp>
@@ -30,11 +32,23 @@ namespace
     constexpr float kNumberWidth = 120.0f;
     const ImVec4 kNoteColor(1.0f, 0.5f, 0.0f, 1.0f);
 
-    std::string sessionLabel(const SessionStore& sessions, SessionID id)
+    //! "<prefix><ID in the session's color> <session folder>" on one line; more text follows after SameLine(0, 0).
+    void sessionLabel(const SessionStore& sessions, SessionID id, const char* prefix, const ImVec4* prefix_color = nullptr)
     {
-        if (!sessions.contains(id))
-            return std::to_string(id) + " (removed)";
-        return std::to_string(id) + " " + std::filesystem::path(sessions.at(id).session_file_name).parent_path().filename().string();
+        const std::string name = sessions.contains(id)
+            ? std::filesystem::path(sessions.at(id).session_file_name).parent_path().filename().string()
+            : std::string("(removed)");
+        if (prefix_color)
+            ImGui::TextColored(*prefix_color, "%s", prefix);
+        else
+            ImGui::TextUnformatted(prefix);
+        ImGui::SameLine(0.0f, 0.0f);
+        textSessionId(sessions, id);
+        ImGui::SameLine(0.0f, 0.0f);
+        if (prefix_color)
+            ImGui::TextColored(*prefix_color, " %s", name.c_str());
+        else
+            ImGui::Text(" %s", name.c_str());
     }
 
     //! Text field for a std::string, up to 63 characters (the length of step 2's names).
@@ -162,12 +176,12 @@ void ControlPointsWindow::gui(ProjectControlPoints& points, const SessionStore& 
         const size_t gcp_count = session.ground_control_points.gpcs.size();
         const size_t cp_count = session.control_points.cps.size();
         if (gcp_count + cp_count > 0)
+        {
+            sessionLabel(sessions, id, "Session ", &kNoteColor);
+            ImGui::SameLine(0.0f, 0.0f);
             ImGui::TextColored(
-                kNoteColor,
-                "Session %s has %zu GCP(s) and %zu CP(s) from step 2; they also constrain the optimization",
-                sessionLabel(sessions, id).c_str(),
-                gcp_count,
-                cp_count);
+                kNoteColor, " has %zu GCP(s) and %zu CP(s) from step 2; they also constrain the optimization", gcp_count, cp_count);
+        }
     }
 
     ImGui::Separator();
@@ -240,19 +254,22 @@ void ControlPointsWindow::pickingGui(const SessionStore& sessions)
     ImGui::PopItemWidth();
 
     if (!cp_tab_ && picked_node_)
-        ImGui::Text(
-            "Picked node: session %s, scan %d, node %d",
-            sessionLabel(sessions, picked_node_->session).c_str(),
-            picked_node_->scan,
-            picked_node_->node);
+    {
+        sessionLabel(sessions, picked_node_->session, "Picked node: session ");
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::Text(", scan %d, node %d", picked_node_->scan, picked_node_->node);
+    }
     else if (cp_tab_ && picked_point_)
+    {
+        sessionLabel(sessions, picked_point_->session, "Picked point: session ");
+        ImGui::SameLine(0.0f, 0.0f);
         ImGui::Text(
-            "Picked point: session %s, scan %d (%.3f, %.3f, %.3f local)",
-            sessionLabel(sessions, picked_point_->session).c_str(),
+            ", scan %d (%.3f, %.3f, %.3f local)",
             picked_point_->scan,
             picked_point_->local.x(),
             picked_point_->local.y(),
             picked_point_->local.z());
+    }
     else
         ImGui::TextColored(kNoteColor, cp_tab_ ? "No point picked" : "No node picked");
 }
@@ -317,7 +334,9 @@ void ControlPointsWindow::gcpTab(ProjectControlPoints& points, const SessionStor
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Remove this link");
                 ImGui::SameLine();
-                ImGui::Text("session %s, scan %d, node %d", sessionLabel(sessions, link.session).c_str(), link.scan, link.node);
+                sessionLabel(sessions, link.session, "session ");
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::Text(", scan %d, node %d", link.scan, link.node);
                 ImGui::SameLine();
                 residualText(residuals, true, i, k);
                 ImGui::PopID();
@@ -431,7 +450,9 @@ void ControlPointsWindow::cpTab(ProjectControlPoints& points, const SessionStore
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Remove this link");
                 ImGui::SameLine();
-                ImGui::Text("session %s, scan %d", sessionLabel(sessions, link.session).c_str(), link.scan);
+                sessionLabel(sessions, link.session, "session ");
+                ImGui::SameLine(0.0f, 0.0f);
+                ImGui::Text(", scan %d", link.scan);
                 ImGui::SameLine();
                 residualText(residuals, false, i, k);
                 ImGui::PopID();

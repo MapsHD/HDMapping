@@ -16,6 +16,19 @@
 #include <python-scripts/point-to-feature-metrics/point_to_plane_tait_bryan_wc_jacobian.h>
 #include <python-scripts/point-to-point-metrics/point_to_point_source_to_target_tait_bryan_wc_jacobian.h>
 
+namespace
+{
+    // Logs how many GNSS measurements pass gnss.filter; returns that count.
+    size_t log_accepted_gnss(const GNSS& gnss)
+    {
+        const auto counts = gnss.count_filtered();
+        std::cout << "GNSS filter accepts " << counts.accepted << " of " << gnss.gnss_poses.size() << " measurements" << std::endl;
+        if (gnss.filter.needs_dop() && counts.invalid_dop > 0)
+            std::cout << "warning: " << counts.invalid_dop << " GNSS measurement(s) removed: no valid HDOP/VDOP" << std::endl;
+        return counts.accepted;
+    }
+} // namespace
+
 void PoseGraphLoopClosure::add_edge(PointClouds& point_clouds_container, int index_loop_closure_source, int index_loop_closure_target)
 {
     Edge edge;
@@ -76,7 +89,7 @@ void PoseGraphLoopClosure::graph_slam(PointClouds& point_clouds_container, GNSS&
     bool is_cw = false;
     int iterations = 10;
     bool is_fix_first_node = true;
-    if (gnss.gnss_poses.size() > 0)
+    if (log_accepted_gnss(gnss) > 0)
     {
         is_fix_first_node = false;
     }
@@ -280,77 +293,62 @@ void PoseGraphLoopClosure::graph_slam(PointClouds& point_clouds_container, GNSS&
             const auto& pc = point_clouds_container.point_clouds[index_pose];
             for (int i = 0; i < gnss.gnss_poses.size(); i++)
             {
-                double time_stamp = gnss.gnss_poses[i].timestamp;
-
-                auto it = std::lower_bound(
-                    pc.local_trajectory.begin(),
-                    pc.local_trajectory.end(),
-                    time_stamp,
-                    [](const PointCloud::LocalTrajectoryNode& lhs, const double& time) -> bool
-                    {
-                        return lhs.timestamps.first < time;
-                    });
-
-                int index = it - pc.local_trajectory.begin();
-
-                if (index > 0 && index < pc.local_trajectory.size())
+                if (const auto index = gnss.matching_trajectory_node(pc, i))
                 {
-                    if (fabs(time_stamp - pc.local_trajectory[index].timestamps.first) < 10e12)
+                    Eigen::Matrix<double, 3, 6, Eigen::RowMajor> jacobian;
+                    TaitBryanPose pose_s;
+                    pose_s = pose_tait_bryan_from_affine_matrix(m_poses[index_pose]);
+                    Eigen::Vector3d p_s = pc.local_trajectory[*index].m_pose.translation();
+                    point_to_point_source_to_target_tait_bryan_wc_jacobian(
+                        jacobian, pose_s.px, pose_s.py, pose_s.pz, pose_s.om, pose_s.fi, pose_s.ka, p_s.x(), p_s.y(), p_s.z());
+
+                    double delta_x;
+                    double delta_y;
+                    double delta_z;
+                    // Eigen::Vector3d p_t(gnss.gnss_poses[i].x - gnss.offset_x, gnss.gnss_poses[i].y - gnss.offset_y,
+                    // gnss.gnss_poses[i].alt - gnss.offset_alt);
+                    Eigen::Vector3d p_t(
+                        gnss.gnss_poses[i].enu_x - point_clouds_container.offset.x(),
+                        gnss.gnss_poses[i].enu_y - point_clouds_container.offset.y(),
+                        gnss.gnss_poses[i].enu_z - point_clouds_container.offset.z());
+
+                    point_to_point_source_to_target_tait_bryan_wc(
+                        delta_x,
+                        delta_y,
+                        delta_z,
+                        pose_s.px,
+                        pose_s.py,
+                        pose_s.pz,
+                        pose_s.om,
+                        pose_s.fi,
+                        pose_s.ka,
+                        p_s.x(),
+                        p_s.y(),
+                        p_s.z(),
+                        p_t.x(),
+                        p_t.y(),
+                        p_t.z());
+
+                    int ir = tripletListB.size();
+                    int ic = index_pose * 6;
+                    for (int row = 0; row < 3; row++)
                     {
-                        Eigen::Matrix<double, 3, 6, Eigen::RowMajor> jacobian;
-                        TaitBryanPose pose_s;
-                        pose_s = pose_tait_bryan_from_affine_matrix(m_poses[index_pose]);
-                        Eigen::Vector3d p_s = pc.local_trajectory[index].m_pose.translation();
-                        point_to_point_source_to_target_tait_bryan_wc_jacobian(
-                            jacobian, pose_s.px, pose_s.py, pose_s.pz, pose_s.om, pose_s.fi, pose_s.ka, p_s.x(), p_s.y(), p_s.z());
-
-                        double delta_x;
-                        double delta_y;
-                        double delta_z;
-                        // Eigen::Vector3d p_t(gnss.gnss_poses[i].x - gnss.offset_x, gnss.gnss_poses[i].y - gnss.offset_y,
-                        // gnss.gnss_poses[i].alt - gnss.offset_alt);
-                        Eigen::Vector3d p_t(
-                            gnss.gnss_poses[i].enu_x - point_clouds_container.offset.x(),
-                            gnss.gnss_poses[i].enu_y - point_clouds_container.offset.y(),
-                            gnss.gnss_poses[i].enu_z - point_clouds_container.offset.z());
-
-                        point_to_point_source_to_target_tait_bryan_wc(
-                            delta_x,
-                            delta_y,
-                            delta_z,
-                            pose_s.px,
-                            pose_s.py,
-                            pose_s.pz,
-                            pose_s.om,
-                            pose_s.fi,
-                            pose_s.ka,
-                            p_s.x(),
-                            p_s.y(),
-                            p_s.z(),
-                            p_t.x(),
-                            p_t.y(),
-                            p_t.z());
-
-                        int ir = tripletListB.size();
-                        int ic = index_pose * 6;
-                        for (int row = 0; row < 3; row++)
+                        for (int col = 0; col < 6; col++)
                         {
-                            for (int col = 0; col < 6; col++)
+                            if (jacobian(row, col) != 0.0)
                             {
-                                if (jacobian(row, col) != 0.0)
-                                {
-                                    tripletListA.emplace_back(ir + row, ic + col, -jacobian(row, col));
-                                }
+                                tripletListA.emplace_back(ir + row, ic + col, -jacobian(row, col));
                             }
                         }
-                        tripletListP.emplace_back(ir, ir, get_cauchy_w(delta_x, 1) * 0.01);
-                        tripletListP.emplace_back(ir + 1, ir + 1, get_cauchy_w(delta_y, 1) * 0.01);
-                        tripletListP.emplace_back(ir + 2, ir + 2, get_cauchy_w(delta_z, 1) * 0.01);
-
-                        tripletListB.emplace_back(ir, 0, delta_x);
-                        tripletListB.emplace_back(ir + 1, 0, delta_y);
-                        tripletListB.emplace_back(ir + 2, 0, delta_z);
                     }
+                    const auto w = gnss.filter.weights(gnss.gnss_poses[i].hdop, gnss.gnss_poses[i].vdop, 0.01);
+                    tripletListP.emplace_back(ir, ir, get_cauchy_w(delta_x, 1) * w.horizontal);
+                    tripletListP.emplace_back(ir + 1, ir + 1, get_cauchy_w(delta_y, 1) * w.horizontal);
+                    tripletListP.emplace_back(ir + 2, ir + 2, get_cauchy_w(delta_z, 1) * w.vertical);
+
+                    tripletListB.emplace_back(ir, 0, delta_x);
+                    tripletListB.emplace_back(ir + 1, 0, delta_y);
+                    tripletListB.emplace_back(ir + 2, 0, delta_z);
                 }
             }
         }
@@ -968,6 +966,7 @@ void PoseGraphLoopClosure::graph_slam(PointClouds& point_clouds_container, GNSS&
 
 void PoseGraphLoopClosure::FuseTrajectoryWithGNSS(PointClouds& point_clouds_container, GNSS& gnss)
 {
+    log_accepted_gnss(gnss);
     for (int iter = 0; iter < 30; iter++)
     {
         std::vector<Eigen::Triplet<double>> tripletListA;
@@ -993,9 +992,9 @@ void PoseGraphLoopClosure::FuseTrajectoryWithGNSS(PointClouds& point_clouds_cont
 
             int index = it - gnss.gnss_poses.begin() - 1;
 
-            if (index > 0 && index < gnss.gnss_poses.size())
+            if (index > 0 && index < gnss.gnss_poses.size() && gnss.accepts(gnss.gnss_poses[index]))
             {
-                if (fabs(time_stamp - gnss.gnss_poses[index].timestamp) < 10e12)
+                if (fabs(time_stamp - gnss.gnss_poses[index].timestamp) < GNSS::max_time_difference_ns)
                 {
                     Eigen::Matrix<double, 3, 6, Eigen::RowMajor> jacobian;
                     TaitBryanPose pose_s;
@@ -1042,9 +1041,10 @@ void PoseGraphLoopClosure::FuseTrajectoryWithGNSS(PointClouds& point_clouds_cont
                         }
                     }
 
-                    tripletListP.emplace_back(ir, ir, 1);
-                    tripletListP.emplace_back(ir + 1, ir + 1, 1);
-                    tripletListP.emplace_back(ir + 2, ir + 2, 1);
+                    const auto w = gnss.filter.weights(gnss.gnss_poses[index].hdop, gnss.gnss_poses[index].vdop, 1.0);
+                    tripletListP.emplace_back(ir, ir, w.horizontal);
+                    tripletListP.emplace_back(ir + 1, ir + 1, w.horizontal);
+                    tripletListP.emplace_back(ir + 2, ir + 2, w.vertical);
 
                     tripletListB.emplace_back(ir, 0, delta_x);
                     tripletListB.emplace_back(ir + 1, 0, delta_y);

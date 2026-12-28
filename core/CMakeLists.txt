@@ -8,6 +8,7 @@ set(CORE_BASE_SOURCES
     src/control_points.cpp
     src/georeferenced_export.cpp
     src/gnss.cpp
+    src/gnss_filter.cpp
     src/ground_control_points.cpp
     src/imu_preintegration.cpp
     src/imu_rest_detection.cpp

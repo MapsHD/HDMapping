@@ -18,7 +18,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "console_progress.h"
+#include <HDMapping/ConsoleProgress.h>
 
 namespace fs = std::filesystem;
 

@@ -8,7 +8,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "console_progress.h"
+#include <HDMapping/ConsoleProgress.h>
 
 struct Point
 {

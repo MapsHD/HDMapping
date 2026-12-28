@@ -10,7 +10,7 @@
 #include <spdlog/spdlog.h>
 
 /**
- * @brief Progress of one long-running step of a console tool, reported through spdlog.
+ * @brief Progress of one long-running step, reported through spdlog.
  *
  * Plain log lines rather than a redrawn bar, so it reads the same in a terminal, a pipe and a CI log,
  * and interleaves cleanly with the tools' other messages.

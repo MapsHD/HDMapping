@@ -1065,6 +1065,23 @@ int index_end = 0;
 //! Manual loop closure draws the trajectory only from index_begin to index_end (LIO segments editor)
 bool loop_closure_trajectory_in_range = false;
 
+//! Which scan and edge numbers manual loop closure draws; the order matches the combo in loop_closure_gui()
+enum class LoopClosureNumbers
+{
+    None,
+    All,
+    InRange,
+};
+LoopClosureNumbers loop_closure_numbers = LoopClosureNumbers::None;
+
+//! Scans [first, last) of the index_begin - index_end range; all scans when no range is set
+static std::pair<size_t, size_t> loopClosureIndexRange(size_t scan_count)
+{
+    if (index_end > index_begin && static_cast<size_t>(index_begin) < scan_count)
+        return { static_cast<size_t>(index_begin), std::min(static_cast<size_t>(index_end) + 1, scan_count) };
+    return { 0, scan_count };
+}
+
 ColorScheme csPointCloud = CS_GRAD_INTENS;
 ColorScheme csTrajectory = CS_SOLID;
 int pointCloudColormap = 0;
@@ -2351,6 +2368,17 @@ void loop_closure_gui()
             ImGui::SetTooltip(
                 "Draw the green trajectory only from 'index from' to 'index to' of the LIO segments editor (now %d - %d).\n"
                 "Display only: loop closure and ICP still use all scans.",
+                index_begin,
+                index_end);
+
+        int numbers = static_cast<int>(loop_closure_numbers);
+        ImGui::SetNextItemWidth(ImGuiNumberWidth);
+        if (ImGui::Combo("Scan and edge numbers", &numbers, "None\0All\0In index range\0"))
+            loop_closure_numbers = static_cast<LoopClosureNumbers>(numbers);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "'In index range' uses 'index from' to 'index to' of the LIO segments editor (now %d - %d).\n"
+                "An edge number is shown when either of its scans is in the range.",
                 index_begin,
                 index_end);
 
@@ -4504,16 +4532,13 @@ void renderLoopClosure(
     // zoom (app_state.camera.euler.translate.z) so it stays visible next to the point cloud.
     // Only the LIO segments editor's index range when that is chosen and a range is set.
     size_t trail_begin = 0;
-    size_t trail_end = pointClouds.size() - 1;
-    if (loop_closure_trajectory_in_range && index_end > index_begin && static_cast<size_t>(index_begin) < pointClouds.size())
-    {
-        trail_begin = static_cast<size_t>(index_begin);
-        trail_end = std::min(static_cast<size_t>(index_end), pointClouds.size() - 1);
-    }
+    size_t trail_end = pointClouds.size();
+    if (loop_closure_trajectory_in_range)
+        std::tie(trail_begin, trail_end) = loopClosureIndexRange(pointClouds.size());
     const float tubeRadius = std::max(0.005f, fabsf(app_state.camera.euler.translate.z) * 0.001f);
     bool first = true;
     Vector3 prev{};
-    for (size_t i = trail_begin; i <= trail_end; ++i)
+    for (size_t i = trail_begin; i < trail_end; ++i)
     {
         const auto& pc = pointClouds[i];
         Vector3 p = Vector3{ static_cast<float>(pc.m_pose.translation().x()),
@@ -5096,7 +5121,19 @@ namespace
 
 void renderLoopClosureLabels(PointClouds& point_clouds_container)
 {
+    if (loop_closure_numbers == LoopClosureNumbers::None)
+        return;
+
     auto& pointClouds = point_clouds_container.point_clouds;
+
+    size_t first = 0;
+    size_t last = pointClouds.size();
+    if (loop_closure_numbers == LoopClosureNumbers::InRange)
+        std::tie(first, last) = loopClosureIndexRange(pointClouds.size());
+    const auto in_range = [first, last](int index)
+    {
+        return static_cast<size_t>(index) >= first && static_cast<size_t>(index) < last;
+    };
 
     // io.DisplaySize, not GetScreenWidth()/GetScreenHeight(): must match
     // whatever reshape() last set the actual GL viewport to (see
@@ -5106,7 +5143,7 @@ void renderLoopClosureLabels(PointClouds& point_clouds_container)
     float screenW = io.DisplaySize.x;
     float screenH = io.DisplaySize.y;
 
-    for (size_t i = 0; i < pointClouds.size(); ++i)
+    for (size_t i = first; i < last; ++i)
     {
         Vector2 screen = worldToScreen(pointClouds[i].m_pose.translation(), screenW, screenH);
         drawOutlinedText(TextFormat("%d", static_cast<int>(i)), screen, 20, WHITE);
@@ -5117,6 +5154,10 @@ void renderLoopClosureLabels(PointClouds& point_clouds_container)
         const auto& edge = session.pose_graph_loop_closure.edges[i];
         if (edge.index_from < 0 || static_cast<size_t>(edge.index_from) >= pointClouds.size() || edge.index_to < 0 ||
             static_cast<size_t>(edge.index_to) >= pointClouds.size())
+        {
+            continue;
+        }
+        if (!in_range(edge.index_from) && !in_range(edge.index_to))
         {
             continue;
         }

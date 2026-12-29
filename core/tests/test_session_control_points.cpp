@@ -1,11 +1,14 @@
 #include <doctest.h>
 
+#include <Core/copy_name.h>
 #include <Core/session.h>
 
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
 
 TEST_CASE("Session keeps ground control points and control points when saved and loaded")
 {
@@ -76,4 +79,63 @@ TEST_CASE("Session keeps ground control points and control points when saved and
     CHECK(loaded_cp.sigma_z == cp.sigma_z);
     CHECK(loaded_cp.index_to_pose == cp.index_to_pose);
     CHECK(loaded_cp.is_z_0 == cp.is_z_0);
+}
+
+TEST_CASE("copy_name shortens a long name between UTF-8 characters")
+{
+    char name[8];
+    copy_name(name, "1234567");
+    CHECK(std::string(name) == "1234567");
+    copy_name(name, "12345678");
+    CHECK(std::string(name) == "1234567");
+    copy_name(name, "12345\xC5\x82"); // fits exactly
+    CHECK(std::string(name) == "12345\xC5\x82");
+    copy_name(name, "123456\xC5\x82"); // the 2-byte character doesn't fit
+    CHECK(std::string(name) == "123456");
+}
+
+TEST_CASE("Session with control point names longer than the name buffer loads and saves")
+{
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto file = fs::temp_directory_path() / ("hdmapping-session-names-" + std::to_string(stamp) + ".mjs");
+
+    // The last character that would fit is cut in half by the 63-byte limit.
+    const std::string expected(62, 'a');
+    const std::string long_name = expected + "\xC5\x82" + std::string(200, 'b');
+    {
+        std::ofstream out(file);
+        out << R"({"Session Settings": {}, "laz_file_names": [], "ground_control_points": [{"name": ")" << long_name
+            << R"(", "index_to_node_inner": -1, "index_to_node_outer": -1}], "control_points": [{"name": ")" << long_name
+            << R"(", "index_to_pose": -1}]})";
+    }
+
+    Session session;
+    const bool load_ok = session.load(file.string(), false, 0.1, 0.1, 0.1, false);
+    bool save_ok = false;
+    if (load_ok)
+        CHECK_NOTHROW(save_ok = session.save(file.string(), "", "", false));
+    CHECK(fs::remove(file));
+
+    REQUIRE(load_ok);
+    CHECK(save_ok);
+    REQUIRE(session.ground_control_points.gpcs.size() == 1);
+    CHECK(std::string(session.ground_control_points.gpcs.front().name) == expected);
+    REQUIRE(session.control_points.cps.size() == 1);
+    CHECK(std::string(session.control_points.cps.front().name) == expected);
+}
+
+TEST_CASE("add_unlinked shortens a long name between UTF-8 characters")
+{
+    const std::string expected(62, 'a');
+    const std::vector<std::string> names{ expected + "\xC5\x82" };
+    const std::vector<Eigen::Vector3d> positions{ Eigen::Vector3d(1.0, 2.0, 3.0) };
+
+    GroundControlPoints gcps;
+    REQUIRE(gcps.add_unlinked(names, positions, 0.1) == 1);
+    CHECK(std::string(gcps.gpcs.front().name) == expected);
+
+    ControlPoints cps;
+    REQUIRE(cps.add_unlinked(names, positions, 0.1) == 1);
+    CHECK(std::string(cps.cps.front().name) == expected);
 }

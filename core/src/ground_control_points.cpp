@@ -1,5 +1,6 @@
 #include <pch/pch.h>
 
+#include <Core/copy_name.h>
 #include <Core/ground_control_points.h>
 
 #include <python-scripts/point-to-point-metrics/point_to_point_source_to_target_tait_bryan_wc_jacobian.h>
@@ -15,7 +16,7 @@ int GroundControlPoints::add_unlinked(const std::vector<std::string>& names, con
     for (size_t k = 0; k < positions.size() && k < names.size(); k++)
     {
         GroundControlPoint gcp{};
-        std::strncpy(gcp.name, names[k].c_str(), sizeof(gcp.name) - 1);
+        copy_name(gcp.name, names[k]);
         const bool name_taken = std::any_of(
             gpcs.begin(),
             gpcs.end(),

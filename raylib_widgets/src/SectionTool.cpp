@@ -51,8 +51,16 @@ namespace raylib_widgets
         ImGui::RadioButton("No gizmo", &gizmo_plane_, kGizmoNone);
         ImGui::SameLine();
         ImGui::RadioButton("Slab", &gizmo_plane_, kGizmoSlab);
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY); // the wheel moves the slab instead of scrolling the window
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Move/rotate both planes together");
+        {
+            ImGui::SetTooltip(
+                "Move/rotate both planes together\n"
+                "Mouse wheel here: move the slab along its Z by 0.1 m, with Ctrl by 0.01 m");
+            const ImGuiIO& io = ImGui::GetIO();
+            if (io.MouseWheel != 0.0f)
+                slab_pose_.translation() += slab_pose_.linear().col(2).normalized() * (io.MouseWheel * (io.KeyCtrl ? 0.01 : 0.1));
+        }
 
         ImGui::Separator();
         for (int i = 0; i < kPlaneCount; i++)

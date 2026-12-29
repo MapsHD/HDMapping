@@ -6,7 +6,7 @@
 #include <Core/structures.h>
 #include <Core/transformations.h>
 
-#include "console_progress.h"
+#include <HDMapping/ConsoleProgress.h>
 
 inline void split(std::string& str, char delim, std::vector<std::string>& out)
 {

@@ -10,7 +10,7 @@
 
 #include "recording_source_factory.h"
 
-#include "console_progress.h"
+#include <HDMapping/ConsoleProgress.h>
 
 #include <spdlog/spdlog.h>
 

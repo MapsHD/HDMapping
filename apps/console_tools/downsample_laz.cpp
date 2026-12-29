@@ -5,6 +5,7 @@
 // attributes (intensity, gps time, colour, classification, point source id, extra bytes); the header and its
 // VLRs are carried over. A session is written to a new folder: its point clouds downsampled, the files it
 // refers to and the other small files next to it copied, so the folder opens in steps 2 and 3 like the original.
+#include <HDMapping/ConsoleProgress.h>
 #include <HDMapping/SessionPaths.h>
 
 #include <laszip/laszip_api.h>
@@ -21,8 +22,6 @@
 #include <set>
 #include <string>
 #include <unordered_set>
-
-#include "console_progress.h"
 
 namespace fs = std::filesystem;
 

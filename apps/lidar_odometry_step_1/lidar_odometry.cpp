@@ -1,5 +1,4 @@
 #include "lidar_odometry.h"
-#include "../console_tools/console_progress.h"
 #include "hdmapping_profiler.hpp"
 #include "laz_csv_source.h"
 #include "raw_cloud_loader.h"
@@ -9,6 +8,7 @@
 #include <Core/imu_rest_detection.h>
 #include <Core/system_info.hpp>
 #include <Fusion.h>
+#include <HDMapping/ConsoleProgress.h>
 #include <HDMapping/SessionPaths.h>
 #if defined(__GLIBC__)
 #include <malloc.h>

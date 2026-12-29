@@ -32,7 +32,8 @@
 
 #include <spdlog/spdlog.h>
 
-#include "console_progress.h"
+#include <HDMapping/ConsoleProgress.h>
+
 #include "mandeye_calibration_files.h"
 
 namespace fs = std::filesystem;

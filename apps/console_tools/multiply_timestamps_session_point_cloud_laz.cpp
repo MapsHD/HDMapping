@@ -11,7 +11,7 @@
 
 #include <spdlog/spdlog.h>
 
-#include "console_progress.h"
+#include <HDMapping/ConsoleProgress.h>
 
 bool load_pc(PointCloud& pc, const std::string& input_file_name)
 {

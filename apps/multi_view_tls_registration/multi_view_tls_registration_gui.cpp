@@ -268,7 +268,7 @@ CloudAccumulator cloud_accumulator;
 // This frame's 3D model-view-projection matrix, captured right after the
 // camera transform is set up in display() (before the projection/modelview
 // stack gets reset to the 2D screen ortho for ImGui -- see
-// raylib_widgets::end3DMatrixStack()). renderLoopClosureLabels() uses it to
+// raylib_widgets::end3DMatrixStack()). renderScanNumbers() uses it to
 // project pose world positions to screen space for DrawText, since it runs
 // after that reset (2D text needs the 2D ortho active, but still needs to
 // know where each 3D point landed on screen).
@@ -279,7 +279,7 @@ Matrix frame_mvp_3d{};
 void observationPickingRender(const ObservationPicking& observation_picking);
 void renderLoopClosure(
     PointClouds& point_clouds_container, int index_loop_closure_source, int index_loop_closure_target, int before, int after);
-void renderLoopClosureLabels(PointClouds& point_clouds_container);
+void renderScanNumbers(PointClouds& point_clouds_container);
 void drawEllipsoid(const Eigen::Matrix3d& transform, const Eigen::Vector3d& center, Color color);
 void renderGroundControlPoints(const GroundControlPoints& ground_control_points, const PointClouds& point_clouds_container);
 void renderGroundControlPointsLabels(const GroundControlPoints& ground_control_points, const PointClouds& point_clouds_container);
@@ -1065,21 +1065,37 @@ int index_end = 0;
 //! Manual loop closure draws the trajectory only from index_begin to index_end (LIO segments editor)
 bool loop_closure_trajectory_in_range = false;
 
-//! Which scan and edge numbers manual loop closure draws; the order matches the combo in loop_closure_gui()
-enum class LoopClosureNumbers
+//! Which scan numbers (and, in manual loop closure, edge numbers) are drawn; the order matches scanNumbersCombo()
+enum class ScanNumbers
 {
     None,
     All,
     InRange,
 };
-LoopClosureNumbers loop_closure_numbers = LoopClosureNumbers::None;
+ScanNumbers scan_numbers = ScanNumbers::None;
 
-//! Scans [first, last) of the index_begin - index_end range; all scans when no range is set
-static std::pair<size_t, size_t> loopClosureIndexRange(size_t scan_count)
+//! Scans [first, last) of the index_begin - index_end range
+static std::pair<size_t, size_t> scanIndexRange(size_t scan_count)
 {
-    if (index_end > index_begin && static_cast<size_t>(index_begin) < scan_count)
-        return { static_cast<size_t>(index_begin), std::min(static_cast<size_t>(index_end) + 1, scan_count) };
-    return { 0, scan_count };
+    if (index_begin < 0 || index_end < index_begin)
+        return { 0, 0 };
+    return { std::min(static_cast<size_t>(index_begin), scan_count), std::min(static_cast<size_t>(index_end) + 1, scan_count) };
+}
+
+//! Selects scan_numbers; shared by the manual loop closure and LIO segments editor windows
+static void scanNumbersCombo(const char* label)
+{
+    int numbers = static_cast<int>(scan_numbers);
+    ImGui::SetNextItemWidth(ImGuiNumberWidth);
+    if (ImGui::Combo(label, &numbers, "None\0All\0In index range\0"))
+        scan_numbers = static_cast<ScanNumbers>(numbers);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "'In index range' uses 'index from' to 'index to' of the LIO segments editor (now %d - %d).\n"
+            "Manual loop closure also shows the numbers of edges with either scan in the range.\n"
+            "The setting is shared by both windows.",
+            index_begin,
+            index_end);
 }
 
 ColorScheme csPointCloud = CS_GRAD_INTENS;
@@ -2371,16 +2387,7 @@ void loop_closure_gui()
                 index_begin,
                 index_end);
 
-        int numbers = static_cast<int>(loop_closure_numbers);
-        ImGui::SetNextItemWidth(ImGuiNumberWidth);
-        if (ImGui::Combo("Scan and edge numbers", &numbers, "None\0All\0In index range\0"))
-            loop_closure_numbers = static_cast<LoopClosureNumbers>(numbers);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(
-                "'In index range' uses 'index from' to 'index to' of the LIO segments editor (now %d - %d).\n"
-                "An edge number is shown when either of its scans is in the range.",
-                index_begin,
-                index_end);
+        scanNumbersCombo("Scan and edge numbers");
 
         ImGui::Text("Num edge extended:");
 
@@ -2466,6 +2473,8 @@ void lio_segments_gui()
         if (index_end >= session.point_clouds_container.point_clouds.size() - 1)
             index_end = session.point_clouds_container.point_clouds.size() - 1;
         ImGui::PopItemWidth();
+
+        scanNumbersCombo("Scan numbers");
 
         ImGui::Text("Selection: ");
         ImGui::SameLine();
@@ -4533,8 +4542,8 @@ void renderLoopClosure(
     // Only the LIO segments editor's index range when that is chosen and a range is set.
     size_t trail_begin = 0;
     size_t trail_end = pointClouds.size();
-    if (loop_closure_trajectory_in_range)
-        std::tie(trail_begin, trail_end) = loopClosureIndexRange(pointClouds.size());
+    if (loop_closure_trajectory_in_range && index_end > index_begin)
+        std::tie(trail_begin, trail_end) = scanIndexRange(pointClouds.size());
     const float tubeRadius = std::max(0.005f, fabsf(app_state.camera.euler.translate.z) * 0.001f);
     bool first = true;
     Vector3 prev{};
@@ -4610,7 +4619,7 @@ void renderLoopClosure(
 // Was GroundControlPoints::draw_ellipse() (core/src/ground_control_points.cpp)
 // -- a GL_LINE_LOOP quad per lat/long grid cell. rlgl's rlBegin() has no
 // LOOP/STRIP mode (only RL_LINES/RL_TRIANGLES/RL_QUADS -- see
-// renderLoopClosureLabels()'s comment for the same constraint elsewhere in
+// renderScanNumbers()'s comment for the same constraint elsewhere in
 // this file), so each cell's 4-vertex loop is emitted as 4 independent line
 // segments instead. nstd is dropped: the only caller always passed 1.0.
 void drawUncertaintyEllipse(const Eigen::Matrix3d& covar, const Eigen::Vector3d& mean, Color color)
@@ -4671,7 +4680,7 @@ void drawEllipsoid(const Eigen::Matrix3d& transform, const Eigen::Vector3d& cent
 // active, same as renderLoopClosure()'s DrawSphere/DrawCylinderEx calls --
 // no BeginMode3D needed). Name/height text labels are handled separately by
 // renderGroundControlPointsLabels() (2D screen-space DrawText, same
-// reasoning as renderLoopClosureLabels()).
+// reasoning as renderScanNumbers()).
 // Marks the GCP whose Link/Remove button is hovered in the GCP window: a sphere and a tall beacon line so it can be
 // found at any zoom, yellow for Link (plus a preview line to the picked node), red for Remove.
 static void renderHoveredGroundControlPoint(const GroundControlPoints& ground_control_points, const PointClouds& point_clouds_container)
@@ -5119,17 +5128,17 @@ namespace
     }
 } // namespace
 
-void renderLoopClosureLabels(PointClouds& point_clouds_container)
+void renderScanNumbers(PointClouds& point_clouds_container)
 {
-    if (loop_closure_numbers == LoopClosureNumbers::None)
+    if (scan_numbers == ScanNumbers::None)
         return;
 
     auto& pointClouds = point_clouds_container.point_clouds;
 
     size_t first = 0;
     size_t last = pointClouds.size();
-    if (loop_closure_numbers == LoopClosureNumbers::InRange)
-        std::tie(first, last) = loopClosureIndexRange(pointClouds.size());
+    if (scan_numbers == ScanNumbers::InRange)
+        std::tie(first, last) = scanIndexRange(pointClouds.size());
     const auto in_range = [first, last](int index)
     {
         return static_cast<size_t>(index) >= first && static_cast<size_t>(index) < last;
@@ -5143,11 +5152,29 @@ void renderLoopClosureLabels(PointClouds& point_clouds_container)
     float screenW = io.DisplaySize.x;
     float screenH = io.DisplaySize.y;
 
+    // Manual loop closure always draws scans at m_pose; the LIO segments editor can show the initial pose or a gizmo drag.
+    const auto shown_position = [&](size_t i) -> Eigen::Vector3d
+    {
+        if (!is_loop_closure_gui)
+        {
+            if (point_clouds_container.show_with_initial_pose)
+                return pointClouds[i].m_initial_pose.translation();
+            if (isGizmoDragging() && i >= static_cast<size_t>(gizmo_drag_first_index) &&
+                i - gizmo_drag_first_index < gizmo_drag_preview_poses.size())
+                return gizmo_drag_preview_poses[i - gizmo_drag_first_index].translation();
+        }
+        return pointClouds[i].m_pose.translation();
+    };
+
     for (size_t i = first; i < last; ++i)
     {
-        Vector2 screen = worldToScreen(pointClouds[i].m_pose.translation(), screenW, screenH);
+        Vector2 screen = worldToScreen(shown_position(i), screenW, screenH);
         drawOutlinedText(TextFormat("%d", static_cast<int>(i)), screen, 20, WHITE);
     }
+
+    // Edges are drawn only by manual loop closure.
+    if (!is_loop_closure_gui)
+        return;
 
     for (size_t i = 0; i < session.pose_graph_loop_closure.edges.size(); ++i)
     {
@@ -5174,9 +5201,9 @@ void renderLoopClosureLabels(PointClouds& point_clouds_container)
 
 // Was GroundControlPoints::render()'s glRasterPos3f + glutBitmapString
 // calls -- same reasoning as
-// renderLoopClosureLabels() (no matrix-anchored bitmap fonts under core
+// renderScanNumbers() (no matrix-anchored bitmap fonts under core
 // profile), projected to screen space and drawn with DrawText instead.
-// Must run after end3DMatrixStack(), like renderLoopClosureLabels().
+// Must run after end3DMatrixStack(), like renderScanNumbers().
 void renderGroundControlPointsLabels(const GroundControlPoints& ground_control_points, const PointClouds& point_clouds_container)
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -5192,7 +5219,7 @@ void renderGroundControlPointsLabels(const GroundControlPoints& ground_control_p
 
         // LiDAR center (z+h), ground plane (z) and name (z+h+0.1) sit
         // world-space centimeters apart -- at any normal zoom that's the
-        // same handful of screen pixels, so unlike renderLoopClosureLabels()
+        // same handful of screen pixels, so unlike renderScanNumbers()
         // (one label per anchor) these three share a single screen anchor
         // and stack via drawOutlinedText's `line` instead of relying on
         // their (invisible-on-screen) 3D separation.
@@ -5201,7 +5228,7 @@ void renderGroundControlPointsLabels(const GroundControlPoints& ground_control_p
         // was glColor3f(0, 0, 0) -- plain black text with no outline in the
         // GLUT original; drawOutlinedText always outlines in black, so
         // black text would vanish. WHITE instead, matching
-        // renderLoopClosureLabels()'s index labels.
+        // renderScanNumbers()'s index labels.
         drawOutlinedText(gcp.name, anchor, 22, WHITE, 2);
         drawOutlinedText(TextFormat("GCP_%d: LiDAR center", static_cast<int>(i)), anchor, 14, markColor, 1);
         drawOutlinedText(TextFormat("GCP_%d: 'plane on the ground'", static_cast<int>(i)), anchor, 14, markColor, 0);
@@ -7301,8 +7328,8 @@ void display()
     // need (see raylib_widgets::end3DMatrixStack()'s comment).
     raylib_widgets::end3DMatrixStack(io.DisplaySize.x, io.DisplaySize.y);
 
-    if (is_loop_closure_gui)
-        renderLoopClosureLabels(session.point_clouds_container);
+    if (is_loop_closure_gui || (is_lio_segments_gui && !session.control_points.is_imgui))
+        renderScanNumbers(session.point_clouds_container);
 
     if (!session.control_points.is_imgui)
         renderGroundControlPointsLabels(session.ground_control_points, session.point_clouds_container);

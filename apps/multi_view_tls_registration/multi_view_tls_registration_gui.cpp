@@ -105,9 +105,6 @@
 
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 
-#include "WGS84toCartesian/WGS84toCartesian.hpp"
-#include "wgs84_do_puwg92/wgs84_do_puwg92.h"
-
 #include <proj.h>
 #ifdef _WIN32
 // Just numeric resource IDs (IDI_ICON1 etc.) -- no windows.h needed to parse
@@ -989,7 +986,6 @@ namespace fs = std::filesystem;
 static bool show_demo_window = true;
 static bool show_another_window = false;
 
-bool gnssWithOffset = false;
 bool tumSubtractFirstPose = false;
 
 // radio button selectors
@@ -6350,48 +6346,8 @@ void display()
 
                 if (ImGui::BeginMenu("GNSS"))
                 {
-                    ImGui::MenuItem("Load with offset -> move to (0,0,0)", nullptr, &gnssWithOffset);
-
-                    if (ImGui::MenuItem("Load GNSS files and convert WGS84 to PUWG92"))
-                    {
-                        std::vector<std::string> input_file_names;
-                        input_file_names = mandeye::fd::OpenFileDialog("Load gnss files", mandeye::fd::Gnss_filter, true);
-
-                        if (input_file_names.size() > 0)
-                        {
-                            Eigen::Vector3d out_offset(0.0, 0.0, 0.0);
-                            if (!tls_registration.gnss.load_data_from_gnss_and_convert_to_92(input_file_names, out_offset, gnssWithOffset))
-                            {
-                                spdlog::error("Error loading GNSS files!");
-                            }
-                            else
-                            {
-                                session.point_clouds_container.offset_to_apply = out_offset;
-                            }
-                        }
-                    }
-
                     ImGui::MenuItem("Set WGS84 reference from 1st pose", nullptr, &tls_registration.gnss.setWGS84ReferenceFromFirstPose);
 
-                    ImGui::Text("Load & convert WGS84 to Cartesian by Mercator projection");
-
-                    if (ImGui::MenuItem("Load GNSS (deprecated)"))
-                    {
-                        std::vector<std::string> input_file_names;
-                        input_file_names = mandeye::fd::OpenFileDialog("Load gnss files", mandeye::fd::Gnss_filter, true);
-
-                        if (input_file_names.size() > 0)
-                        {
-                            if (!tls_registration.gnss.load_raw_data_from_gnss(input_file_names))
-                            {
-                                spdlog::error("Error loading GNSS files!");
-                            }
-                            if (!tls_registration.gnss.project_to_mercator_projection())
-                            {
-                                spdlog::error("Error converting WGS84 to Mercator projection!");
-                            }
-                        }
-                    }
                     if (ImGui::MenuItem("Load GNSS"))
                     {
                         std::vector<std::string> input_file_names;
@@ -6412,23 +6368,6 @@ void display()
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Load structured GNSS dataset and decode it into coordinates, using PROJ library");
 
-                    if (ImGui::MenuItem("Load NMEA (deprecated)"))
-                    {
-                        std::vector<std::string> input_file_names;
-                        input_file_names = mandeye::fd::OpenFileDialog("Load nmea files", mandeye::fd::Nmea_filter, true);
-
-                        if (input_file_names.size() > 0)
-                        {
-                            if (!tls_registration.gnss.load_raw_data_from_nmea(input_file_names))
-                                spdlog::error("Error loading NMEA files!");
-                        }
-                        if (!tls_registration.gnss.project_to_mercator_projection())
-                        {
-                            spdlog::error("Error converting WGS84 to Mercator projection!");
-                        }
-                    }
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Load raw GNSS serial output and decode it into coordinates");
                     if (ImGui::MenuItem("Load NMEA"))
                     {
                         std::vector<std::string> input_file_names;
@@ -6491,21 +6430,6 @@ void display()
                         return std::tuple(pointcloud, intensity, timestamps);
                     };
 
-                    if (ImGui::MenuItem("Save metascan points in PUWG92(dep!)"))
-                    {
-                        const auto output_file_name = mandeye::fd::SaveFileDialog(out_fn.c_str(), mandeye::fd::LAS_LAZ_filter, ".laz");
-                        const auto [pointcloud, intensity, timestamps] = prepareVisibleData();
-
-                        const auto lat = tls_registration.gnss.WGS84ReferenceLatitude;
-                        const auto lon = tls_registration.gnss.WGS84ReferenceLongitude;
-                        const auto alt = tls_registration.gnss.gnss_poses[0].alt;
-
-                        double Xpuwg92 = 0.0;
-                        double Ypuwg92 = 0.0;
-                        wgs84_do_puwg92(lat, lon, &Xpuwg92, &Ypuwg92);
-                        Eigen::Vector3d offset(Ypuwg92, Xpuwg92, alt);
-                        exportLaz(output_file_name, pointcloud, intensity, timestamps, offset.x(), offset.y(), offset.z());
-                    }
                     ImGui::Separator();
                     for (const auto& geoid : geoids)
                     {

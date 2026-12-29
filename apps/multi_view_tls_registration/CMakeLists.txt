@@ -78,8 +78,6 @@ target_include_directories(
           imgui_raylib
           rlimgui
           imguizmo_raylib
-          WGS84toCartesian
-          wgs84_do_puwg92
           unordered_dense::unordered_dense
           spdlog::spdlog
           ${PLATFORM_LASZIP_LIB}

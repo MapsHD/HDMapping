@@ -294,13 +294,6 @@ endif()
 add_subdirectory(${EXTERNAL_LIBRARIES_DIRECTORY}/plycpp)
 message(STATUS "Using external library: plycpp")
 
-add_subdirectory(${EXTERNAL_LIBRARIES_DIRECTORY}/wgs84_do_puwg92)
-message(STATUS "Using external library: wgs84_do_puwg92")
-
-add_subdirectory(${EXTERNAL_LIBRARIES_DIRECTORY}/WGS84toCartesian)
-message(STATUS "Using external library: WGS84toCartesian")
-
-
 # Compression libraries of the bag readers: LZ4 and Zstandard for mcap (MCAP chunks), bzip2 and LZ4 for
 # rosbags/Ros1Bag (ROS1 bag chunks). Linux and macOS use the system packages (apt, Homebrew). Windows has no package
 # manager for them, so they are built here as static libraries from the 3rdparty submodules.

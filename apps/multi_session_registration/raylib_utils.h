@@ -37,6 +37,9 @@ void setNewRotationCenterToClosestTrajectoryPoint(const SessionStore& sessions, 
 //! re-uploads after invalidateSessionRenderers() or when the loaded sessions change, else only scans whose pose changed.
 void syncSessionRenderers(const SessionStore& sessions);
 void invalidateSessionRenderers();
+//! Turns the RGB colors of the points on or off and re-uploads. When on, the RGB mode is selected if a loaded session
+//! has colors; sessions without colors keep the look of the "Session color" mode.
+void setRgbColors(const SessionStore& sessions, bool enabled);
 //! Releases the per-session GPU buffers; call before shutdownGL(), while the GL context exists.
 void releaseSessionRenderers();
 //! Section view: sets the clip planes of every session's ScanRenderer (see ScanRenderer::setClipPlanes()). Call

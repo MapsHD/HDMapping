@@ -25,8 +25,9 @@ namespace raylib_render_shaders
     // rather than with a fragment discard, so they are never rasterized.
     inline constexpr const char* kPointVS = R"(
 #version 330
-in vec3 vertexPosition;
-in float vertexIntensity;
+layout(location = 0) in vec3 vertexPosition;
+layout(location = 1) in float vertexIntensity;
+layout(location = 3) in vec4 vertexColor; // bound only for clouds with colours, read only by colorMode 5
 uniform mat4 mvp;
 uniform mat4 model;
 uniform float pointSize;
@@ -40,6 +41,7 @@ uniform float intersectionWidth;
 uniform int clipPlaneCount;
 uniform vec4 clipPlanes[6];
 out float fragIntensity;
+out vec3 fragRgb;
 out vec3 fragWorldPos;
 
 bool isShown(vec3 p)
@@ -66,6 +68,7 @@ void main()
     gl_Position = mvp * worldPos;
     gl_PointSize = pointSize;
     fragIntensity = vertexIntensity;
+    fragRgb = vertexColor.rgb;
     fragWorldPos = worldPos.xyz;
 
     // Behind the far plane, so the GPU clips the point before rasterization.
@@ -87,6 +90,7 @@ uniform float elevMax;
 uniform vec3 distCenter;
 uniform float distMax;
 in float fragIntensity;
+in vec3 fragRgb;
 in vec3 fragWorldPos;
 out vec4 finalColor;
 )") + raylib_widgets::kColormapsGLSL +
@@ -112,6 +116,10 @@ void main()
         // Flat color shaded by intensity. sqrt lifts the typically low-skewed intensity distribution;
         // the 0.35 floor keeps low-intensity points' hue visible.
         finalColor = vec4(pointColor.rgb * mix(0.35, 1.0, sqrt(fragIntensity)), pointColor.a);
+    }
+    else if (colorMode == 5)
+    {
+        finalColor = vec4(fragRgb, pointColor.a);
     }
     else
     {

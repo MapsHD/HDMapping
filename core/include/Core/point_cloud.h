@@ -2,6 +2,7 @@
 
 #include <Eigen/Eigen>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -99,6 +100,18 @@ public:
     //! Set by load_pc when the LAS point format has no RGB (colors stays empty). Step 2 "Save session as e57" then
     //! writes black colours for the cloud, as it did when such points were stored as black.
     bool las_without_rgb = false;
+    //! True when every point has a colour and not all of them are black (LAS files often have an RGB field left empty).
+    bool has_colors() const
+    {
+        return colors.size() == points_local.size() &&
+            std::any_of(
+                   colors.begin(),
+                   colors.end(),
+                   [](const std::array<uint8_t, 3>& c)
+                   {
+                       return c[0] || c[1] || c[2];
+                   });
+    }
     std::vector<int> points_type;
     std::vector<unsigned short> intensities;
     std::vector<double> timestamps;

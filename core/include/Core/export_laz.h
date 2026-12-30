@@ -2,12 +2,14 @@
 
 // TODO(mwlasiuk) : do this at the end (print -> spdlog) as it is .h and not cpp + hpp and that breaks some subprojects ...
 
+#include <Core/cloud_rgb.h>
 #include <Core/session.h>
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -211,13 +213,15 @@ inline bool exportLaz(
     return writer.close();
 }
 
+//! copy_rgb: copy the points' colours; otherwise they are written black if the input point format has RGB.
 inline void save_processed_pc(
     const fs::path& file_path_in,
     const fs::path& file_path_put,
     const Eigen::Affine3d& m_pose,
     const Eigen::Vector3d& offset,
     bool override_compressed = false,
-    unsigned short point_source_id = 0)
+    unsigned short point_source_id = 0,
+    bool copy_rgb = false)
 {
     std::cout << "processing: " << file_path_in << std::endl;
 
@@ -335,6 +339,8 @@ inline void save_processed_pc(
         output_point->num_extra_bytes = input_point->num_extra_bytes;
         output_point->gps_time = input_point->gps_time;
         output_point->point_source_ID = point_source_id;
+        if (copy_rgb)
+            std::copy(std::begin(input_point->rgb), std::end(input_point->rgb), output_point->rgb);
         memcpy(output_point->extra_bytes, input_point->extra_bytes, output_point->num_extra_bytes);
 
         if (laszip_write_point(laszip_writer))
@@ -442,23 +448,28 @@ inline void points_to_vector(
 //! `intersection_width` of the respective plane) to one laz file. Shared by step 2 (one session,
 //! picked via a file dialog) and step 3 (one call per session, auto-named -- see
 //! export_intersection_all_sessions() in multi_session_registration.cpp).
+//! with_rgb: write RGB if a visible scan has colours; scans without colours get grey from their intensity.
 inline void save_intersection(
     const Session& session,
     const std::string& output_las_name,
     bool xz_intersection,
     bool yz_intersection,
     bool xy_intersection,
-    double intersection_width)
+    double intersection_width,
+    bool with_rgb = false)
 {
     std::vector<Eigen::Vector3d> pointcloud;
     std::vector<unsigned short> intensity;
     std::vector<double> timestamps;
+    std::vector<std::array<uint8_t, 3>> colors;
+    with_rgb = with_rgb && any_visible_colors(session.point_clouds_container.point_clouds);
 
     for (auto& p : session.point_clouds_container.point_clouds)
     {
         if (!p.visible)
             continue;
 
+        const CloudRgb rgb(p);
         for (size_t i = 0; i < p.points_local.size(); i++)
         {
             Eigen::Vector3d vp = p.m_pose * p.points_local[i];
@@ -476,6 +487,8 @@ inline void save_intersection(
                 pointcloud.push_back(vp);
                 intensity.push_back(i < p.intensities.size() ? p.intensities[i] : 0);
                 timestamps.push_back(i < p.timestamps.size() ? p.timestamps[i] : 0.0);
+                if (with_rgb)
+                    colors.push_back(rgb.at(i));
             }
         }
     }
@@ -487,13 +500,16 @@ inline void save_intersection(
             timestamps,
             session.point_clouds_container.offset.x(),
             session.point_clouds_container.offset.y(),
-            session.point_clouds_container.offset.z()))
+            session.point_clouds_container.offset.z(),
+            nullptr,
+            &colors))
     {
         std::cerr << "problem with saving file: " << output_las_name << std::endl;
     }
 }
 
-inline bool save_all_to_las(const Session& session, std::string output_las_name, bool as_local, bool skip_ts_0)
+//! with_rgb: write RGB if a visible scan has colours; scans without colours get grey from their intensity.
+inline bool save_all_to_las(const Session& session, std::string output_las_name, bool as_local, bool skip_ts_0, bool with_rgb = false)
 {
     Eigen::Affine3d first_pose = Eigen::Affine3d::Identity();
     bool found_first_pose = false;
@@ -506,8 +522,10 @@ inline bool save_all_to_las(const Session& session, std::string output_las_name,
         std::cerr << "warning: more than 65535 scans, point_source_ID capped at 65535\n";
     }
 
+    with_rgb = with_rgb && any_visible_colors(clouds);
+
     LazWriter writer;
-    if (!writer.open(output_las_name, offset.x(), offset.y(), offset.z()))
+    if (!writer.open(output_las_name, offset.x(), offset.y(), offset.z(), with_rgb))
     {
         std::cout << "problem with saving file: " << output_las_name << std::endl;
         return false;
@@ -525,6 +543,7 @@ inline bool save_all_to_las(const Session& session, std::string output_las_name,
             }
 
             const unsigned short psid = static_cast<unsigned short>(std::min<size_t>(scan_idx, 65535));
+            const CloudRgb rgb(p);
 
             for (size_t i = 0; i < p.points_local.size(); ++i)
             {
@@ -541,7 +560,11 @@ inline bool save_all_to_las(const Session& session, std::string output_las_name,
                 unsigned short inten = (i < p.intensities.size()) ? p.intensities[i] : 0;
                 double ts = (i < p.timestamps.size()) ? p.timestamps[i] : 0.0;
 
-                if (!writer.writePoint(vp, inten, ts, offset.x(), offset.y(), offset.z(), psid))
+                std::array<uint8_t, 3> color{};
+                if (with_rgb)
+                    color = rgb.at(i);
+
+                if (!writer.writePoint(vp, inten, ts, offset.x(), offset.y(), offset.z(), psid, with_rgb ? color.data() : nullptr))
                 {
                     return false;
                 }
@@ -554,7 +577,8 @@ inline bool save_all_to_las(const Session& session, std::string output_las_name,
 
 //! Writes the visible scans of all visible sessions, in global coordinates (pose * point + session offset), to one
 //! las/laz file. point_source_ID holds the session index, so the merged cloud can be split per session again.
-inline bool save_all_sessions_to_las(const std::vector<Session>& sessions, const std::string& output_las_name)
+//! with_rgb: write RGB if a visible scan has colours; scans without colours get grey from their intensity.
+inline bool save_all_sessions_to_las(const std::vector<Session>& sessions, const std::string& output_las_name, bool with_rgb = false)
 {
     // The first visible session's offset is the file offset; other sessions are shifted to it.
     const auto first_visible = std::find_if(
@@ -576,8 +600,17 @@ inline bool save_all_sessions_to_las(const std::vector<Session>& sessions, const
         std::cerr << "warning: more than 65535 sessions, point_source_ID capped at 65535\n";
     }
 
+    with_rgb = with_rgb &&
+        std::any_of(
+                   sessions.begin(),
+                   sessions.end(),
+                   [](const Session& s)
+                   {
+                       return s.visible && any_visible_colors(s.point_clouds_container.point_clouds);
+                   });
+
     LazWriter writer;
-    if (!writer.open(output_las_name, file_offset.x(), file_offset.y(), file_offset.z()))
+    if (!writer.open(output_las_name, file_offset.x(), file_offset.y(), file_offset.z(), with_rgb))
     {
         std::cerr << "problem with saving file: " << output_las_name << std::endl;
         return false;
@@ -597,13 +630,19 @@ inline bool save_all_sessions_to_las(const std::vector<Session>& sessions, const
             if (!p.visible)
                 continue;
 
+            const CloudRgb rgb(p);
             for (size_t i = 0; i < p.points_local.size(); ++i)
             {
                 const Eigen::Vector3d vp = p.m_pose * p.points_local[i] + shift;
                 const unsigned short inten = (i < p.intensities.size()) ? p.intensities[i] : 0;
                 const double ts = (i < p.timestamps.size()) ? p.timestamps[i] : 0.0;
 
-                if (!writer.writePoint(vp, inten, ts, file_offset.x(), file_offset.y(), file_offset.z(), psid))
+                std::array<uint8_t, 3> color{};
+                if (with_rgb)
+                    color = rgb.at(i);
+
+                if (!writer.writePoint(
+                        vp, inten, ts, file_offset.x(), file_offset.y(), file_offset.z(), psid, with_rgb ? color.data() : nullptr))
                 {
                     return false;
                 }

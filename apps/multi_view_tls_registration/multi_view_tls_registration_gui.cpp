@@ -180,7 +180,8 @@ enum ColorScheme
     CS_GRAD_INTENS, // gradient based on intensity
     CS_GRAD_ELEV, // gradient based on elevation
     CS_GRAD_DIST, // gradient based on distance from rotation center
-    CS_FOLLOW // valid for trajectory
+    CS_FOLLOW, // valid for trajectory
+    CS_RGB // the points' own colors (tls_registration.rgb_colors)
 };
 
 struct AppStateBase
@@ -1114,6 +1115,8 @@ ScanColorMode scanColorModeFromScheme(ColorScheme cs)
         return ScanColorMode::Elevation;
     case CS_GRAD_DIST:
         return ScanColorMode::Distance;
+    case CS_RGB:
+        return ScanColorMode::Rgb;
     default:
         return ScanColorMode::Flat;
     }
@@ -3140,6 +3143,26 @@ static void readGnssTumFromSessionFile(const std::string& path, GNSS& gnss, TUM&
     }
 }
 
+//! Uploads all clouds after a load or a change of tls_registration.rgb_colors, and shows RGB if a cloud has colors.
+void uploadClouds()
+{
+    const auto& clouds = session.point_clouds_container.point_clouds;
+    scan_renderer.setUploadColors(tls_registration.rgb_colors);
+    scan_renderer.rebuildAll(clouds);
+
+    const bool show_rgb = tls_registration.rgb_colors &&
+        std::any_of(clouds.begin(),
+                    clouds.end(),
+                    [](const PointCloud& pc)
+                    {
+                        return pc.has_colors();
+                    });
+    if (show_rgb)
+        csPointCloud = CS_RGB;
+    else if (csPointCloud == CS_RGB)
+        csPointCloud = CS_GRAD_INTENS;
+}
+
 void loadSession(const std::string& session_file_name)
 {
     spdlog::info("Session file: '{}'", session_file_name);
@@ -3164,7 +3187,7 @@ void loadSession(const std::string& session_file_name)
 
         session_dims = session.point_clouds_container.compute_point_cloud_dimension();
 
-        scan_renderer.rebuildAll(session.point_clouds_container.point_clouds);
+        uploadClouds();
 
         // Restore the ENU projection origin and the GNSS / TUM tracks that
         // writeGnssTumToSessionFile() stored alongside the core session data.
@@ -3225,6 +3248,21 @@ void openSession()
     }
 }
 
+//! Writes a cloud to a .laz that the session refers to, with its colors if tls_registration.rgb_colors is on.
+bool exportSessionCloud(const std::string& file_name, const PointCloud& pc)
+{
+    return exportLaz(
+        file_name,
+        pc.points_local,
+        pc.intensities,
+        pc.timestamps,
+        0.0,
+        0.0,
+        0.0,
+        nullptr,
+        tls_registration.rgb_colors && pc.has_colors() ? &pc.colors : nullptr);
+}
+
 // Writes clouds that have no .laz on disk yet (laz_in_memory_only, e.g. e57 scans) into `dir`
 // and points their file_name there, so the session about to be saved references real files.
 // `visible_only` matches Session::save(..., is_subsession), which only lists visible clouds.
@@ -3237,7 +3275,7 @@ void exportInMemoryPointClouds(const fs::path& dir, bool visible_only)
 
         const std::string laz_file_name = (dir / fs::path(pc.file_name).filename()).string();
         spdlog::info("Saving in-memory point cloud to: '{}'", laz_file_name);
-        if (exportLaz(laz_file_name, pc.points_local, pc.intensities, pc.timestamps))
+        if (exportSessionCloud(laz_file_name, pc))
         {
             pc.file_name = laz_file_name;
             pc.laz_in_memory_only = false;
@@ -3317,6 +3355,8 @@ void finalizeScanSession(const std::string& sourceDir, bool fillInSession)
         session_total_number_of_points += pc.points_local.size();
 
     session_dims = session.point_clouds_container.compute_point_cloud_dimension();
+    if (tls_registration.rgb_colors)
+        uploadClouds();
 
     if (fillInSession && !session.point_clouds_container.point_clouds.empty())
     {
@@ -3403,7 +3443,7 @@ void finalizeScanSession(const std::string& sourceDir, bool fillInSession)
                     auto fpath = dir / fs::path(pc.file_name).filename();
 
                     session.point_clouds_container.point_clouds[i].file_name = fpath.string();
-                    exportLaz(fpath.string(), pc.points_local, pc.intensities, pc.timestamps);
+                    exportSessionCloud(fpath.string(), pc);
 
                     // saving terajectory file
                     auto pathtrj = dir / ("trajectory_lio_" + std::to_string(i) + ".csv");
@@ -3925,6 +3965,13 @@ void settings_gui()
 
         ImGui::Checkbox("Downsample during load", &tls_registration.is_decimate);
         ImGui::Checkbox("Loading Point Cloud Cache Mode", &session.load_cache_mode);
+        if (ImGui::Checkbox("RGB colors in las/laz (experimental)", &tls_registration.rgb_colors))
+            uploadClouds();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Show the RGB colors of clouds that have them, and write them to exported las/laz files.\n"
+                "In merged exports, clouds without colors get grey from their intensity.\n"
+                "Turn it on before 'Open las/laz' with 'Fill in session', which writes the cloud to a new file.");
 
         ImGui::Text("Bucket [m]:");
         ImGui::PushItemWidth(ImGuiNumberWidth);
@@ -6155,7 +6202,7 @@ void display()
                         spdlog::info("laz file to save: '{}'", output_file_name);
 
                         if (output_file_name.size() > 0)
-                            save_all_to_las(session, output_file_name, true, skip_ts_0);
+                            save_all_to_las(session, output_file_name, true, skip_ts_0, tls_registration.rgb_colors);
                     }
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("As one local scan transformed via inverse pose of first scan");
@@ -6166,7 +6213,7 @@ void display()
                         spdlog::info("laz file to save: '{}'", output_file_name);
 
                         if (output_file_name.size() > 0)
-                            save_all_to_las(session, output_file_name, false, skip_ts_0);
+                            save_all_to_las(session, output_file_name, false, skip_ts_0, tls_registration.rgb_colors);
                     }
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip(
@@ -6177,14 +6224,14 @@ void display()
                     {
                         std::string output_folder_name_separately = "";
                         output_folder_name_separately = mandeye::fd::SelectFolder("Choose folder");
-                        save_separately_to_las(session, output_folder_name_separately, ".laz");
+                        save_separately_to_las(session, output_folder_name_separately, ".laz", tls_registration.rgb_colors);
                     }
 
                     if (ImGui::MenuItem("Separate global scans (las)"))
                     {
                         std::string output_folder_name_separately = "";
                         output_folder_name_separately = mandeye::fd::SelectFolder("Choose folder");
-                        save_separately_to_las(session, output_folder_name_separately, ".las");
+                        save_separately_to_las(session, output_folder_name_separately, ".las", tls_registration.rgb_colors);
                     }
 
                     ImGui::EndMenu();
@@ -6474,11 +6521,15 @@ void display()
                         std::vector<Eigen::Vector3d> pointcloud;
                         std::vector<unsigned short> intensity;
                         std::vector<double> timestamps;
+                        std::vector<std::array<uint8_t, 3>> colors;
+                        const bool with_rgb =
+                            tls_registration.rgb_colors && any_visible_colors(session.point_clouds_container.point_clouds);
 
                         for (auto& p : session.point_clouds_container.point_clouds)
                         {
                             if (p.visible)
                             {
+                                const CloudRgb rgb(p);
                                 for (size_t i = 0; i < p.points_local.size(); i++)
                                 {
                                     const auto& pp = p.points_local[i];
@@ -6492,10 +6543,12 @@ void display()
                                         intensity.push_back(0);
                                     if (i < p.timestamps.size())
                                         timestamps.push_back(p.timestamps[i]);
+                                    if (with_rgb)
+                                        colors.push_back(rgb.at(i));
                                 }
                             }
                         }
-                        return std::tuple(pointcloud, intensity, timestamps);
+                        return std::tuple(pointcloud, intensity, timestamps, colors);
                     };
 
                     ImGui::Separator();
@@ -6515,9 +6568,17 @@ void display()
                         {
                             const auto output_file_name = mandeye::fd::SaveFileDialog(out_fn.c_str(), mandeye::fd::LAS_LAZ_filter, ".laz");
 
-                            const auto [pointcloud, intensity, timestamps] = prepareVisibleData();
+                            const auto [pointcloud, intensity, timestamps, colors] = prepareVisibleData();
                             const auto lla_points = tls_registration.gnss.unproject_using_proj(pointcloud);
-                            exportLazInCrs(output_file_name, lla_points, intensity, timestamps, crtName, tls_registration.gnss.geoid);
+                            exportLazInCrs(
+                                output_file_name,
+                                lla_points,
+                                intensity,
+                                timestamps,
+                                crtName,
+                                tls_registration.gnss.geoid,
+                                nullptr,
+                                &colors);
                         }
                     }
 
@@ -6772,7 +6833,8 @@ void display()
                             /*xz_intersection=*/true,
                             /*yz_intersection=*/false,
                             /*xy_intersection=*/false,
-                            session.point_clouds_container.intersection_width);
+                            session.point_clouds_container.intersection_width,
+                            tls_registration.rgb_colors);
                     }
                 }
 
@@ -6796,7 +6858,8 @@ void display()
                             /*xz_intersection=*/false,
                             /*yz_intersection=*/true,
                             /*xy_intersection=*/false,
-                            session.point_clouds_container.intersection_width);
+                            session.point_clouds_container.intersection_width,
+                            tls_registration.rgb_colors);
                     }
                 }
 
@@ -6820,7 +6883,8 @@ void display()
                             /*xz_intersection=*/false,
                             /*yz_intersection=*/false,
                             /*xy_intersection=*/true,
-                            session.point_clouds_container.intersection_width);
+                            session.point_clouds_container.intersection_width,
+                            tls_registration.rgb_colors);
                     }
                 }
 
@@ -6941,6 +7005,13 @@ void display()
                         csPointCloud = CS_GRAD_DIST;
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Per-point colormap from distance to the rotation center");
+
+                    if (ImGui::MenuItem("> RGB (experimental)", nullptr, csPointCloud == CS_RGB, tls_registration.rgb_colors))
+                        csPointCloud = CS_RGB;
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip(
+                            "The points' own colors; clouds without colors are drawn in their solid color shaded by intensity.\n"
+                            "Needs 'RGB colors in las/laz' in Settings");
 
                     ImGui::SetNextItemWidth(ImGuiNumberWidth);
                     if (ImGui::Combo(

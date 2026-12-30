@@ -1,5 +1,6 @@
 #include "qgis_export.h"
 
+#include <Core/cloud_rgb.h>
 #include <Core/georeferenced_export.h>
 
 #include <spdlog/spdlog.h>
@@ -7,13 +8,23 @@
 namespace qgis_export
 {
     bool savePointCloudsInCrs(
-        const std::string& file_name, const SessionStore& sessions, const Georeference& georeference, const std::string& crt)
+        const std::string& file_name, const SessionStore& sessions, const Georeference& georeference, const std::string& crt, bool with_rgb)
     {
         std::vector<Eigen::Vector3d> enu;
         std::vector<unsigned short> intensity;
         std::vector<double> timestamps;
         std::vector<unsigned short> point_source_ids;
+        std::vector<std::array<uint8_t, 3>> colors;
         const std::vector<SessionID> ids = sessions.loadedIds();
+        with_rgb = with_rgb &&
+            std::any_of(
+                       ids.begin(),
+                       ids.end(),
+                       [&](SessionID id)
+                       {
+                           const Session& session = sessions.at(id);
+                           return session.visible && any_visible_colors(session.point_clouds_container.point_clouds);
+                       });
         for (size_t k = 0; k < ids.size(); k++)
         {
             const Session& session = sessions.at(ids[k]);
@@ -25,12 +36,15 @@ namespace qgis_export
             {
                 if (!pc.visible)
                     continue;
+                const CloudRgb rgb(pc);
                 for (size_t i = 0; i < pc.points_local.size(); i++)
                 {
                     enu.push_back(pc.m_pose * pc.points_local[i] + offset);
                     intensity.push_back(i < pc.intensities.size() ? pc.intensities[i] : 0);
                     timestamps.push_back(i < pc.timestamps.size() ? pc.timestamps[i] : 0.0);
                     point_source_ids.push_back(psid);
+                    if (with_rgb)
+                        colors.push_back(rgb.at(i));
                 }
             }
         }
@@ -40,7 +54,7 @@ namespace qgis_export
             spdlog::error("Can't convert the points to WGS84: no georeference, no visible points, or PROJ failed");
             return false;
         }
-        return exportLazInCrs(file_name, lla, intensity, timestamps, crt, georeference.geoid, &point_source_ids);
+        return exportLazInCrs(file_name, lla, intensity, timestamps, crt, georeference.geoid, &point_source_ids, &colors);
     }
 
     bool exportGeoJson(const std::filesystem::path& folder, const ProjectControlPoints& points, const SessionStore& sessions)

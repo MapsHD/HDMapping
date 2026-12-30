@@ -111,6 +111,7 @@ struct TLSRegistration
     // Loading
     bool calculate_offset; // Whether to calculate offset to point cloud on loading
     bool is_decimate = true; // Whether to decimate point clouds on loading
+    bool rgb_colors = false; //!< Experimental: show the clouds' RGB colors and write them to las/laz files
     double bucket_x = 0.1; // Bucket size for decimation in x dimension
     double bucket_y = 0.1; // Bucket size for decimation in y dimension
     double bucket_z = 0.1; // Bucket size for decimation in z dimension
@@ -148,7 +149,7 @@ bool has_extension(const std::string file_path, const std::string extension);
 
 void initial_pose_to_identity(Session& session);
 
-void save_separately_to_las(const Session& session, fs::path outwd, std::string extension = ".las");
+void save_separately_to_las(const Session& session, fs::path outwd, std::string extension = ".las", bool with_rgb = false);
 
 void save_trajectories_to_laz(
     const Session& session,

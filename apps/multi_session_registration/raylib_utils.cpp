@@ -14,6 +14,7 @@ namespace
     const SessionStore* renderers_store = nullptr;
     PointClouds::PointCloudDimensions scene_dims{ 0, 0, 0, 0, 0, 1, 1, 1, 1 };
     ScanColorMode color_mode = ScanColorMode::FlatIntensity;
+    bool rgb_enabled = false;
 
     CloudAccumulator accumulator;
     int renderers_generation = 0; //!< counts full rebuilds of the renderers
@@ -246,6 +247,7 @@ void syncSessionRenderers(const SessionStore& sessions)
         const Session& s = sessions.at(id);
         auto renderer = std::make_unique<ScanRenderer>();
         renderer->init();
+        renderer->setUploadColors(rgb_enabled);
         renderer->rebuildAll(s.point_clouds_container.point_clouds);
         renderers.emplace(id, std::move(renderer));
 
@@ -273,6 +275,21 @@ void syncSessionRenderers(const SessionStore& sessions)
 void invalidateSessionRenderers()
 {
     renderers_valid = false;
+}
+
+void setRgbColors(const SessionStore& sessions, bool enabled)
+{
+    rgb_enabled = enabled;
+    bool has_colors = false;
+    for (const SessionID id : sessions.loadedIds())
+        for (const auto& pc : sessions.at(id).point_clouds_container.point_clouds)
+            has_colors = has_colors || pc.has_colors();
+
+    if (enabled && has_colors)
+        color_mode = ScanColorMode::Rgb;
+    else if (color_mode == ScanColorMode::Rgb)
+        color_mode = ScanColorMode::FlatIntensity;
+    invalidateSessionRenderers();
 }
 
 void releaseSessionRenderers()
@@ -623,12 +640,16 @@ void pointsColorMenu()
         { "> By intensity (gradient)", ScanColorMode::Intensity, "Per-point jet colormap from LAS/LAZ intensity" },
         { "> By height (gradient)", ScanColorMode::Elevation, "Per-point jet colormap from world Z, over all sessions" },
         { "> By distance (gradient)", ScanColorMode::Distance, "Per-point jet colormap from distance to the rotation center" },
+        { "> RGB (experimental)",
+          ScanColorMode::Rgb,
+          "The points' own colors; sessions without colors are drawn as in 'Session color'.\n"
+          "Needs 'RGB colors in las/laz' in Settings" },
     };
     for (const auto& [label, mode, tooltip] : items)
     {
-        if (ImGui::MenuItem(label, nullptr, color_mode == mode))
+        if (ImGui::MenuItem(label, nullptr, color_mode == mode, mode != ScanColorMode::Rgb || rgb_enabled))
             color_mode = mode;
-        if (ImGui::IsItemHovered())
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("%s", tooltip);
     }
     ImGui::EndMenu();

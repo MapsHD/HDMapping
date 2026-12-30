@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include <Core/e57_utils.h>
+#include <Core/export_laz.h>
 #include <Core/point_cloud.h>
 
 #include <laszip/laszip_api.h>
@@ -149,4 +150,38 @@ TEST_CASE("PointCloud::load_pc rejects a truncated LAS point")
     CHECK_FALSE(pc.load_pc(path.string(), false));
     CHECK(std::filesystem::remove(path));
     CHECK(std::filesystem::remove(folder));
+}
+
+TEST_CASE("save_all_to_las: RGB is written only on request, grey for clouds without colours")
+{
+    Session session;
+    auto& clouds = session.point_clouds_container.point_clouds;
+    clouds.resize(2);
+    for (auto& pc : clouds)
+    {
+        pc.points_local = { Eigen::Vector3d(0, 0, 0), Eigen::Vector3d(1, 0, 0) };
+        pc.intensities = { 10, 20 };
+        pc.timestamps = { 1.0, 2.0 };
+    }
+    clouds[0].colors = { { 0, 0, 0 }, { 1, 128, 255 } };
+    clouds[1].colors = { { 0, 0, 0 }, { 0, 0, 0 } };
+    CHECK(clouds[0].has_colors());
+    CHECK_FALSE(clouds[1].has_colors());
+
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "hdmapping_test_save_all_to_las_colors.laz";
+    PointCloud pc;
+
+    REQUIRE(save_all_to_las(session, path.string(), false, false));
+    REQUIRE(pc.load_pc(path.string(), false));
+    CHECK(pc.las_without_rgb);
+
+    REQUIRE(save_all_to_las(session, path.string(), false, false, true));
+    REQUIRE(pc.load_pc(path.string(), false));
+    REQUIRE(pc.colors.size() == 4);
+    CHECK(pc.colors[0] == std::array<uint8_t, 3>{ 0, 0, 0 });
+    CHECK(pc.colors[1] == std::array<uint8_t, 3>{ 1, 128, 255 });
+    CHECK(pc.colors[2] == std::array<uint8_t, 3>{ 89, 89, 89 }); // lowest intensity: 0.35 * 255
+    CHECK(pc.colors[3] == std::array<uint8_t, 3>{ 255, 255, 255 }); // highest intensity
+
+    std::filesystem::remove(path);
 }

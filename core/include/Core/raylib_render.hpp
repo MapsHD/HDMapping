@@ -49,6 +49,7 @@ enum class ScanColorMode
     Elevation, // colormap by world-space Z, normalized over [elevationMin, elevationMax]
     Distance, // colormap by distance from distanceCenter, normalized over [0, distanceMax]
     FlatIntensity, // pc.render_color shaded by normalized intensity (keeps per-scan colors distinguishable)
+    Rgb, // the points' own colors; scans without uploaded colors (see setUploadColors()) are drawn as FlatIntensity
 };
 
 //! One of `count` equal, interleaved parts of the points a draw call would show; the parts together are all of them.
@@ -141,6 +142,13 @@ public:
 
     static constexpr int kMaxClipPlanes = 6;
     void setClipPlanes(const Eigen::Vector4d* planes, int count);
+
+    //! Whether rebuild() uploads the colors of clouds that have them (4 more bytes per point), for ScanColorMode::Rgb.
+    //! Off by default. Applies to later rebuilds.
+    void setUploadColors(bool upload)
+    {
+        uploadColors_ = upload;
+    }
 
     void setColormap(int colormap)
     {
@@ -288,6 +296,7 @@ private:
     struct CloudGPU
     {
         std::vector<raylib_widgets::PointBufferPart> parts;
+        std::vector<unsigned int> colorVbos; //!< RGBA8 buffer of each part; empty when the cloud has no uploaded colors
         size_t count = 0;
         Eigen::Affine3d lastPose = Eigen::Affine3d::Identity();
         bool hasPose = false;
@@ -296,6 +305,7 @@ private:
     };
 
     void unload(CloudGPU& cloud);
+    static int shaderColorMode(const CloudGPU& cloud, ScanColorMode colorMode);
 
     // GPU cache for one scan's trajectory point positions (drawTrajectories())
     // -- a position-only VBO drawn with GL_POINTS, rebuilt only when stale.
@@ -342,6 +352,7 @@ private:
     float clipPlanes_[kMaxClipPlanes * 4] = {};
     int clipPlaneCount_ = 0;
     int colormap_ = 0;
+    bool uploadColors_ = false;
     int revision_ = 0;
     mutable int lastDrawCallCount_ = 0;
     mutable int lastVertexCount_ = 0;

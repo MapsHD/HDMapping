@@ -36,15 +36,21 @@ namespace
     // Bytes per vertex in the uploaded buffer (xyz position + intensity).
     constexpr int kVertexStride = 4 * sizeof(float);
 
+    // Per-point colors (RGBA8) are in a buffer of their own, so clouds without colors take no extra memory.
+    constexpr int kColorLocation = 3;
+    constexpr int kColorStride = 4;
+
     // Draws `part` of every stride-th vertex of a scan's buffers, by widening the attribute stride and offset; the
     // point shader must be enabled. Returns the number of vertices drawn.
-    int drawCloudBuffers(const std::vector<raylib_widgets::PointBufferPart>& buffers, int stride, PointPart part)
+    int drawCloudBuffers(
+        const std::vector<raylib_widgets::PointBufferPart>& buffers, const std::vector<unsigned int>& colorVbos, int stride, PointPart part)
     {
         const int first = part.index * stride;
         const int step = part.count * stride;
         int drawn = 0;
-        for (const auto& buffer : buffers)
+        for (size_t b = 0; b < buffers.size(); ++b)
         {
+            const auto& buffer = buffers[b];
             if (first >= buffer.count)
             {
                 continue;
@@ -56,6 +62,12 @@ namespace
             rlEnableVertexAttribute(0);
             rlSetVertexAttribute(1, 1, RL_FLOAT, false, step * kVertexStride, first * kVertexStride + 3 * sizeof(float));
             rlEnableVertexAttribute(1);
+            if (!colorVbos.empty())
+            {
+                rlEnableVertexBuffer(colorVbos[b]);
+                rlSetVertexAttribute(kColorLocation, 4, RL_UNSIGNED_BYTE, true, step * kColorStride, first * kColorStride);
+                rlEnableVertexAttribute(kColorLocation);
+            }
 
             const int count = (buffer.count - first + step - 1) / step;
             glDrawArrays(GL_POINTS, 0, count);
@@ -128,7 +140,17 @@ void ScanRenderer::shutdown()
 void ScanRenderer::unload(CloudGPU& cloud)
 {
     raylib_widgets::unloadPointBufferParts(cloud.parts);
+    for (const unsigned int vbo : cloud.colorVbos)
+        rlUnloadVertexBuffer(vbo);
+    cloud.colorVbos.clear();
     cloud.count = 0;
+}
+
+int ScanRenderer::shaderColorMode(const CloudGPU& cloud, ScanColorMode colorMode)
+{
+    if (colorMode == ScanColorMode::Rgb && cloud.colorVbos.empty())
+        colorMode = ScanColorMode::FlatIntensity;
+    return static_cast<int>(colorMode);
 }
 
 void ScanRenderer::syncCount(const std::vector<PointCloud>& pointClouds)
@@ -200,6 +222,20 @@ void ScanRenderer::rebuild(size_t index, const PointCloud& pc)
 
     gpu.count = data.size() / 4;
     gpu.parts = raylib_widgets::uploadPointBufferParts(data.data(), gpu.count, { 3, 1 });
+    if (uploadColors_ && pc.has_colors())
+    {
+        std::vector<unsigned char> rgba;
+        size_t first = 0;
+        for (const auto& buffer : gpu.parts)
+        {
+            rgba.clear();
+            rgba.reserve(static_cast<size_t>(buffer.count) * kColorStride);
+            for (size_t i = first; i < first + buffer.count; ++i)
+                rgba.insert(rgba.end(), { pc.colors[i][0], pc.colors[i][1], pc.colors[i][2], 255 });
+            gpu.colorVbos.push_back(rlLoadVertexBuffer(rgba.data(), static_cast<int>(rgba.size()), false));
+            first += buffer.count;
+        }
+    }
     gpu.lastPose = pc.m_pose;
     gpu.hasPose = true;
 }
@@ -341,14 +377,14 @@ void ScanRenderer::draw(
             color[2] = pc.render_color[2];
             color[3] = 1.0f;
             // Matches the shader's colorMode branches (0=flat, 1=intensity,
-            // 2=elevation, 3=distance, 4=flat shaded by intensity) exactly, since ScanColorMode's
+            // 2=elevation, 3=distance, 4=flat shaded by intensity, 5=rgb) exactly, since ScanColorMode's
             // enumerator order was chosen to match.
-            colorModeInt = static_cast<int>(colorMode);
+            colorModeInt = shaderColorMode(gpu, colorMode);
         }
         rlSetUniform(locColor_, color, RL_SHADER_UNIFORM_VEC4, 1);
         rlSetUniform(locColorMode_, &colorModeInt, RL_SHADER_UNIFORM_INT, 1);
 
-        lastVertexCount_ += drawCloudBuffers(gpu.parts, stride, part);
+        lastVertexCount_ += drawCloudBuffers(gpu.parts, gpu.colorVbos, stride, part);
         lastDrawCallCount_ += static_cast<int>(gpu.parts.size());
     }
 
@@ -455,7 +491,7 @@ void ScanRenderer::drawCachedWithTransform(
     Matrix mvp = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
 
     float colorF[4] = { color.r / 255.f, color.g / 255.f, color.b / 255.f, color.a / 255.f };
-    int colorModeInt = static_cast<int>(colorMode);
+    int colorModeInt = shaderColorMode(gpu, colorMode);
 
     rlEnableShader(shader_.id);
     rlSetUniformMatrix(locMVP_, mvp);
@@ -487,7 +523,7 @@ void ScanRenderer::drawCachedWithTransform(
     if (clipPlaneCount_ > 0)
         rlSetUniform(locClipPlanes_, clipPlanes_, RL_SHADER_UNIFORM_VEC4, clipPlaneCount_);
 
-    drawCloudBuffers(gpu.parts, std::max(1, decimateStride), part);
+    drawCloudBuffers(gpu.parts, gpu.colorVbos, std::max(1, decimateStride), part);
     rlDisableShader();
 }
 

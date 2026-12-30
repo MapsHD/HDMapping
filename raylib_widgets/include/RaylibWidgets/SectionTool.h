@@ -19,7 +19,7 @@ namespace raylib_widgets
 
         //! Draws the window while `open`. The first time, places the planes around `center`.
         void gui(const Eigen::Vector3d& center);
-        //! Draws the planes and the gizmo of the selected plane while `open`. Call inside the ImGui frame, with the
+        //! Draws the shown planes and the gizmo of the selected plane while `open`. Call inside the ImGui frame, with the
         //! 3D projection and modelview still set. Without `gizmo_enabled` the gizmo is drawn disabled (grey) and
         //! ignores the mouse, e.g. while a left click picks points.
         void draw3D(const OrbitCamera& camera, bool gizmo_enabled = true);
@@ -37,7 +37,8 @@ namespace raylib_widgets
 
         struct Plane
         {
-            bool used = true;
+            bool used = true; //!< cuts the points
+            bool show = true; //!< drawn in 3D; a hidden plane still cuts
             bool flip = false;
             Eigen::Affine3d local_pose = Eigen::Affine3d::Identity(); //!< relative to slab_pose_
         };

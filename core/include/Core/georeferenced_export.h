@@ -2,6 +2,8 @@
 
 #include <Eigen/Core>
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,7 +12,8 @@
 
 //! Writes WGS84 points (latitude, longitude, ellipsoid height) to a LAS/LAZ file in `crt`, one of CRTs::SupportedCRTs,
 //! with heights above `geoid` (one of GNSS::get_available_geoids(); the ellipsoid if empty). The CRS's EPSG code goes
-//! in the header. `point_source_ids` is optional. Returns false, after logging why, if conversion or writing fails.
+//! in the header. `point_source_ids` is optional, as are `colors` (one per point, or empty). Returns false, after logging why, if
+//! conversion or writing fails.
 bool exportLazInCrs(
     const std::string& file_name,
     const std::vector<Eigen::Vector3d>& lla,
@@ -18,7 +21,8 @@ bool exportLazInCrs(
     const std::vector<double>& timestamps,
     const std::string& crt,
     const std::string& geoid,
-    const std::vector<unsigned short>* point_source_ids = nullptr);
+    const std::vector<unsigned short>* point_source_ids = nullptr,
+    const std::vector<std::array<uint8_t, 3>>* colors = nullptr);
 
 //! A GeoJSON feature: a Point with one vertex, a LineString with more. Vertices are WGS84 (latitude, longitude,
 //! ellipsoid height).

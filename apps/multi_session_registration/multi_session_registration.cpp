@@ -175,6 +175,8 @@ double bucket_x = 0.1;
 double bucket_y = 0.1;
 double bucket_z = 0.1;
 bool calculate_offset = false;
+//! Experimental: show the points' RGB colors and write them to las/laz files
+bool rgb_colors = false;
 ObservationPicking observation_picking;
 int index_loop_closure_source = -1;
 int index_loop_closure_target = -1;
@@ -1829,7 +1831,7 @@ void export_intersection_all_sessions(bool xz_intersection, bool yz_intersection
         std::string laz_path = (dir / (folder_name + suffix)).string();
 
         std::cout << "Saving intersection to LAZ: " << laz_path << std::endl;
-        save_intersection(sessions.at(id), laz_path, xz_intersection, yz_intersection, xy_intersection, gui_intersection_width);
+        save_intersection(sessions.at(id), laz_path, xz_intersection, yz_intersection, xy_intersection, gui_intersection_width, rgb_colors);
     }
 
     std::cout << "Finished saving all intersections to .laz files." << std::endl;
@@ -2367,7 +2369,7 @@ void finishLoadingSessions()
     }
 
     assignDistinctSessionColors(sessions);
-    invalidateSessionRenderers();
+    setRgbColors(sessions, rgb_colors);
 
     for (const SessionID id : sessions.loadedIds())
     {
@@ -2691,6 +2693,13 @@ void settings_gui()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(zText);
         ImGui::PopItemWidth();
+
+        if (ImGui::Checkbox("RGB colors in las/laz (experimental)", &rgb_colors))
+            setRgbColors(sessions, rgb_colors);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Show the RGB colors of sessions that have them, and write them to exported las/laz files.\n"
+                "In merged exports, sessions without colors get grey from their intensity.");
 
         ImGui::NewLine();
 
@@ -3866,7 +3875,7 @@ void display()
                     const bool saved = sessions.withLoadedVector(
                         [&](std::vector<Session>& loaded)
                         {
-                            return save_all_sessions_to_las(loaded, output_file_name);
+                            return save_all_sessions_to_las(loaded, output_file_name, rgb_colors);
                         });
                     if (saved)
                         std::cout << "Saved: " << output_file_name << std::endl;
@@ -3901,7 +3910,8 @@ void display()
                         const std::string output_file_name = mandeye::fd::SaveFileDialog(
                             "Save all point clouds as single LAZ", mandeye::fd::LAS_LAZ_filter, ".laz", "all_sessions_" + crt + ".laz");
                         if (!output_file_name.empty() &&
-                            !qgis_export::savePointCloudsInCrs(output_file_name, sessions, project_control_points.georeference, crt))
+                            !qgis_export::savePointCloudsInCrs(
+                                output_file_name, sessions, project_control_points.georeference, crt, rgb_colors))
                             pfd::message(
                                 "Export failed",
                                 "Could not write '" + output_file_name + "', see the log.",

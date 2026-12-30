@@ -69,8 +69,14 @@ namespace raylib_widgets
             ImGui::PushID(i);
 
             ImGui::Checkbox("", &plane.used);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Cut the points with this plane");
             ImGui::SameLine();
             ImGui::Text("Plane %d", i + 1);
+            ImGui::SameLine();
+            ImGui::Checkbox("Show", &plane.show);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Draw the plane; a hidden plane still cuts the points. 'No gizmo' hides the gizmo");
             ImGui::SameLine();
             ImGui::RadioButton("Gizmo", &gizmo_plane_, i);
             ImGui::SameLine();
@@ -114,7 +120,7 @@ namespace raylib_widgets
         for (int i = 0; i < kPlaneCount; i++)
         {
             const Plane& plane = planes_[i];
-            if (!plane.used)
+            if (!plane.used || !plane.show)
                 continue;
 
             const Eigen::Affine3d pose = planeWorldPose(i);

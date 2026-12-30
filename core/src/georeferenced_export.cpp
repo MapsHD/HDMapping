@@ -13,7 +13,8 @@ bool exportLazInCrs(
     const std::vector<double>& timestamps,
     const std::string& crt,
     const std::string& geoid,
-    const std::vector<unsigned short>* point_source_ids)
+    const std::vector<unsigned short>* point_source_ids,
+    const std::vector<std::array<uint8_t, 3>>* colors)
 {
     if (lla.empty())
     {
@@ -33,7 +34,7 @@ bool exportLazInCrs(
     const int epsg = GNSS::crtEpsgCode(crt, lla.front().x(), lla.front().y());
     spdlog::info(
         "Saving {} points to '{}' in {} (EPSG:{}), heights: {}", points.size(), file_name, crt, epsg, geoid.empty() ? "ellipsoid" : geoid);
-    return exportLaz(file_name, points, intensity, timestamps, offset.x(), offset.y(), offset.z(), point_source_ids, nullptr, epsg);
+    return exportLaz(file_name, points, intensity, timestamps, offset.x(), offset.y(), offset.z(), point_source_ids, colors, epsg);
 }
 
 bool writeGeoJson(const std::filesystem::path& path, const std::vector<GeoJsonFeature>& features)

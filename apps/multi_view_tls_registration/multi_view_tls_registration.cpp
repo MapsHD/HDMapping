@@ -26,7 +26,7 @@ void initial_pose_to_identity(Session& session)
     }
 }
 
-void save_separately_to_las(const Session& session, fs::path outwd, std::string extension)
+void save_separately_to_las(const Session& session, fs::path outwd, std::string extension, bool with_rgb)
 {
     const auto& clouds = session.point_clouds_container.point_clouds;
     if (clouds.size() > 65535)
@@ -46,7 +46,7 @@ void save_separately_to_las(const Session& session, fs::path outwd, std::string 
             std::cout << "file_out: " << file_path_put << std::endl;
             std::cout << "start save_processed_pc" << std::endl;
             bool compressed = (extension == ".laz");
-            save_processed_pc(file_path_in, file_path_put, p.m_pose, session.point_clouds_container.offset, compressed, psid);
+            save_processed_pc(file_path_in, file_path_put, p.m_pose, session.point_clouds_container.offset, compressed, psid, with_rgb);
             std::cout << "save_processed_pc finished" << std::endl;
         }
     }
@@ -744,19 +744,19 @@ void run_multi_view_tls_registration(std::string input_file_name, TLSRegistratio
 
     if (tls_registration.save_laz)
     {
-        save_all_to_las(session, (outwd / "all_step_2.laz").string(), false, true);
+        save_all_to_las(session, (outwd / "all_step_2.laz").string(), false, true, tls_registration.rgb_colors);
     }
     if (tls_registration.save_las)
     {
-        save_all_to_las(session, (outwd / "all_step_2.las").string(), false, true);
+        save_all_to_las(session, (outwd / "all_step_2.las").string(), false, true, tls_registration.rgb_colors);
     }
     if (tls_registration.save_as_separate_las)
     {
-        save_separately_to_las(session, outwd, ".las");
+        save_separately_to_las(session, outwd, ".las", tls_registration.rgb_colors);
     }
     if (tls_registration.save_as_separate_laz)
     {
-        save_separately_to_las(session, outwd, ".laz");
+        save_separately_to_las(session, outwd, ".laz", tls_registration.rgb_colors);
     }
 
     if (tls_registration.save_trajectories_laz)

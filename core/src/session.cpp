@@ -18,6 +18,37 @@ bool Session::is_point_cloud_file(const std::string& file_name)
     return ext == ".laz" || ext == ".las";
 }
 
+void Session::clear()
+{
+    is_ground_truth = false;
+
+    point_clouds_container.point_clouds.clear();
+    point_clouds_container.offset.setZero();
+    point_clouds_container.offset_to_apply.setZero();
+    point_clouds_container.folder_name.clear();
+    point_clouds_container.out_folder_name.clear();
+    point_clouds_container.poses_file_name.clear();
+    point_clouds_container.initial_poses_file_name.clear();
+    point_clouds_container.out_poses_file_name.clear();
+
+    pose_graph_loop_closure.edges.clear();
+    pose_graph_loop_closure.index_active_edge = 0;
+    pose_graph_loop_closure.manipulate_active_edge = false;
+    pose_graph_loop_closure.gizmo = false;
+    pose_graph_loop_closure.icp_failed_edges.clear();
+    pose_graph_loop_closure.icp_all_edges_count = 0;
+    pose_graph_loop_closure.icp_all_edges_run = {};
+    pose_graph_loop_closure.icp_uncertainty.edge = -1;
+
+    ground_control_points.gpcs.clear();
+    ground_control_points.picking_mode_index_to_node_inner = -1;
+    ground_control_points.picking_mode_index_to_node_outer = -1;
+
+    control_points.cps.clear();
+    control_points.index_picked_point = -1;
+    control_points.index_pose = 0;
+}
+
 bool Session::load_from_point_cloud(
     const std::string& file_name, bool is_decimate, double bucket_x, double bucket_y, double bucket_z, bool calculate_offset)
 {
@@ -77,12 +108,13 @@ bool Session::load_from_point_cloud(
 
 bool Session::load(const std::string& file_name, bool is_decimate, double bucket_x, double bucket_y, double bucket_z, bool calculate_offset)
 {
+    clear();
+
     if (is_point_cloud_file(file_name))
         return load_from_point_cloud(file_name, is_decimate, bucket_x, bucket_y, bucket_z, calculate_offset);
 
     this->session_file_name = file_name;
     std::cout << "Loading file: '" << file_name << "'" << std::endl;
-    // point_clouds_container.point_clouds.clear();
 
     std::string folder_name;
     std::string out_folder_name;

@@ -30,7 +30,10 @@ public:
     GroundControlPoints ground_control_points;
     ControlPoints control_points;
 
-    // file_name is a session (*.mjs, *.json) or a single point cloud (*.laz, *.las), see load_from_point_cloud
+    //! Removes everything that belongs to the loaded session: scans, offsets, edges, GCPs and CPs. Display settings stay.
+    void clear();
+    // file_name is a session (*.mjs, *.json) or a single point cloud (*.laz, *.las), see load_from_point_cloud.
+    // Replaces the session loaded before; after a failure the session is not usable.
     bool load(const std::string& file_name, bool is_decimate, double bucket_x, double bucket_y, double bucket_z, bool calculate_offset);
     // Builds a session in memory from one point cloud: identity pose, one identity trajectory node, no session files
     bool load_from_point_cloud(

@@ -8,6 +8,7 @@
 #include <Core/raylib_utils.hpp>
 #include <Core/session.h>
 
+#include "multi_session_factor_graph.h"
 #include "project_control_points.h"
 #include "session_store.h"
 
@@ -74,3 +75,5 @@ CloudAccumulator& cloudAccumulator();
 void assignDistinctSessionColors(SessionStore& sessions);
 //! ImGui text of the session's ID in the session's color (Settings window); default text color if it is not loaded.
 void textSessionId(const SessionStore& sessions, SessionID id);
+//! The edge's labels on one line, each as a rounded chip in the label's color.
+void edgeLabelChips(const Edge& edge);

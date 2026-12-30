@@ -690,3 +690,29 @@ void textSessionId(const SessionStore& sessions, SessionID id)
     else
         ImGui::TextUnformatted(text.c_str());
 }
+
+void edgeLabelChips(const Edge& edge)
+{
+    const float pad_x = ImGui::GetFontSize() * 0.5f;
+    bool first = true;
+    for (const EdgeLabelInfo& info : kEdgeLabels)
+    {
+        if (!edge.labels.contains(info.label))
+            continue;
+        if (!first)
+            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        first = false;
+
+        const ImVec2 text_size = ImGui::CalcTextSize(info.title);
+        const ImVec2 size(text_size.x + 2.0f * pad_x, text_size.y);
+        const ImVec2 min = ImGui::GetCursorScreenPos();
+        const ImVec2 max(min.x + size.x, min.y + size.y);
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        draw_list->AddRectFilled(min, max, ImGui::GetColorU32(ImVec4(info.color[0], info.color[1], info.color[2], 1.0f)), size.y * 0.5f);
+        draw_list->AddText(ImVec2(min.x + pad_x, min.y), IM_COL32_WHITE, info.title);
+        ImGui::Dummy(size);
+    }
+    // Keeps the line, so a following SameLine() works for an edge without labels.
+    if (first)
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
+}

@@ -466,20 +466,27 @@ void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajecto
     for (const Eigen::Vector4d& plane : clip_planes)
         state.insert(state.end(), plane.data(), plane.data() + 4);
 
+    const auto color_of = [](const PosedScan& scan)
+    {
+        return scan.color ? scan.color->data()
+                          : renderers_store->at(scan.session).point_clouds_container.point_clouds.at(scan.index).render_color;
+    };
+
     size_t points = 0;
     for (const PosedScan& scan : scans)
     {
         const PointClouds& pcc = renderers_store->at(scan.session).point_clouds_container;
         const PointCloud& pc = pcc.point_clouds.at(scan.index);
+        const float* color = color_of(scan);
         state.insert(
             state.end(),
             { double(scan.session),
               double(scan.index),
               double(pc.visible),
               double(pc.point_size),
-              pc.render_color[0],
-              pc.render_color[1],
-              pc.render_color[2],
+              color[0],
+              color[1],
+              color[2],
               double(pcc.xz_intersection),
               double(pcc.yz_intersection),
               double(pcc.xy_intersection),
@@ -499,7 +506,7 @@ void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajecto
                 scan.index,
                 scan.pose,
                 /*decimate=*/1,
-                pcc.point_clouds.at(scan.index).render_color,
+                color_of(scan),
                 /*useSceneColorMode=*/false,
                 pcc.xz_intersection,
                 pcc.yz_intersection,
@@ -511,11 +518,7 @@ void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajecto
     accumulator.render(std::move(state), points, /*decimate=*/1, draw);
 
     for (const PosedScan& scan : scans)
-        renderScanTrajectory(
-            scan.session,
-            scan.index,
-            reduce_trajectory,
-            renderers_store->at(scan.session).point_clouds_container.point_clouds.at(scan.index).render_color);
+        renderScanTrajectory(scan.session, scan.index, reduce_trajectory, color_of(scan));
 }
 
 void renderScanTrajectory(SessionID session_id, int index, int reduce_trajectory, const float color[3])

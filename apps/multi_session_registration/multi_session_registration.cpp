@@ -122,7 +122,7 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", "Q", "" },
                                                          { "", SHORTCUT_CTRL "+Q", "" },
                                                          { "", "R", "" },
-                                                         { "", SHORTCUT_CTRL "+R", "Random colors per session" },
+                                                         { "", SHORTCUT_CTRL "+R", "Random colors (loop closure: target cloud)" },
                                                          { "", "Shift+R", "" },
                                                          { "", "S", "" },
                                                          { "", SHORTCUT_CTRL "+S", "Save project" },
@@ -199,6 +199,9 @@ bool is_instrument_offset_gui = false;
 bool is_loop_closure_candidates_gui = false;
 bool is_loop_closure_gui = false;
 bool prev_is_loop_closure_gui = false;
+//! Loop closure view: color of the second (target) cloud, picked with Ctrl+R; forgotten when the view is closed.
+//! Without it the target cloud has its session's color, or a contrasting one if both clouds are of one session.
+std::optional<std::array<float, 3>> loop_closure_target_color;
 bool remove_gui = false;
 NDT ndt;
 
@@ -3654,20 +3657,37 @@ void display()
     {
         std::vector<PosedScan> scans;
         // Scan `center` of the session and its num_edge_extended_before/after neighbours, moved by `motion`.
-        const auto add_scans = [&](SessionID session, int center, const Eigen::Affine3d& motion)
+        const auto add_scans =
+            [&](SessionID session, int center, const Eigen::Affine3d& motion, std::optional<std::array<float, 3>> color = std::nullopt)
         {
             const auto& point_clouds = sessions.at(session).point_clouds_container.point_clouds;
             for (int i = center - num_edge_extended_before; i <= center + num_edge_extended_after; i++)
             {
                 if (i >= 0 && i < static_cast<int>(point_clouds.size()))
-                    scans.push_back({ session, i, motion * point_clouds[i].m_pose });
+                    scans.push_back({ session, i, motion * point_clouds[i].m_pose, color });
             }
+        };
+        // Two clouds of one session would have the same color: the target one gets the complement of the session's
+        // color, or orange where the complement is too close to it (greys).
+        const auto target_color = [&](SessionID session_from, SessionID session_to) -> std::optional<std::array<float, 3>>
+        {
+            if (loop_closure_target_color || session_from != session_to)
+                return loop_closure_target_color;
+            const float* c = sessions.at(session_to).render_color;
+            const std::array<float, 3> complement{ 1.0f - c[0], 1.0f - c[1], 1.0f - c[2] };
+            const float contrast =
+                std::max({ std::abs(complement[0] - c[0]), std::abs(complement[1] - c[1]), std::abs(complement[2] - c[2]) });
+            return contrast < 0.4f ? std::array<float, 3>{ 1.0f, 0.5f, 0.0f } : complement;
         };
 
         if (!manipulate_active_edge)
         {
             add_scans(first_session_id, index_loop_closure_source, Eigen::Affine3d::Identity());
-            add_scans(second_session_id, index_loop_closure_target, Eigen::Affine3d::Identity());
+            add_scans(
+                second_session_id,
+                index_loop_closure_target,
+                Eigen::Affine3d::Identity(),
+                target_color(first_session_id, second_session_id));
         }
         else if (!edges.empty())
         {
@@ -3683,7 +3703,11 @@ void display()
             const Eigen::Affine3d m_trg = m_src * affine_matrix_from_pose_tait_bryan(edge.relative_pose_tb);
 
             add_scans(edge.session_id_from, index_loop_closure_source, m_src * scans_from.at(index_loop_closure_source).m_pose.inverse());
-            add_scans(edge.session_id_to, index_loop_closure_target, m_trg * scans_to.at(index_loop_closure_target).m_pose.inverse());
+            add_scans(
+                edge.session_id_to,
+                index_loop_closure_target,
+                m_trg * scans_to.at(index_loop_closure_target).m_pose.inverse(),
+                target_color(edge.session_id_from, edge.session_id_to));
         }
         renderScansAtPoses(scans, viewer_reduce_rendered_trajectory);
 
@@ -4097,7 +4121,10 @@ void display()
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
                 remove_gui = true;
 
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false)) // random colors per session
+        // Loop closure view: a random color for the target cloud only; the sessions keep their colors (Settings).
+        if (is_loop_closure_gui && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false))
+            loop_closure_target_color = { float(rand() % 255) / 255.0f, float(rand() % 255) / 255.0f, float(rand() % 255) / 255.0f };
+        else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false)) // random colors per session
         {
             for (const SessionID id : sessions.loadedIds())
             {
@@ -4839,14 +4866,6 @@ void display()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Manually connect overlapping scan sections");
 
-            if (ImGui::MenuItem("Remove all edges", nullptr, false, !edges.empty()))
-            {
-                pushUndo("Remove all edges");
-                edges.clear();
-                edge_gizmo = false;
-                manipulate_active_edge = false;
-                index_active_edge = -1;
-            }
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Removes every loop closure edge of the project; " SHORTCUT_CTRL "+Z brings them back");
 
@@ -5179,6 +5198,7 @@ void display()
     if (prev_is_loop_closure_gui && !is_loop_closure_gui)
     {
         spdlog::debug("Closed loop closure gui");
+        loop_closure_target_color.reset();
         on_loop_closure_gui_close();
     }
     prev_is_loop_closure_gui = is_loop_closure_gui;

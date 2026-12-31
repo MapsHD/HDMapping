@@ -2402,11 +2402,13 @@ void finishLoadingSessions()
     }
 }
 
+//! Loads the sessions that are not loaded yet. Loaded ones are not read again, so they keep their unsaved poses.
 void loadSessions()
 {
     session_drag_preview_poses.clear();
     for (const SessionID id : sessions.ids())
-        appendSession(id);
+        if (!sessions.isLoaded(id))
+            appendSession(id);
     loaded_sessions = true;
 
     finishLoadingSessions();

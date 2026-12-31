@@ -2612,13 +2612,17 @@ void loadDroppedFiles()
     }
 }
 
-//! Loads the point clouds of session `id`.
+//! Loads the point clouds of session `id`. A session that cannot be read stays in the project without them, not loaded.
 void appendSession(SessionID id)
 {
     {
         const std::string ps = sessions.at(id).session_file_name;
         Session session;
-        session.load(fs::path(ps).string(), is_decimate, bucket_x, bucket_y, bucket_z, calculate_offset);
+        if (!session.load(fs::path(ps).string(), is_decimate, bucket_x, bucket_y, bucket_z, calculate_offset))
+        {
+            std::cerr << "Session '" << ps << "' could not be loaded" << std::endl;
+            return;
+        }
         session.session_file_name = ps;
 
         // making sure irelevant session specific settings that could affect rendering are off
@@ -2646,7 +2650,7 @@ void appendSession(SessionID id)
     }
 }
 
-// Reorders (ground truth first), recolors and re-uploads the loaded sessions.
+// Reorders (ground truth first), recolors and re-uploads the loaded sessions. Reports the ones that could not be loaded.
 void finishLoadingSessions()
 {
     // reorder: ground truth sessions first
@@ -2698,6 +2702,20 @@ void finishLoadingSessions()
             }
         }
     }
+
+    // As after "Add session(s)", so that "Load sessions" can try the missing ones again
+    loaded_sessions = sessions.allLoaded();
+
+    std::string failed;
+    for (const SessionID id : sessions.ids())
+        if (!sessions.isLoaded(id))
+            failed += "\n" + std::to_string(id) + ": " + sessions.at(id).session_file_name;
+    if (!failed.empty())
+        pfd::message(
+            "Loading sessions failed",
+            "Could not load:" + failed + "\n\nRepair or restore the files and press \"Load sessions\" again, or remove these sessions.",
+            pfd::choice::ok,
+            pfd::icon::error);
 }
 
 //! Loads the sessions that are not loaded yet. Loaded ones are not read again, so they keep their unsaved poses.
@@ -2707,7 +2725,6 @@ void loadSessions()
     for (const SessionID id : sessions.ids())
         if (!sessions.isLoaded(id))
             appendSession(id);
-    loaded_sessions = true;
 
     finishLoadingSessions();
 }

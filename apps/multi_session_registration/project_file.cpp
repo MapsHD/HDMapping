@@ -210,6 +210,12 @@ bool loadProjectFile(const std::string& file_name, SessionStore& sessions, std::
             edge.relative_pose_tb_weights.pz = edge_json["w_pz"];
             edge.session_id_from = session_of(edge_json, "session_id_from", "index_session_from");
             edge.session_id_to = session_of(edge_json, "session_id_to", "index_session_to");
+            // Absent in files written before edge labels; names this version does not know are dropped.
+            if (edge_json.contains("labels"))
+                for (const auto& name : edge_json["labels"])
+                    for (const EdgeLabelInfo& info : kEdgeLabels)
+                        if (name == info.name)
+                            edge.labels.insert(info.label);
             edge.is_valid = loaded_sessions.contains(edge.session_id_from) && loaded_sessions.contains(edge.session_id_to);
             if (!edge.is_valid)
                 std::cout << "WARNING: edge " << loaded_edges.size() << " connects a session that is not in the project, ignored\n";
@@ -280,6 +286,11 @@ bool saveProjectFile(
             { "session_id_from", edge.session_id_from },
             { "session_id_to", edge.session_id_to },
         };
+        nlohmann::json jlabels = nlohmann::json::array();
+        for (const EdgeLabelInfo& info : kEdgeLabels)
+            if (edge.labels.contains(info.label))
+                jlabels.push_back(info.name);
+        jloop_closure_edge["labels"] = jlabels;
         jloop_closure_edges.push_back(jloop_closure_edge);
     }
     jj["loop_closure_edges"] = jloop_closure_edges;

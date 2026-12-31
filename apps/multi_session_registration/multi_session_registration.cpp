@@ -64,13 +64,16 @@
 #endif
 
 #include "control_points_window.h"
+#include "edge_explorer_window.h"
 #include "gizmo_pivot.h"
+#include "ground_truth_spacing_detector.h"
 #include "multi_session_factor_graph.h"
 #include "project_control_points.h"
 #include "project_file.h"
 #include "qgis_export.h"
 #include "raylib_utils.h"
 #include "session_store.h"
+#include "trajectory_revisit_detector.h"
 #include "undo_stack.h"
 
 std::string winTitle = std::string("Step 3 (Multi session registration) ") + HDMAPPING_CONFIGURE_PROJECT_VERSION;
@@ -90,7 +93,7 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", SHORTCUT_CTRL "+B", "" },
                                                          { "", "C", "" },
                                                          { "", SHORTCUT_CTRL "+C", "" },
-                                                         { "", "D", "" },
+                                                         { "", "D", "Dismiss the shown loop closure candidate" },
                                                          { "", SHORTCUT_CTRL "+D", "Remove session(s)" },
                                                          { "", "E", "" },
                                                          { "", SHORTCUT_CTRL "+M", "Measure distance" },
@@ -110,16 +113,16 @@ static const std::vector<ShortcutEntry> appShortcuts = { { "Normal keys", "A", "
                                                          { "", SHORTCUT_CTRL "+Shift+L", "Load sessions" },
                                                          { "", "M", "" },
                                                          { "", SHORTCUT_CTRL "+L", "Manual loop closure" },
-                                                         { "", "N", "" },
+                                                         { "", "N", "Next loop closure candidate" },
                                                          { "", SHORTCUT_CTRL "+N", "" },
                                                          { "", "O", "" },
                                                          { "", SHORTCUT_CTRL "+O", "Open project" },
-                                                         { "", "P", "" },
+                                                         { "", "P", "Previous loop closure candidate" },
                                                          { "", SHORTCUT_CTRL "+P", "" },
                                                          { "", "Q", "" },
                                                          { "", SHORTCUT_CTRL "+Q", "" },
                                                          { "", "R", "" },
-                                                         { "", SHORTCUT_CTRL "+R", "Random colors per session" },
+                                                         { "", SHORTCUT_CTRL "+R", "Random colors (loop closure: target cloud)" },
                                                          { "", "Shift+R", "" },
                                                          { "", "S", "" },
                                                          { "", SHORTCUT_CTRL "+S", "Save project" },
@@ -195,8 +198,12 @@ bool gizmo_hovered = false;
 std::map<SessionID, std::vector<Eigen::Affine3d>> session_drag_preview_poses;
 bool is_ndt_gui = false;
 bool is_instrument_offset_gui = false;
+bool is_loop_closure_candidates_gui = false;
 bool is_loop_closure_gui = false;
 bool prev_is_loop_closure_gui = false;
+//! Loop closure view: color of the second (target) cloud, picked with Ctrl+R; forgotten when the view is closed.
+//! Without it the target cloud has its session's color, or a contrasting one if both clouds are of one session.
+std::optional<std::array<float, 3>> loop_closure_target_color;
 bool remove_gui = false;
 NDT ndt;
 
@@ -219,6 +226,13 @@ double time_stamp_offset = 0.0;
 std::string project_file_name;
 
 std::vector<Edge> edges;
+//! Proposed edges of the last "Find candidates" (loop_closure_gui()); not saved.
+std::vector<LoopClosureCandidate> loop_closure_candidates;
+TrajectoryRevisitDetector::Params loop_closure_candidate_params;
+GroundTruthSpacingDetector::Params loop_closure_to_ground_truth_params;
+//! Which detector the candidates window runs: trajectory revisits or (true) ties to the ground truth session.
+bool loop_closure_candidates_to_ground_truth = false;
+int index_shown_candidate = -1;
 int index_active_edge = -1;
 //!< Last index_active_edge the edge list was scrolled to (loop_closure_gui()).
 int edge_list_scrolled_to = -1;
@@ -257,6 +271,7 @@ GizmoPivot gizmo_pivot;
 UndoStack undo_stack;
 ProjectControlPoints project_control_points;
 ControlPointsWindow control_points_window;
+EdgeExplorerWindow edge_explorer_window;
 
 TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 ///////////////////////////////////////////////////////////////////////////////////
@@ -1255,16 +1270,309 @@ void warnControlPointOutliers()
             pfd::icon::warning);
 }
 
+//! An edge between two scans with their current relative pose, as "Add edge" makes it.
+Edge edgeBetweenScans(SessionID session_id_from, int index_from, SessionID session_id_to, int index_to, EdgeLabel label)
+{
+    Edge edge;
+    edge.labels.insert(label);
+    edge.index_from = index_from;
+    edge.index_to = index_to;
+    edge.session_id_from = session_id_from;
+    edge.session_id_to = session_id_to;
+
+    edge.relative_pose_tb = pose_tait_bryan_from_affine_matrix(
+        sessions.at(session_id_from).point_clouds_container.point_clouds[index_from].m_pose.inverse() *
+        sessions.at(session_id_to).point_clouds_container.point_clouds[index_to].m_pose);
+
+    edge.relative_pose_tb_weights.px = 1000000.0;
+    edge.relative_pose_tb_weights.py = 1000000.0;
+    edge.relative_pose_tb_weights.pz = 1000000.0;
+    edge.relative_pose_tb_weights.om = 1000000.0;
+    edge.relative_pose_tb_weights.fi = 1000000.0;
+    edge.relative_pose_tb_weights.ka = 1000000.0;
+    return edge;
+}
+
+//! True if both scans of the candidate exist in loaded sessions.
+bool isCandidateValid(const LoopClosureCandidate& c)
+{
+    return sessions.isLoaded(c.session_id_from) && sessions.isLoaded(c.session_id_to) && c.index_from >= 0 && c.index_to >= 0 &&
+        c.index_from < (int)sessions.at(c.session_id_from).point_clouds_container.point_clouds.size() &&
+        c.index_to < (int)sessions.at(c.session_id_to).point_clouds_container.point_clouds.size();
+}
+
+//! True if an edge already connects the candidate's two scans, in either direction.
+bool hasEdgeBetween(const LoopClosureCandidate& c)
+{
+    return std::any_of(
+        edges.begin(),
+        edges.end(),
+        [&](const Edge& e)
+        {
+            const bool same = e.session_id_from == c.session_id_from && e.index_from == c.index_from &&
+                e.session_id_to == c.session_id_to && e.index_to == c.index_to;
+            const bool reversed = e.session_id_from == c.session_id_to && e.index_from == c.index_to &&
+                e.session_id_to == c.session_id_from && e.index_to == c.index_from;
+            return e.is_valid && (same || reversed);
+        });
+}
+
+//! Moves the camera to the two scans, which must be in loaded sessions.
+void showScanPair(SessionID session_id_from, int index_from, SessionID session_id_to, int index_to)
+{
+    const auto& scans_from = sessions.at(session_id_from).point_clouds_container.point_clouds;
+    const auto& scans_to = sessions.at(session_id_to).point_clouds_container.point_clouds;
+    const Eigen::Vector3d from = scans_from.at(index_from).m_pose.translation();
+    const Eigen::Vector3d to = scans_to.at(index_to).m_pose.translation();
+    const Eigen::Vector3f middle = ((from + to) * 0.5).cast<float>();
+    const float view_distance = std::max(20.0f, 3.0f * static_cast<float>((to - from).norm()));
+    // Perspective view: same camera move as setNewRotationCenter(), but also zooms in on the pair.
+    new_rotation_center = middle;
+    new_rotate_x = rotate_x;
+    new_rotate_y = rotate_y;
+    new_translate_x = -middle.x();
+    new_translate_y = -middle.y();
+    new_translate_z = -view_distance - middle.z();
+    camera_transition_active = true;
+    // Orthographic view: it looks at (-orthoShiftX, orthoShiftY, orthoZCenterH), orthoZoom is half its width.
+    camera.orthoShiftX = -middle.x();
+    camera.orthoShiftY = middle.y();
+    camera.orthoZCenterH = middle.z();
+    camera.orthoZoom = view_distance * 0.5f;
+}
+
+//! Marks candidate `i` as the shown one and moves the camera to its two scans.
+void showCandidate(int i)
+{
+    const auto& c = loop_closure_candidates[i];
+    index_shown_candidate = i;
+    showScanPair(c.session_id_from, c.index_from, c.session_id_to, c.index_to);
+}
+
+//! Applies what the user asked for in the edge explorer window.
+void applyEdgeExplorerRequest(const EdgeExplorerWindow::Request& request)
+{
+    if (request.show_edge >= 0)
+    {
+        const Edge& e = edges[request.show_edge];
+        LoopClosureCandidate scans;
+        scans.session_id_from = e.session_id_from;
+        scans.index_from = e.index_from;
+        scans.session_id_to = e.session_id_to;
+        scans.index_to = e.index_to;
+        if (isCandidateValid(scans))
+            showScanPair(e.session_id_from, e.index_from, e.session_id_to, e.index_to);
+    }
+    if (request.remove_edges.empty())
+        return;
+
+    pushUndo(request.remove_edges.size() == 1 ? "Delete edge" : "Remove edges");
+    // The active edge keeps pointing at the same edge; removing it leaves manipulate mode.
+    const auto& removed = request.remove_edges;
+    if (std::binary_search(removed.begin(), removed.end(), index_active_edge))
+    {
+        edge_gizmo = false;
+        manipulate_active_edge = false;
+    }
+    index_active_edge -= static_cast<int>(std::lower_bound(removed.begin(), removed.end(), index_active_edge) - removed.begin());
+    for (auto it = removed.rbegin(); it != removed.rend(); ++it)
+        edges.erase(edges.begin() + *it);
+    index_active_edge = edges.empty() ? -1 : std::clamp(index_active_edge, 0, static_cast<int>(edges.size()) - 1);
+}
+
+//! Parameters of the ground truth detector and its "Find candidates" button.
+void loop_closure_to_ground_truth_params_gui()
+{
+    auto& params = loop_closure_to_ground_truth_params;
+    ImGui::PushItemWidth(ImGuiNumberWidth);
+    ImGui::InputDouble("distance along trajectory between edges [m]", &params.spacing_m, 5.0, 10.0, "%.1f");
+    ImGui::PopItemWidth();
+    params.spacing_m = std::max(params.spacing_m, 0.1);
+
+    const bool has_ground_truth = std::any_of(
+        visible_sessions.begin(),
+        visible_sessions.end(),
+        [](SessionID id)
+        {
+            return sessions.isLoaded(id) && sessions.at(id).is_ground_truth;
+        });
+    ImGui::BeginDisabled(!has_ground_truth);
+    if (ImGui::Button("Find candidates"))
+    {
+        const GroundTruthSpacingDetector detector(params);
+        loop_closure_candidates = detector.detect(sessions, std::vector<SessionID>(visible_sessions.begin(), visible_sessions.end()));
+        std::erase_if(loop_closure_candidates, hasEdgeBetween);
+        index_shown_candidate = -1;
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(
+            has_ground_truth ? "Every visible session gets an edge to the nearest scan of the ground truth session"
+                             : "Needs a visible ground truth session (Settings window)");
+}
+
+//! Parameters of the trajectory revisit detector and its "Find candidates" button.
+void loop_closure_revisit_params_gui()
+{
+    auto& params = loop_closure_candidate_params;
+    ImGui::Checkbox("within a session", &params.within_session);
+    ImGui::SameLine();
+    ImGui::Checkbox("between sessions", &params.between_sessions);
+    ImGui::PushItemWidth(ImGuiNumberWidth);
+    ImGui::InputDouble("XY radius [m]", &params.xy_radius_m, 0.5, 1.0, "%.2f");
+    ImGui::InputDouble("Z tolerance [m]", &params.z_tolerance_m, 0.5, 1.0, "%.2f");
+    ImGui::InputDouble("min revisit distance within a session [m]", &params.min_path_gap_m, 5.0, 10.0, "%.1f");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Least path travelled between the two passes of a place");
+    ImGui::PopItemWidth();
+    params.xy_radius_m = std::max(params.xy_radius_m, 0.1);
+    params.z_tolerance_m = std::max(params.z_tolerance_m, 0.0);
+    params.min_path_gap_m = std::max(params.min_path_gap_m, 0.0);
+
+    if (ImGui::Button("Find candidates"))
+    {
+        const TrajectoryRevisitDetector detector(params);
+        loop_closure_candidates = detector.detect(sessions, std::vector<SessionID>(visible_sessions.begin(), visible_sessions.end()));
+        std::erase_if(loop_closure_candidates, hasEdgeBetween);
+        index_shown_candidate = -1;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Searches the visible sessions; ground truth sessions are skipped");
+}
+
+//! Runs a loop closure detector on the visible sessions and lists its candidates for review; an accepted one
+//! becomes an edge.
+void loop_closure_candidates_gui()
+{
+    // One window (###) for both detectors, so it keeps its place when the other one is chosen.
+    const char* title = loop_closure_candidates_to_ground_truth ? "Automatic loop closure to ground truth###LoopClosureCandidates"
+                                                                : "Automatic loop closure by distance###LoopClosureCandidates";
+    if (!ImGui::Begin(title, &is_loop_closure_candidates_gui, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::End();
+        return;
+    }
+
+    if (loop_closure_candidates_to_ground_truth)
+        loop_closure_to_ground_truth_params_gui();
+    else
+        loop_closure_revisit_params_gui();
+    std::erase_if(
+        loop_closure_candidates,
+        [](const LoopClosureCandidate& c)
+        {
+            return !isCandidateValid(c);
+        });
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(loop_closure_candidates.empty());
+    if (ImGui::Button("Add all"))
+    {
+        pushUndo("Add loop closure candidates");
+        for (const auto& c : loop_closure_candidates)
+            edges.push_back(
+                edgeBetweenScans(c.session_id_from, c.index_from, c.session_id_to, c.index_to, EdgeLabel::AutoNaiveLoopClosure));
+        loop_closure_candidates.clear();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::Text("candidates: %zu, edges: %zu", loop_closure_candidates.size(), edges.size());
+
+    constexpr int kCandidateListMaxRows = 10;
+    const int rows = std::clamp((int)loop_closure_candidates.size(), 1, kCandidateListMaxRows);
+    const float height = rows * ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().WindowPadding.y * 2.0f;
+    int add_index = -1;
+    int dismiss_index = -1;
+
+    // N and P step through the candidates, D dismisses the shown one.
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!io.WantTextInput && !io.KeyCtrl && !io.KeyShift && !io.KeyAlt && !loop_closure_candidates.empty())
+    {
+        const int last = (int)loop_closure_candidates.size() - 1;
+        if (ImGui::IsKeyPressed(ImGuiKey_N, false))
+            showCandidate(std::min(index_shown_candidate + 1, last));
+        if (ImGui::IsKeyPressed(ImGuiKey_P, false))
+            showCandidate(std::max(index_shown_candidate - 1, 0));
+        if (ImGui::IsKeyPressed(ImGuiKey_D, false) && index_shown_candidate >= 0)
+            dismiss_index = index_shown_candidate;
+    }
+
+    static int scrolled_to = -1; // last shown candidate the list was scrolled to
+    ImGui::BeginChild("Candidates", ImVec2(0, height), true);
+    for (int i = 0; i < (int)loop_closure_candidates.size(); i++)
+    {
+        const auto& c = loop_closure_candidates[i];
+        ImGui::PushID(i);
+        // session:scan -> session:scan
+        ImGui::BeginGroup();
+        ImGui::Text("%s ", i == index_shown_candidate ? ">" : " ");
+        ImGui::SameLine(0.0f, 0.0f);
+        textSessionId(sessions, c.session_id_from);
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::Text(":%d -> ", c.index_from);
+        ImGui::SameLine(0.0f, 0.0f);
+        textSessionId(sessions, c.session_id_to);
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::Text(":%d  %.2f m", c.index_to, c.distance_m);
+        ImGui::EndGroup();
+        if (c.session_id_from == c.session_id_to && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%.0f m of path between the two scans", c.path_gap_m);
+        ImGui::SameLine();
+        if (ImGui::Button("Show"))
+            showCandidate(i);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Moves the camera to this pair (N: next, P: previous)");
+        if (i == index_shown_candidate && index_shown_candidate != scrolled_to)
+        {
+            ImGui::SetScrollHereY(0.5f);
+            scrolled_to = index_shown_candidate;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Add"))
+            add_index = i;
+        ImGui::SameLine();
+        if (ImGui::Button("Dismiss"))
+            dismiss_index = i;
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+
+    if (add_index != -1)
+    {
+        const auto c = loop_closure_candidates[add_index];
+        pushUndo("Add loop closure candidate");
+        edges.push_back(edgeBetweenScans(c.session_id_from, c.index_from, c.session_id_to, c.index_to, EdgeLabel::AutoNaiveLoopClosure));
+        dismiss_index = add_index;
+    }
+    if (dismiss_index != -1)
+    {
+        loop_closure_candidates.erase(loop_closure_candidates.begin() + dismiss_index);
+        if (dismiss_index < index_shown_candidate)
+            index_shown_candidate--;
+        else if (dismiss_index == index_shown_candidate)
+        {
+            // The next candidate takes its place and is shown, so D and Add can be repeated.
+            if (loop_closure_candidates.empty())
+                index_shown_candidate = -1;
+            else
+                showCandidate(std::min(dismiss_index, (int)loop_closure_candidates.size() - 1));
+            scrolled_to = -1;
+        }
+    }
+
+    ImGui::End();
+}
+
 void loop_closure_gui()
 {
     if (ImGui::Begin("Manual Pose Graph Loop Closure Mode", &is_loop_closure_gui, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        std::stringstream ss;
-        for (auto& s : visible_sessions)
+        ImGui::Text("Visible sessions");
+        for (const SessionID id : visible_sessions)
         {
-            ss << s << " ";
+            ImGui::SameLine();
+            textSessionId(sessions, id);
         }
-        ImGui::Text("Visible sessions %s", ss.str().c_str());
 
         if (ImGui::Button("Optimize GRAPH"))
         {
@@ -1375,24 +1683,8 @@ void loop_closure_gui()
         if (ImGui::Button("Add edge"))
         {
             pushUndo("Add edge");
-            Edge edge;
-            edge.index_from = index_loop_closure_source;
-            edge.index_to = index_loop_closure_target;
-            edge.session_id_from = first_session_id;
-            edge.session_id_to = second_session_id;
-
-            edge.relative_pose_tb = pose_tait_bryan_from_affine_matrix(
-                sessions.at(first_session_id).point_clouds_container.point_clouds[index_loop_closure_source].m_pose.inverse() *
-                sessions.at(second_session_id).point_clouds_container.point_clouds[index_loop_closure_target].m_pose);
-
-            edge.relative_pose_tb_weights.px = 1000000.0;
-            edge.relative_pose_tb_weights.py = 1000000.0;
-            edge.relative_pose_tb_weights.pz = 1000000.0;
-            edge.relative_pose_tb_weights.om = 1000000.0;
-            edge.relative_pose_tb_weights.fi = 1000000.0;
-            edge.relative_pose_tb_weights.ka = 1000000.0;
-
-            edges.push_back(edge);
+            edges.push_back(edgeBetweenScans(
+                first_session_id, index_loop_closure_source, second_session_id, index_loop_closure_target, EdgeLabel::ManualLoopClosure));
 
             index_active_edge = edges.size() - 1;
         }
@@ -1419,15 +1711,17 @@ void loop_closure_gui()
         {
             const auto& e = edges[i];
             // session:scan -> session:scan
-            ImGui::Text(
-                "%s edge %d: %lld:%d -> %lld:%d%s",
-                (manipulate_active_edge && i == index_active_edge) ? ">" : " ",
-                i,
-                static_cast<long long>(e.session_id_from),
-                e.index_from,
-                static_cast<long long>(e.session_id_to),
-                e.index_to,
-                e.is_valid ? "" : " (session removed)");
+            ImGui::Text("%s edge %d: ", (manipulate_active_edge && i == index_active_edge) ? ">" : " ", i);
+            ImGui::SameLine(0.0f, 0.0f);
+            textSessionId(sessions, e.session_id_from);
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::Text(":%d -> ", e.index_from);
+            ImGui::SameLine(0.0f, 0.0f);
+            textSessionId(sessions, e.session_id_to);
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::Text(":%d%s", e.index_to, e.is_valid ? "" : " (session removed)");
+            ImGui::SameLine();
+            edgeLabelChips(e);
             ImGui::SameLine();
             char buttonLabel[128];
             snprintf(buttonLabel, sizeof(buttonLabel), "Set Active##%d", i);
@@ -1512,11 +1806,13 @@ void loop_closure_gui()
                     }
                 }
 
-                std::string txt = "session_id_from: " + std::to_string(edges[index_active_edge].session_id_from);
-                ImGui::Text(txt.c_str());
-                txt = "session_id_to: " + std::to_string(edges[index_active_edge].session_id_to);
-                ImGui::Text(txt.c_str());
-                txt = "index_from: " + std::to_string(edges[index_active_edge].index_from);
+                ImGui::Text("session_id_from: ");
+                ImGui::SameLine(0.0f, 0.0f);
+                textSessionId(sessions, edges[index_active_edge].session_id_from);
+                ImGui::Text("session_id_to: ");
+                ImGui::SameLine(0.0f, 0.0f);
+                textSessionId(sessions, edges[index_active_edge].session_id_to);
+                std::string txt = "index_from: " + std::to_string(edges[index_active_edge].index_from);
                 ImGui::Text(txt.c_str());
                 txt = "index_to: " + std::to_string(edges[index_active_edge].index_to);
                 ImGui::Text(txt.c_str());
@@ -2112,6 +2408,8 @@ bool loadProject(const std::string& file_name)
         return false;
     control_points_window.clearPicked();
     undo_stack.clear();
+    loop_closure_candidates.clear();
+    index_shown_candidate = -1;
 
     // The selection and edge editing state named sessions of the previous project.
     first_session_id = InvalidSessionID;
@@ -2484,6 +2782,7 @@ void generate_loop_closures(const SessionStore& sessions, std::vector<Edge>& edg
                     if ((pose_i.translation() - pose_j.translation()).norm() < 10.0) // Example threshold for proximity
                     {
                         Edge edge;
+                        edge.labels.insert(EdgeLabel::AutoNaiveLoopClosure);
 
                         edge.session_id_from = ids[i1];
                         edge.session_id_to = ids[i2];
@@ -2619,8 +2918,14 @@ void icp_all_edges_popup()
     if (run.edge < edges.size())
     {
         std::cout << "ICP all edges: edge " << run.edge + 1 << " of " << edges.size() << std::endl;
-        if (!icp_edge(sessions, edges[run.edge], run.search_radius, 10))
+        // A failed edge is labelled as an outlier; the label goes away when a later run succeeds.
+        if (icp_edge(sessions, edges[run.edge], run.search_radius, 10))
+            edges[run.edge].labels.erase(EdgeLabel::OutlierLoopClosure);
+        else
+        {
+            edges[run.edge].labels.insert(EdgeLabel::OutlierLoopClosure);
             run.failed++;
+        }
         run.edge++;
     }
     if (run.edge >= edges.size())
@@ -2938,7 +3243,8 @@ void settings_gui()
             ImGui::Separator();
 
             const bool sessions_ready = loaded_sessions && sessions.allLoaded();
-            if (ImGui::BeginTable("Sessions", sessions_ready ? 7 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV))
+            const ImGuiTableFlags sessions_table_flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
+            if (ImGui::BeginTable("Sessions", sessions_ready ? 7 : 1, sessions_table_flags))
             {
                 ImGui::TableSetupColumn("Session", ImGuiTableColumnFlags_WidthStretch);
                 if (sessions_ready)
@@ -3058,7 +3364,13 @@ void settings_gui()
                                 if (other_id == id)
                                     ImGui::Text("within this session: %d", count);
                                 else
-                                    ImGui::Text("to session %d: %d", static_cast<int>(other_id), count);
+                                {
+                                    ImGui::TextUnformatted("to session ");
+                                    ImGui::SameLine(0.0f, 0.0f);
+                                    textSessionId(sessions, other_id);
+                                    ImGui::SameLine(0.0f, 0.0f);
+                                    ImGui::Text(": %d", count);
+                                }
                             }
                             ImGui::EndTooltip();
                         }
@@ -3331,24 +3643,62 @@ void display()
     showAxes();
     drawIntersectionGrids(sessions);
 
+    if (is_loop_closure_candidates_gui && !is_loop_closure_gui)
+    {
+        // Magenta; the candidate picked with "Show" is white.
+        rlBegin(RL_LINES);
+        for (int i = 0; i < (int)loop_closure_candidates.size(); i++)
+        {
+            const auto& c = loop_closure_candidates[i];
+            if (!isCandidateValid(c))
+                continue;
+            if (i == index_shown_candidate)
+                color3f(1.0f, 1.0f, 1.0f);
+            else
+                color3f(1.0f, 0.0f, 1.0f);
+            const auto v1 = sessions.at(c.session_id_from).point_clouds_container.point_clouds[c.index_from].m_pose.translation();
+            const auto v2 = sessions.at(c.session_id_to).point_clouds_container.point_clouds[c.index_to].m_pose.translation();
+            rlVertex3f(v1.x(), v1.y(), v1.z());
+            rlVertex3f(v2.x(), v2.y(), v2.z());
+        }
+        rlEnd();
+    }
+
     if (is_loop_closure_gui && sessions.isLoaded(first_session_id) && sessions.isLoaded(second_session_id))
     {
         std::vector<PosedScan> scans;
         // Scan `center` of the session and its num_edge_extended_before/after neighbours, moved by `motion`.
-        const auto add_scans = [&](SessionID session, int center, const Eigen::Affine3d& motion)
+        const auto add_scans =
+            [&](SessionID session, int center, const Eigen::Affine3d& motion, std::optional<std::array<float, 3>> color = std::nullopt)
         {
             const auto& point_clouds = sessions.at(session).point_clouds_container.point_clouds;
             for (int i = center - num_edge_extended_before; i <= center + num_edge_extended_after; i++)
             {
                 if (i >= 0 && i < static_cast<int>(point_clouds.size()))
-                    scans.push_back({ session, i, motion * point_clouds[i].m_pose });
+                    scans.push_back({ session, i, motion * point_clouds[i].m_pose, color });
             }
+        };
+        // Two clouds of one session would have the same color: the target one gets the complement of the session's
+        // color, or orange where the complement is too close to it (greys).
+        const auto target_color = [&](SessionID session_from, SessionID session_to) -> std::optional<std::array<float, 3>>
+        {
+            if (loop_closure_target_color || session_from != session_to)
+                return loop_closure_target_color;
+            const float* c = sessions.at(session_to).render_color;
+            const std::array<float, 3> complement{ 1.0f - c[0], 1.0f - c[1], 1.0f - c[2] };
+            const float contrast =
+                std::max({ std::abs(complement[0] - c[0]), std::abs(complement[1] - c[1]), std::abs(complement[2] - c[2]) });
+            return contrast < 0.4f ? std::array<float, 3>{ 1.0f, 0.5f, 0.0f } : complement;
         };
 
         if (!manipulate_active_edge)
         {
             add_scans(first_session_id, index_loop_closure_source, Eigen::Affine3d::Identity());
-            add_scans(second_session_id, index_loop_closure_target, Eigen::Affine3d::Identity());
+            add_scans(
+                second_session_id,
+                index_loop_closure_target,
+                Eigen::Affine3d::Identity(),
+                target_color(first_session_id, second_session_id));
         }
         else if (!edges.empty())
         {
@@ -3364,7 +3714,11 @@ void display()
             const Eigen::Affine3d m_trg = m_src * affine_matrix_from_pose_tait_bryan(edge.relative_pose_tb);
 
             add_scans(edge.session_id_from, index_loop_closure_source, m_src * scans_from.at(index_loop_closure_source).m_pose.inverse());
-            add_scans(edge.session_id_to, index_loop_closure_target, m_trg * scans_to.at(index_loop_closure_target).m_pose.inverse());
+            add_scans(
+                edge.session_id_to,
+                index_loop_closure_target,
+                m_trg * scans_to.at(index_loop_closure_target).m_pose.inverse(),
+                target_color(edge.session_id_from, edge.session_id_to));
         }
         renderScansAtPoses(scans, viewer_reduce_rendered_trajectory);
 
@@ -3778,7 +4132,10 @@ void display()
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false))
                 remove_gui = true;
 
-        if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false)) // random colors per session
+        // Loop closure view: a random color for the target cloud only; the sessions keep their colors (Settings).
+        if (is_loop_closure_gui && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false))
+            loop_closure_target_color = { float(rand() % 255) / 255.0f, float(rand() % 255) / 255.0f, float(rand() % 255) / 255.0f };
+        else if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false)) // random colors per session
         {
             for (const SessionID id : sessions.loadedIds())
             {
@@ -4486,6 +4843,32 @@ void display()
                     "Fixed pose of one instrument (e.g. camera session) relative to another (e.g. lidar session)\n"
                     "on the same rig, from their trajectories once both are registered. Needs 2 sessions.");
 
+            // Two detectors share the candidates window; choosing the other one starts with an empty list.
+            const auto candidates_menu_item = [](const char* label, bool to_ground_truth, const char* tooltip)
+            {
+                const bool shown = is_loop_closure_candidates_gui && loop_closure_candidates_to_ground_truth == to_ground_truth;
+                if (ImGui::MenuItem(label, nullptr, shown, !is_loop_closure_gui && sessions.allLoaded()))
+                {
+                    is_loop_closure_candidates_gui = !shown;
+                    if (loop_closure_candidates_to_ground_truth != to_ground_truth)
+                    {
+                        loop_closure_candidates.clear();
+                        index_shown_candidate = -1;
+                    }
+                    loop_closure_candidates_to_ground_truth = to_ground_truth;
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", tooltip);
+            };
+            candidates_menu_item(
+                "Automatic loop closure by distance",
+                false,
+                "Find places where the trajectories of the visible sessions come back to each other");
+            candidates_menu_item(
+                "Automatic loop closure to ground truth",
+                true,
+                "Tie the visible sessions to the ground truth session every given distance of their trajectory");
+
             // bool prev_is_loop_closure_gui
             ImGui::MenuItem(
                 "Manual Loop Closure",
@@ -4495,6 +4878,9 @@ void display()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Manually connect overlapping scan sections");
 
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Removes every loop closure edge of the project; " SHORTCUT_CTRL "+Z brings them back");
+
             ImGui::Separator();
             ImGui::MenuItem("Measure distance", SHORTCUT_CTRL "+M", &measure_tool.open, !is_loop_closure_gui);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -4503,6 +4889,11 @@ void display()
             ImGui::MenuItem("Section view", nullptr, &section_tool.open);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Cut the point clouds with 2 planes and keep only the section between them");
+
+            ImGui::Separator();
+            ImGui::MenuItem("Edge explorer", nullptr, &edge_explorer_window.open);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("List the loop closure edges, filtered by label and session");
 
             ImGui::Separator();
             ImGui::MenuItem("Ground control points", nullptr, &control_points_window.open);
@@ -4754,6 +5145,8 @@ void display()
     if (is_ndt_gui)
         ndt_gui();
 
+    if (is_loop_closure_candidates_gui && !is_loop_closure_gui)
+        loop_closure_candidates_gui();
     if (is_instrument_offset_gui)
         instrument_offset_gui();
 
@@ -4781,6 +5174,9 @@ void display()
             gizmo_pivot.stopPicking();
             SetMouseCursor(MOUSE_CURSOR_CROSSHAIR);
         }
+
+        if (edge_explorer_window.open)
+            applyEdgeExplorerRequest(edge_explorer_window.gui(sessions, edges));
 
         const bool was_picking_control_points = control_points_window.isPicking();
         control_points_window.gui(project_control_points, sessions, pushUndo);
@@ -4814,6 +5210,7 @@ void display()
     if (prev_is_loop_closure_gui && !is_loop_closure_gui)
     {
         spdlog::debug("Closed loop closure gui");
+        loop_closure_target_color.reset();
         on_loop_closure_gui_close();
     }
     prev_is_loop_closure_gui = is_loop_closure_gui;

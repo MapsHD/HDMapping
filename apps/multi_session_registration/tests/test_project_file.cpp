@@ -159,6 +159,7 @@ TEST_CASE("saving writes IDs and positions in project order and drops edges to r
     edges[0].index_from = 1;
     edges[0].index_to = 2;
     edges[0].relative_pose_tb.py = 0.5;
+    edges[0].labels = { EdgeLabel::AutoNaiveLoopClosure, EdgeLabel::OutlierLoopClosure };
     edges[1].session_id_from = a;
     edges[1].session_id_to = c;
     edges[1].is_valid = false;
@@ -192,6 +193,7 @@ TEST_CASE("saving writes IDs and positions in project order and drops edges to r
     CHECK(reloaded_edges[0].index_from == 1);
     CHECK(reloaded_edges[0].index_to == 2);
     CHECK(reloaded_edges[0].relative_pose_tb.py == 0.5);
+    CHECK(reloaded_edges[0].labels == std::unordered_set{ EdgeLabel::AutoNaiveLoopClosure, EdgeLabel::OutlierLoopClosure });
 }
 
 TEST_CASE("the georeference, GCPs and CPs with several links are saved and read back")

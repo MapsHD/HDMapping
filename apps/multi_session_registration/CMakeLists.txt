@@ -7,12 +7,15 @@ set(SOURCES
     multi_session_registration.cpp
     multi_session_factor_graph.cpp
     control_points_window.cpp
+    edge_explorer_window.cpp
     project_control_points.cpp
     qgis_export.cpp
     gizmo_pivot.cpp
+    ground_truth_spacing_detector.cpp
     project_file.cpp
     raylib_utils.cpp
     session_store.cpp
+    trajectory_revisit_detector.cpp
     undo_stack.cpp
 )
 

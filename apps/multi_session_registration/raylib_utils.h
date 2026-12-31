@@ -8,10 +8,13 @@
 #include <Core/raylib_utils.hpp>
 #include <Core/session.h>
 
+#include "multi_session_factor_graph.h"
 #include "project_control_points.h"
 #include "session_store.h"
 
+#include <array>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,9 +59,10 @@ struct PosedScan
     SessionID session;
     int index;
     Eigen::Affine3d pose;
+    std::optional<std::array<float, 3>> color; //!< drawn in this color instead of the scan's render_color
 };
 //! Loop closure view: draws only these scans, progressively like renderSessionClouds() but at full density, in their
-//! render_color. Trajectories are drawn at the scans' m_pose.
+//! render_color or PosedScan::color. Trajectories are drawn at the scans' m_pose.
 void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajectory);
 //! Trajectory of one scan at its m_pose, as lines.
 void renderScanTrajectory(SessionID session_id, int index, int reduce_trajectory, const float color[3]);
@@ -75,3 +79,7 @@ void pointsColorMenu();
 CloudAccumulator& cloudAccumulator();
 //! After loading: red, blue, orange, ... for the first 8 loaded sessions, then a random vivid hue (seeded by position).
 void assignDistinctSessionColors(SessionStore& sessions);
+//! ImGui text of the session's ID in the session's color (Settings window); default text color if it is not loaded.
+void textSessionId(const SessionStore& sessions, SessionID id);
+//! The edge's labels on one line, each as a rounded chip in the label's color.
+void edgeLabelChips(const Edge& edge);

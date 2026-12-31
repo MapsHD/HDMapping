@@ -1,5 +1,7 @@
 #include "raylib_utils.h"
 
+#include <imgui.h>
+
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -481,20 +483,27 @@ void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajecto
     for (const Eigen::Vector4d& plane : clip_planes)
         state.insert(state.end(), plane.data(), plane.data() + 4);
 
+    const auto color_of = [](const PosedScan& scan)
+    {
+        return scan.color ? scan.color->data()
+                          : renderers_store->at(scan.session).point_clouds_container.point_clouds.at(scan.index).render_color;
+    };
+
     size_t points = 0;
     for (const PosedScan& scan : scans)
     {
         const PointClouds& pcc = renderers_store->at(scan.session).point_clouds_container;
         const PointCloud& pc = pcc.point_clouds.at(scan.index);
+        const float* color = color_of(scan);
         state.insert(
             state.end(),
             { double(scan.session),
               double(scan.index),
               double(pc.visible),
               double(pc.point_size),
-              pc.render_color[0],
-              pc.render_color[1],
-              pc.render_color[2],
+              color[0],
+              color[1],
+              color[2],
               double(pcc.xz_intersection),
               double(pcc.yz_intersection),
               double(pcc.xy_intersection),
@@ -514,7 +523,7 @@ void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajecto
                 scan.index,
                 scan.pose,
                 /*decimate=*/1,
-                pcc.point_clouds.at(scan.index).render_color,
+                color_of(scan),
                 /*useSceneColorMode=*/false,
                 pcc.xz_intersection,
                 pcc.yz_intersection,
@@ -526,11 +535,7 @@ void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajecto
     accumulator.render(std::move(state), points, /*decimate=*/1, draw);
 
     for (const PosedScan& scan : scans)
-        renderScanTrajectory(
-            scan.session,
-            scan.index,
-            reduce_trajectory,
-            renderers_store->at(scan.session).point_clouds_container.point_clouds.at(scan.index).render_color);
+        renderScanTrajectory(scan.session, scan.index, reduce_trajectory, color_of(scan));
 }
 
 void renderScanTrajectory(SessionID session_id, int index, int reduce_trajectory, const float color[3])
@@ -696,4 +701,42 @@ void assignDistinctSessionColors(SessionStore& sessions)
             std::copy(c, c + 3, pc.traj_color);
         }
     }
+}
+
+void textSessionId(const SessionStore& sessions, SessionID id)
+{
+    const std::string text = std::to_string(id);
+    if (sessions.isLoaded(id))
+    {
+        const float* c = sessions.at(id).render_color;
+        ImGui::TextColored(ImVec4(c[0], c[1], c[2], 1.0f), "%s", text.c_str());
+    }
+    else
+        ImGui::TextUnformatted(text.c_str());
+}
+
+void edgeLabelChips(const Edge& edge)
+{
+    const float pad_x = ImGui::GetFontSize() * 0.5f;
+    bool first = true;
+    for (const EdgeLabelInfo& info : kEdgeLabels)
+    {
+        if (!edge.labels.contains(info.label))
+            continue;
+        if (!first)
+            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        first = false;
+
+        const ImVec2 text_size = ImGui::CalcTextSize(info.title);
+        const ImVec2 size(text_size.x + 2.0f * pad_x, text_size.y);
+        const ImVec2 min = ImGui::GetCursorScreenPos();
+        const ImVec2 max(min.x + size.x, min.y + size.y);
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        draw_list->AddRectFilled(min, max, ImGui::GetColorU32(ImVec4(info.color[0], info.color[1], info.color[2], 1.0f)), size.y * 0.5f);
+        draw_list->AddText(ImVec2(min.x + pad_x, min.y), IM_COL32_WHITE, info.title);
+        ImGui::Dummy(size);
+    }
+    // Keeps the line, so a following SameLine() works for an edge without labels.
+    if (first)
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
 }

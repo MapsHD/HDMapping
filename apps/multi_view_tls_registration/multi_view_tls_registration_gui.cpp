@@ -42,6 +42,7 @@
 #include <Core/fmt_filesystem.hpp>
 #include <Core/georeferenced_export.h>
 #include <Core/gnss.h>
+#include <Core/gnss_filter_json.h>
 #include <Core/icp.h>
 #include <Core/manual_pose_graph_loop_closure.h>
 #include <Core/ndt.h>
@@ -2922,8 +2923,9 @@ static void importGroundControlPointsFromKml(const std::string& file_name)
         file_name);
 }
 
-//! Writes the session's GCPs, CPs (control_points.geojson) and trajectory (trajectories.geojson) in WGS84 to `folder`,
-//! for QGIS. Positions are the session frame plus its offset, unprojected with the session's ENU origin.
+//! Writes the session's GCPs, CPs (control_points.geojson), trajectory (trajectories.geojson) and GNSS measurements with
+//! their filter result (gnss_points.geojson) in WGS84 to `folder`, for QGIS. Positions are the session frame plus its
+//! offset, unprojected with the session's ENU origin.
 static void exportForQgis(const std::filesystem::path& folder)
 {
     const Eigen::Vector3d offset = session.point_clouds_container.offset;
@@ -2969,10 +2971,29 @@ static void exportForQgis(const std::filesystem::path& folder)
         { "name", session.session_file_name.empty() ? "trajectory" : std::filesystem::path(session.session_file_name).stem().string() }
     };
 
+    const GNSS& gnss = tls_registration.gnss;
+    std::vector<GeoJsonFeature> gnss_points;
+    for (const auto& p : gnss.gnss_poses)
+    {
+        GeoJsonFeature feature{ { Eigen::Vector3d(p.lat, p.lon, p.h_wgs84) },
+                                { { "timestamp", p.timestamp },
+                                  { "fix_quality", static_cast<int>(p.fix_quality) },
+                                  { "hdop", p.hdop },
+                                  { "satellites", static_cast<int>(p.satelites_tracked) },
+                                  { "accepted", gnss.accepts(p) } } };
+        if (p.vdop)
+            feature.properties["vdop"] = *p.vdop;
+        if (p.pdop)
+            feature.properties["pdop"] = *p.pdop;
+        gnss_points.push_back(feature);
+    }
+
     const bool written = lla.size() == enu.size() && writeGeoJson(folder / "control_points.geojson", points) &&
-        writeGeoJson(folder / "trajectories.geojson", { trajectory });
+        writeGeoJson(folder / "trajectories.geojson", { trajectory }) &&
+        (gnss_points.empty() || writeGeoJson(folder / "gnss_points.geojson", gnss_points));
     if (written)
-        spdlog::info("Wrote {} GCP/CP(s) and the trajectory for QGIS to '{}'", points.size(), folder.string());
+        spdlog::info(
+            "Wrote {} GCP/CP(s), the trajectory and {} GNSS point(s) for QGIS to '{}'", points.size(), gnss_points.size(), folder.string());
     else
         pfd::message("Export for QGIS", "Can't write to '" + folder.string() + "', see the log.", pfd::choice::ok, pfd::icon::error);
 }
@@ -3031,8 +3052,13 @@ static void writeGnssTumToSessionFile(const std::string& path, const GNSS& gnss,
                   { "enu_y", p.enu_y },
                   { "enu_z", p.enu_z },
                   { "dist_xy_along", p.dist_xy_along } });
+            if (p.vdop)
+                jgnss.back()["vdop"] = *p.vdop;
+            if (p.pdop)
+                jgnss.back()["pdop"] = *p.pdop;
         }
         data["gnss_measurements"] = jgnss;
+        data["gnss_filter"] = gnss_filter_to_json(gnss.filter);
 
         nlohmann::json jtum = nlohmann::json::array();
         for (const auto& p : tum.tum_poses)
@@ -3113,10 +3139,16 @@ static void readGnssTumFromSessionFile(const std::string& path, GNSS& gnss, TUM&
                 p.enu_y = j.value("enu_y", 0.0);
                 p.enu_z = j.value("enu_z", 0.0);
                 p.dist_xy_along = j.value("dist_xy_along", 0.0);
+                if (j.contains("vdop"))
+                    p.vdop = j["vdop"].get<double>();
+                if (j.contains("pdop"))
+                    p.pdop = j["pdop"].get<double>();
                 gnss.gnss_poses.push_back(p);
             }
             spdlog::info("Loaded {} GNSS measurement(s) from session '{}'", gnss.gnss_poses.size(), path);
         }
+
+        gnss.filter = data.contains("gnss_filter") ? gnss_filter_from_json(data["gnss_filter"]) : GnssFilter{};
 
         if (data.contains("tum_trajectory"))
         {
@@ -4841,31 +4873,16 @@ void renderGNSS(const GNSS& gnss, const PointClouds& point_clouds_container)
         {
             for (size_t i = 0; i < gnss.gnss_poses.size(); ++i)
             {
-                double time_stamp = gnss.gnss_poses[i].timestamp;
-
-                auto it = std::lower_bound(
-                    pc.local_trajectory.begin(),
-                    pc.local_trajectory.end(),
-                    time_stamp,
-                    [](const PointCloud::LocalTrajectoryNode& lhs, const double& time) -> bool
-                    {
-                        return lhs.timestamps.first < time;
-                    });
-
-                size_t index = static_cast<size_t>(it - pc.local_trajectory.begin());
-
-                if (index > 0 && index < pc.local_trajectory.size())
+                // The same pairs as Pose Graph SLAM: rejected GNSS poses get no line.
+                if (const auto index = gnss.matching_trajectory_node(pc, i))
                 {
-                    if (fabs(time_stamp - pc.local_trajectory[index].timestamps.first) < 10e12)
-                    {
-                        auto m = pc.m_pose * pc.local_trajectory[index].m_pose;
-                        rlVertex3f(static_cast<float>(m(0, 3)), static_cast<float>(m(1, 3)), static_cast<float>(m(2, 3)));
+                    auto m = pc.m_pose * pc.local_trajectory[*index].m_pose;
+                    rlVertex3f(static_cast<float>(m(0, 3)), static_cast<float>(m(1, 3)), static_cast<float>(m(2, 3)));
 
-                        rlVertex3f(
-                            static_cast<float>(gnss.gnss_poses[i].enu_x - point_clouds_container.offset.x()),
-                            static_cast<float>(gnss.gnss_poses[i].enu_y - point_clouds_container.offset.y()),
-                            static_cast<float>(gnss.gnss_poses[i].enu_z - point_clouds_container.offset.z()));
-                    }
+                    rlVertex3f(
+                        static_cast<float>(gnss.gnss_poses[i].enu_x - point_clouds_container.offset.x()),
+                        static_cast<float>(gnss.gnss_poses[i].enu_y - point_clouds_container.offset.y()),
+                        static_cast<float>(gnss.gnss_poses[i].enu_z - point_clouds_container.offset.z()));
                 }
             }
         }
@@ -6614,7 +6631,8 @@ void display()
                     }
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                         ImGui::SetTooltip(
-                            "Writes control_points.geojson (GCPs, CPs) and trajectories.geojson in WGS84 to a folder:\n"
+                            "Writes control_points.geojson (GCPs, CPs), trajectories.geojson and gnss_points.geojson\n"
+                            "(GNSS measurements and the GNSS filter result) in WGS84 to a folder:\n"
                             "drop them on QGIS. Heights are WGS84 ellipsoid heights. Needs a WGS84 reference (GNSS or KMZ/KML)");
 
                     ImGui::EndMenu();

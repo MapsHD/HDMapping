@@ -339,6 +339,8 @@ bool GNSS::load_raw_data_from_nmea(const std::vector<std::string>& input_file_na
     }
     std::optional<hd_mapping::nmea::GNGGAData> lastGGAData;
     std::optional<hd_mapping::nmea::GNRMCData> lastRMCData;
+    // The GSA sentences of an epoch follow its GGA with the same lidar timestamp; the first one gives the DOPs.
+    bool waiting_for_gsa = false;
     for (const auto& fn : input_file_names)
     {
         std::ifstream infile(fn);
@@ -370,8 +372,16 @@ bool GNSS::load_raw_data_from_nmea(const std::vector<std::string>& input_file_na
             {
                 lastGGAData = gga;
             }
+            if (const auto gsa = parseGSA(nmeaSentence);
+                gsa && waiting_for_gsa && !gnss_poses.empty() && gnss_poses.back().timestamp == timestampLidar)
+            {
+                gnss_poses.back().vdop = gsa->vdop;
+                gnss_poses.back().pdop = gsa->pdop;
+                waiting_for_gsa = false;
+            }
             if (gga.has_value())
             {
+                waiting_for_gsa = false;
                 GlobalPose gp;
                 gp.timestamp = timestampLidar;
                 gp.lat = gga->latitude;
@@ -382,6 +392,7 @@ bool GNSS::load_raw_data_from_nmea(const std::vector<std::string>& input_file_na
                 gp.age = gga->age_of_data;
                 gp.time = 0; // todo convert to seconds from string
                 gp.fix_quality = gga->fix_quality;
+                gp.satelites_tracked = gga->satellites_tracked;
                 gp.undulation = gga->undulation;
 
                 // register if there  is not nans
@@ -389,6 +400,7 @@ bool GNSS::load_raw_data_from_nmea(const std::vector<std::string>& input_file_na
                 {
                     gp.h_wgs84 = gp.alt + gp.undulation;
                     gnss_poses.push_back(gp);
+                    waiting_for_gsa = true;
                 }
             }
         }
@@ -406,6 +418,48 @@ bool GNSS::load_raw_data_from_nmea(const std::vector<std::string>& input_file_na
         });
 
     return true;
+}
+
+bool GNSS::accepts(const GlobalPose& pose) const
+{
+    return filter.accepts(static_cast<int>(pose.fix_quality), pose.hdop, pose.vdop);
+}
+
+GNSS::FilterCounts GNSS::count_filtered() const
+{
+    FilterCounts counts;
+    for (const auto& pose : gnss_poses)
+    {
+        if (accepts(pose))
+            counts.accepted++;
+        if (!pose.vdop)
+            counts.without_vdop++;
+        if (pose.hdop > 0)
+            counts.with_hdop++;
+        if (!GnssFilter::has_valid_dop(pose.hdop, pose.vdop))
+            counts.invalid_dop++;
+    }
+    return counts;
+}
+
+std::optional<size_t> GNSS::matching_trajectory_node(const PointCloud& pc, size_t index_gnss_pose) const
+{
+    const GlobalPose& pose = gnss_poses[index_gnss_pose];
+    if (!accepts(pose))
+        return std::nullopt;
+    const auto it = std::lower_bound(
+        pc.local_trajectory.begin(),
+        pc.local_trajectory.end(),
+        pose.timestamp,
+        [](const PointCloud::LocalTrajectoryNode& lhs, const double& time) -> bool
+        {
+            return lhs.timestamps.first < time;
+        });
+    const size_t index = it - pc.local_trajectory.begin();
+    if (index > 0 && index < pc.local_trajectory.size() &&
+        fabs(pose.timestamp - pc.local_trajectory[index].timestamps.first) < max_time_difference_ns)
+        return index;
+    return std::nullopt;
 }
 
 std::vector<Eigen::Vector3d> GNSS::CRTConvert(

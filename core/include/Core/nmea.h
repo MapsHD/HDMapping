@@ -39,6 +39,13 @@ namespace hd_mapping::nmea
         double undulation;
     };
 
+    struct GNGSAData
+    {
+        std::optional<double> pdop;
+        std::optional<double> hdop;
+        std::optional<double> vdop;
+    };
+
     //! Breaks a line from an NMEA file into its components.
     //! Returns a tuple containing the timestamp in nanosecs, the Unix timestamp in
     //! nanosecs, and the NMEA sentence.
@@ -58,4 +65,10 @@ namespace hd_mapping::nmea
     //! If the sentence is invalid or does not contain the required fields, returns
     //! std::nullopt.
     std::optional<GNGGAData> parseGNGGA(const std::string& nmea);
+
+    //! Parses a GSA sentence ($GNGSA, $GPGSA, ...; NMEA 4.10 system ID field optional) and returns its DOP values;
+    //! an empty DOP field gives an empty optional.
+    //! Example sentence: `$GNGSA,M,3,11,18,25,29,28,12,31,13,21,26,,,1.38,0.75,1.16,1*08`
+    //! Returns std::nullopt if the sentence is not GSA or is too short.
+    std::optional<GNGSAData> parseGSA(const std::string& nmea);
 } // namespace hd_mapping::nmea

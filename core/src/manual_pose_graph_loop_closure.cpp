@@ -199,6 +199,97 @@ void ManualPoseGraphLoopClosure::compute_pose_graph_slam(
     graph_slam(point_clouds_container, gnss, gcps, cps);
 }
 
+// Collapsible "GNSS gating": solution-type checkboxes, and the HDOP/VDOP gates and DOP scaling when the measurements have
+// those values, for gnss.filter, which Pose Graph SLAM and "Fuse trajectory with GNSS" share.
+static void gnss_filter_gui(GNSS& gnss)
+{
+    const auto counts = gnss.count_filtered();
+    const size_t total = gnss.gnss_poses.size();
+    const std::string title =
+        "GNSS gating (accepted " + std::to_string(counts.accepted) + " / " + std::to_string(total) + ")###gnss_gating";
+    if (!ImGui::TreeNode(title.c_str()))
+        return;
+
+    ImGui::Text("Solution types:");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("GGA fix quality of the measurements used for GNSS fusion; the others are left out");
+    constexpr std::pair<int, const char*> fix_types[] = {
+        { 4, "RTK fixed" }, { 5, "RTK float" }, { 2, "DGPS" }, { 1, "single" }, { 6, "dead reckoning" }
+    };
+    for (const auto& [code, name] : fix_types)
+    {
+        ImGui::SameLine();
+        bool is_accepted = gnss.filter.accepted_fix_quality.contains(code);
+        if (ImGui::Checkbox(name, &is_accepted))
+        {
+            if (is_accepted)
+                gnss.filter.accepted_fix_quality.insert(code);
+            else
+                gnss.filter.accepted_fix_quality.erase(code);
+        }
+    }
+
+    const auto gate = [](const char* label, std::optional<double>& max_dop, const char* tooltip)
+    {
+        bool enabled = max_dop.has_value();
+        if (ImGui::Checkbox(label, &enabled))
+            max_dop = enabled ? std::optional<double>(2.0) : std::nullopt;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", tooltip);
+        if (max_dop)
+        {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGuiNumberWidth);
+            ImGui::InputDouble((std::string("##") + label).c_str(), &*max_dop, 0.0, 0.0, "%.2f");
+        }
+    };
+    // The DOP gates and DOP scaling need HDOP and VDOP; while any of them is on, measurements without both are removed.
+    // So they are shown only if the measurements have both values (VDOP comes from NMEA GSA).
+    if (counts.with_hdop > 0 && counts.without_vdop < total)
+    {
+        gate(
+            "Max HDOP",
+            gnss.filter.max_hdop,
+            "Leave out GNSS measurements with a larger HDOP.\n"
+            "DOP is unitless: horizontal position error ~ HDOP x receiver range error");
+        ImGui::SameLine();
+        gate(
+            "Max VDOP",
+            gnss.filter.max_vdop,
+            "Leave out GNSS measurements with a larger VDOP.\n"
+            "DOP is unitless: vertical position error ~ VDOP x receiver range error");
+
+        bool scaling = gnss.filter.dop_scaling.has_value();
+        if (ImGui::Checkbox("Scale covariance by DOP", &scaling))
+            gnss.filter.dop_scaling = scaling ? std::optional<GnssFilter::DopScaling>(GnssFilter::DopScaling{}) : std::nullopt;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Observation sigma = range error x DOP: sigma_xy = horizontal x HDOP, sigma_z = vertical x VDOP.\n"
+                "Off: every measurement has sigma 10 m in Pose Graph SLAM (weight 1 in 'Fuse trajectory with GNSS')");
+        if (gnss.filter.dop_scaling)
+        {
+            constexpr double min_range_error_m = 0.001;
+            ImGui::PushItemWidth(ImGuiNumberWidth);
+            ImGui::SameLine();
+            ImGui::InputDouble("horizontal [m]", &gnss.filter.dop_scaling->horizontal_m, 0.0, 0.0, "%.3f");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Range error for x and y: sigma_xy = this x HDOP. 10 m gives the unscaled weight at HDOP 1");
+            ImGui::SameLine();
+            ImGui::InputDouble("vertical [m]", &gnss.filter.dop_scaling->vertical_m, 0.0, 0.0, "%.3f");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Range error for z: sigma_z = this x VDOP. 10 m gives the unscaled weight at VDOP 1");
+            ImGui::PopItemWidth();
+            gnss.filter.dop_scaling->horizontal_m = std::max(gnss.filter.dop_scaling->horizontal_m, min_range_error_m);
+            gnss.filter.dop_scaling->vertical_m = std::max(gnss.filter.dop_scaling->vertical_m, min_range_error_m);
+        }
+    }
+
+    if (gnss.filter.needs_dop() && counts.invalid_dop > 0)
+        ImGui::TextColored(
+            ImVec4(1.0f, 0.7f, 0.0f, 1.0f), "%zu of %zu measurements removed: no valid HDOP/VDOP", counts.invalid_dop, total);
+    ImGui::TreePop();
+}
+
 void ManualPoseGraphLoopClosure::Gui(
     PointClouds& point_clouds_container,
     int& index_loop_closure_source,
@@ -294,6 +385,7 @@ void ManualPoseGraphLoopClosure::Gui(
                         ImGui::SetTooltip(
                             "When off, loaded GNSS poses are still shown but do not contribute any observations "
                             "to 'Compute Pose Graph SLAM'");
+                    gnss_filter_gui(gnss);
                 }
 
                 ImGui::Separator();

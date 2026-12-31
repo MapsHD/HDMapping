@@ -125,4 +125,28 @@ namespace hd_mapping::nmea
         return data;
     }
 
+    std::optional<GNGSAData> parseGSA(const std::string& nmea)
+    {
+        if (nmea.size() < 6 || nmea[0] != '$' || nmea.compare(3, 3, "GSA") != 0)
+            return std::nullopt;
+
+        std::vector<std::string> fields;
+        std::stringstream ss(nmea.substr(0, nmea.find('*')));
+        std::string item;
+        while (std::getline(ss, item, ','))
+        {
+            fields.push_back(item);
+        }
+        if (fields.size() < 18)
+            return std::nullopt;
+
+        const auto dop = [](const std::string& field) -> std::optional<double>
+        {
+            if (field.empty())
+                return std::nullopt;
+            return std::stod(field);
+        };
+        return GNGSAData{ dop(fields[15]), dop(fields[16]), dop(fields[17]) };
+    }
+
 } // namespace hd_mapping::nmea

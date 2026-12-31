@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Core/gnss_filter.h>
 #include <Core/point_clouds.h>
 
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -20,22 +22,25 @@ class GNSS
 public:
     struct GlobalPose
     {
-        double timestamp;
-        double lat; // WGS-84 Ellipsoid
-        double lon; // WGS-84 Ellipsoid
-        double h_wgs84; // height above WGS-84 ellipsoid
-        double undulation;
-        double alt;
-        double hdop;
-        double satelites_tracked;
-        double height;
-        double age;
-        double time;
-        double fix_quality;
-        double enu_x; // ENU
-        double enu_y; // ENU
-        double enu_z; // ENU
-        double dist_xy_along;
+        double timestamp = 0;
+        double lat = 0; // WGS-84 Ellipsoid
+        double lon = 0; // WGS-84 Ellipsoid
+        double h_wgs84 = 0; // height above WGS-84 ellipsoid
+        double undulation = 0;
+        double alt = 0;
+        double hdop = 0;
+        double satelites_tracked = 0;
+        double height = 0;
+        double age = 0;
+        double time = 0;
+        double fix_quality = 0;
+        double enu_x = 0; // ENU
+        double enu_y = 0; // ENU
+        double enu_z = 0; // ENU
+        double dist_xy_along = 0;
+        //! From the GSA sentence of the same epoch; empty if the log has none.
+        std::optional<double> vdop;
+        std::optional<double> pdop;
     };
 
     GNSS()
@@ -97,6 +102,25 @@ public:
     bool save_to_laz(const std::string& output_file_names, double offset_x, double offset_y, double offset_alt);
 
     std::vector<GlobalPose> gnss_poses;
+    //! Which gnss_poses GNSS fusion uses.
+    GnssFilter filter;
+    //! True if `pose` passes `filter`.
+    bool accepts(const GlobalPose& pose) const;
+    struct FilterCounts
+    {
+        size_t accepted = 0;
+        size_t without_vdop = 0;
+        size_t with_hdop = 0;
+        size_t invalid_dop = 0;
+    };
+    //! How many gnss_poses pass `filter`, have no VDOP, have an HDOP (an empty GGA field gives 0) and lack a valid
+    //! HDOP or VDOP (GnssFilter::has_valid_dop()).
+    FilterCounts count_filtered() const;
+    //! GNSS fusion pairs a GNSS pose with a trajectory node or scan at most this far apart in time.
+    static constexpr double max_time_difference_ns = 1e8; // 0.1 s
+    //! Index of the local_trajectory node of `pc` that Pose Graph SLAM pairs with gnss_poses[index_gnss_pose]; empty if
+    //! that pose fails `filter` or no node is within max_time_difference_ns of it.
+    std::optional<size_t> matching_trajectory_node(const PointCloud& pc, size_t index_gnss_pose) const;
     // double offset_x = 0;
     // double offset_y = 0;
     // double offset_alt = 0;

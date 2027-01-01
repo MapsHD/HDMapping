@@ -54,6 +54,7 @@ target_link_libraries(
   # raylib-based like step 2; core_raylib brings in core, raylib and ScanRenderer, core_raylib_utils the
   # shared raylib replacement for <Core/utils.hpp>.
   core_raylib_utils
+  core_raylib_gui
   core_raylib
   raylib_widgets
   imgui_raylib

@@ -26,6 +26,9 @@ struct LidarHessian
 //! node_rotation follows, so it stays the node's rotation relative to the axes of the matrices.
 LidarHessian rotate_lidar_hessian(const LidarHessian& lidar_hessian, const Eigen::Matrix3d& rotation);
 
+//! A direction is weak when its eigenvalue is below this share of the largest one. A rule of thumb.
+inline constexpr double weak_eigenvalue_ratio = 0.05;
+
 //! How evenly a symmetric 3x3 information matrix constrains the three directions.
 struct DirectionalBalance
 {

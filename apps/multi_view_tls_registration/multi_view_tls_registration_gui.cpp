@@ -44,6 +44,7 @@
 #include <Core/gnss.h>
 #include <Core/gnss_filter_json.h>
 #include <Core/icp.h>
+#include <Core/lidar_constraints_view.h>
 #include <Core/manual_pose_graph_loop_closure.h>
 #include <Core/ndt.h>
 #include <Core/observation_picking.h>
@@ -261,6 +262,8 @@ bool checkClHelp(int argc, char** argv);
 // is called once per frame in display() as a safety net for pose-mutating
 // code paths that don't explicitly call rebuild().
 ScanRenderer scan_renderer;
+//! LiDAR constraints saved by step 1 (View > LiDAR constraints).
+LidarConstraintsView lidar_constraints_view;
 //! Draws scan_renderer's clouds over several frames (View > Additive rendering).
 CloudAccumulator cloud_accumulator;
 
@@ -5640,6 +5643,7 @@ void display()
 
     showAxes();
     drawIntersectionGrids(session.point_clouds_container, session_dims);
+    lidar_constraints_view.update({ &session.point_clouds_container.point_clouds }, scan_renderer.revision());
 
     // renderLoopClosure() hides every scan except the current source/target
     // range while loop closure editing is active (see its comment) --
@@ -5892,7 +5896,8 @@ void display()
                 session.point_clouds_container.yz_intersection,
                 session.point_clouds_container.xy_intersection,
                 session.point_clouds_container.show_with_initial_pose,
-                session.point_clouds_container.imu_to_lio_diff_scale);
+                session.point_clouds_container.imu_to_lio_diff_scale,
+                lidar_constraints_view.trajectoryColors(pcs));
 
             if (drawDragPreview)
             {
@@ -5919,6 +5924,24 @@ void display()
                         }
                     }
                     rlEnd();
+                }
+            }
+
+            // hidden by an intersection, as the trajectories are
+            if (!session.point_clouds_container.xz_intersection && !session.point_clouds_container.yz_intersection &&
+                !session.point_clouds_container.xy_intersection)
+            {
+                for (size_t i = 0; i < pcs.size(); i++)
+                {
+                    if (!pcs[i].visible)
+                        continue;
+                    const int k = static_cast<int>(i) - gizmo_drag_first_index;
+                    if (session.point_clouds_container.show_with_initial_pose)
+                        lidar_constraints_view.drawEllipsoids(pcs[i], pcs[i].m_initial_pose);
+                    else if (drawDragPreview && k >= 0 && k < static_cast<int>(gizmo_drag_preview_poses.size()))
+                        lidar_constraints_view.drawEllipsoids(pcs[i], gizmo_drag_preview_poses[k]);
+                    else
+                        lidar_constraints_view.drawEllipsoids(pcs[i], pcs[i].m_pose);
                 }
             }
 
@@ -7172,6 +7195,8 @@ void display()
                     ImGui::EndMenu();
                 }
 
+                lidar_constraints_view.menu();
+
                 ImGui::ColorEdit3("Background color", (float*)&app_state.bg_color, ImGuiColorEditFlags_NoInputs);
 
                 ImGui::BeginDisabled(tls_registration.gnss.gnss_poses.size() <= 0);
@@ -7396,6 +7421,8 @@ void display()
     renderControlPointsLabels(session.control_points, session.point_clouds_container);
 
     renderMeasureLabel();
+
+    lidar_constraints_view.legend();
 
     if (app_state.compass_ruler)
         drawMiniCompassWithRuler();

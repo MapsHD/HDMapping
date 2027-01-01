@@ -4,6 +4,7 @@
 // (<Core/raylib_utils.hpp>: camera globals, input loop, line strips, labels, picking rays).
 
 #include <Core/cloud_accumulator.hpp>
+#include <Core/lidar_constraints_view.h>
 #include <Core/raylib_render.hpp>
 #include <Core/raylib_utils.hpp>
 #include <Core/session.h>
@@ -51,6 +52,11 @@ void setSessionClipPlanes(const Eigen::Vector4d* planes, int count);
 //! Draws the points of all visible sessions progressively (see CloudAccumulator). Sessions in `preview_poses` are drawn
 //! at these poses, one per scan (gizmo drag). Call once per frame, after setSessionClipPlanes().
 void renderSessionClouds(const std::map<SessionID, std::vector<Eigen::Affine3d>>& preview_poses, int decimate);
+//! LiDAR constraints saved by step 1, for all loaded sessions; updated by syncSessionRenderers().
+LidarConstraintsView& lidarConstraintsView();
+//! Ellipsoids of lidarConstraintsView() for a session, at preview_poses (one per scan) when given. An intersection hides
+//! them, as it does the trajectories.
+void renderSessionConstraintEllipsoids(const Session& session, const std::vector<Eigen::Affine3d>* preview_poses);
 //! Trajectories of a session; session.visible is checked by the caller.
 void renderSessionTrajectories(SessionID session_id, int reduce_trajectory);
 //! A scan drawn at a pose of its own instead of its m_pose.

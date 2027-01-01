@@ -19,6 +19,7 @@ namespace
     bool rgb_enabled = false;
 
     CloudAccumulator accumulator;
+    LidarConstraintsView constraints_view;
     int renderers_generation = 0; //!< counts full rebuilds of the renderers
     std::vector<Eigen::Vector4d> clip_planes;
 
@@ -227,6 +228,14 @@ void setNewRotationCenterToClosestTrajectoryPoint(const SessionStore& sessions, 
         setNewRotationCenter(center);
 }
 
+static void updateConstraintsView(const SessionStore& sessions, const std::vector<SessionID>& ids)
+{
+    std::vector<const std::vector<PointCloud>*> scans;
+    for (const SessionID id : ids)
+        scans.push_back(&sessions.at(id).point_clouds_container.point_clouds);
+    constraints_view.update(scans, renderers_generation);
+}
+
 void syncSessionRenderers(const SessionStore& sessions)
 {
     const std::vector<SessionID> ids = sessions.loadedIds();
@@ -239,6 +248,7 @@ void syncSessionRenderers(const SessionStore& sessions)
     {
         for (const SessionID id : ids)
             renderers.at(id)->syncPoses(sessions.at(id).point_clouds_container.point_clouds);
+        updateConstraintsView(sessions, ids);
         return;
     }
 
@@ -272,6 +282,7 @@ void syncSessionRenderers(const SessionStore& sessions)
     renderers_store = &sessions;
     renderers_valid = true;
     renderers_generation++;
+    updateConstraintsView(sessions, ids);
 }
 
 void invalidateSessionRenderers()
@@ -470,7 +481,30 @@ void renderSessionTrajectories(SessionID session_id, int reduce_trajectory)
         pcc.yz_intersection,
         pcc.xy_intersection,
         pcc.show_with_initial_pose,
-        pcc.imu_to_lio_diff_scale);
+        pcc.imu_to_lio_diff_scale,
+        constraints_view.trajectoryColors(pcc.point_clouds));
+}
+
+LidarConstraintsView& lidarConstraintsView()
+{
+    return constraints_view;
+}
+
+void renderSessionConstraintEllipsoids(const Session& session, const std::vector<Eigen::Affine3d>* preview_poses)
+{
+    const PointClouds& pcc = session.point_clouds_container;
+    if (pcc.xz_intersection || pcc.yz_intersection || pcc.xy_intersection)
+        return;
+    for (size_t i = 0; i < pcc.point_clouds.size(); i++)
+    {
+        const PointCloud& pc = pcc.point_clouds[i];
+        if (!pc.visible)
+            continue;
+        if (preview_poses && i < preview_poses->size())
+            constraints_view.drawEllipsoids(pc, (*preview_poses)[i]);
+        else
+            constraints_view.drawEllipsoids(pc, pcc.show_with_initial_pose ? pc.m_initial_pose : pc.m_pose);
+    }
 }
 
 void renderScansAtPoses(const std::vector<PosedScan>& scans, int reduce_trajectory)

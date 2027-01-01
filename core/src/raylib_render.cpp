@@ -664,10 +664,16 @@ void ScanRenderer::unloadTraj(TrajGPU& traj) const
         rlUnloadVertexBuffer(traj.vbo);
         traj.vbo = 0;
     }
+    if (traj.colorVbo)
+    {
+        rlUnloadVertexBuffer(traj.colorVbo);
+        traj.colorVbo = 0;
+    }
     traj.vertexCount = 0;
 }
 
-void ScanRenderer::rebuildTrajectoryGPU(TrajGPU& traj, const PointCloud& pc, int stride) const
+void ScanRenderer::rebuildTrajectoryGPU(
+    TrajGPU& traj, const PointCloud& pc, int stride, const std::vector<Color>* colors, int colorVersion) const
 {
     unloadTraj(traj);
 
@@ -675,6 +681,7 @@ void ScanRenderer::rebuildTrajectoryGPU(TrajGPU& traj, const PointCloud& pc, int
     traj.hasPose = true;
     traj.builtStride = stride;
     traj.builtPointCount = pc.local_trajectory.size();
+    traj.builtColorVersion = colorVersion;
 
     if (pc.local_trajectory.empty())
     {
@@ -705,6 +712,16 @@ void ScanRenderer::rebuildTrajectoryGPU(TrajGPU& traj, const PointCloud& pc, int
     traj.vbo = rlLoadVertexBuffer(data.data(), static_cast<int>(data.size() * sizeof(float)), false);
     rlSetVertexAttribute(0, 3, RL_FLOAT, false, 3 * sizeof(float), 0);
     rlEnableVertexAttribute(0);
+    if (colors)
+    {
+        std::vector<unsigned char> rgba;
+        rgba.reserve(data.size() / 3 * kColorStride);
+        for (size_t i = 0; i < colors->size(); i += stride)
+            rgba.insert(rgba.end(), { (*colors)[i].r, (*colors)[i].g, (*colors)[i].b, 255 });
+        traj.colorVbo = rlLoadVertexBuffer(rgba.data(), static_cast<int>(rgba.size()), false);
+        rlSetVertexAttribute(kColorLocation, 4, RL_UNSIGNED_BYTE, true, kColorStride, 0);
+        rlEnableVertexAttribute(kColorLocation);
+    }
     rlDisableVertexArray();
 
     traj.vertexCount = static_cast<int>(data.size() / 3);
@@ -718,7 +735,8 @@ void ScanRenderer::drawTrajectories(
     bool yzIntersection,
     bool xyIntersection,
     bool useInitialPose,
-    float imuDiffScale) const
+    float imuDiffScale,
+    const TrajectoryColors* colors) const
 {
     int stride = reduceRenderedTrajectory < 1 ? 1 : reduceRenderedTrajectory;
 
@@ -790,11 +808,15 @@ void ScanRenderer::drawTrajectories(
         if (shaderValid_ && pc.line_width > 0)
         {
             TrajGPU& traj = trajClouds_[idx];
+            const std::vector<Color>* scanColors = nullptr;
+            if (colors && idx < colors->scans.size() && colors->scans[idx].size() == pc.local_trajectory.size())
+                scanColors = &colors->scans[idx];
+            const int colorVersion = scanColors ? colors->version : 0;
             bool stale = !traj.hasPose || !traj.lastPose.isApprox(pc.m_pose, 1e-9) || traj.builtStride != stride ||
-                traj.builtPointCount != pc.local_trajectory.size();
+                traj.builtPointCount != pc.local_trajectory.size() || traj.builtColorVersion != colorVersion;
             if (stale)
             {
-                rebuildTrajectoryGPU(traj, pc, stride);
+                rebuildTrajectoryGPU(traj, pc, stride, scanColors, colorVersion);
             }
 
             if (traj.vertexCount > 0)
@@ -807,11 +829,22 @@ void ScanRenderer::drawTrajectories(
                 }
                 float colorF[4] = { pc.traj_color[0], pc.traj_color[1], pc.traj_color[2], 1.0f };
                 rlSetUniform(locColor_, colorF, RL_SHADER_UNIFORM_VEC4, 1);
-                float pointSize = static_cast<float>(pc.line_width);
+                // at the default width of 1 pixel the colors can hardly be told apart
+                float pointSize = static_cast<float>(scanColors ? std::max(pc.line_width, 4) : pc.line_width);
+                if (scanColors)
+                {
+                    const int colorModeRgb = static_cast<int>(ScanColorMode::Rgb);
+                    rlSetUniform(locColorMode_, &colorModeRgb, RL_SHADER_UNIFORM_INT, 1);
+                }
                 rlSetUniform(locPointSize_, &pointSize, RL_SHADER_UNIFORM_FLOAT, 1);
                 rlEnableVertexArray(traj.vao);
                 glDrawArrays(GL_POINTS, 0, traj.vertexCount);
                 rlDisableVertexArray();
+                if (scanColors)
+                {
+                    const int colorModeFlat = static_cast<int>(ScanColorMode::Flat); // restore for the next scan
+                    rlSetUniform(locColorMode_, &colorModeFlat, RL_SHADER_UNIFORM_INT, 1);
+                }
                 if (useInitialPose)
                 {
                     rlSetUniformMatrix(locModel_, MatrixIdentity()); // restore for the next scan

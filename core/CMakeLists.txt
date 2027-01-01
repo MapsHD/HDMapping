@@ -203,3 +203,19 @@ target_include_directories(core_raylib_utils PRIVATE
     ${EXTERNAL_LIBRARIES_DIRECTORY}/include
 )
 target_link_libraries(core_raylib_utils PUBLIC core_raylib raylib_widgets rlimgui imgui_raylib)
+
+# Views with ImGui menus shared by steps 2 and 3. Not in core_raylib, which does not depend on ImGui, nor in
+# core_raylib_utils, whose function names step 2 defines itself.
+add_library(core_raylib_gui STATIC src/lidar_constraints_view.cpp)
+target_compile_definitions(core_raylib_gui PRIVATE WITH_GUI=1)
+target_include_directories(core_raylib_gui PRIVATE
+    include
+    ${EIGEN3_INCLUDE_DIR}
+    ${LASZIP_INCLUDE_DIR}/LASzip/include
+    ${THIRDPARTY_DIRECTORY}/json/include
+    ${THIRDPARTY_DIRECTORY}/observation_equations/codes
+    ${EXTERNAL_LIBRARIES_DIRECTORY}/include
+    ${THIRDPARTY_DIRECTORY}/vqf/vqf/cpp
+    ${THIRDPARTY_DIRECTORY}/Fusion/Fusion
+)
+target_link_libraries(core_raylib_gui PUBLIC core_raylib raylib_widgets imgui_raylib)

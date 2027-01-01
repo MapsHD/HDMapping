@@ -3848,6 +3848,8 @@ void display()
                 {
                     renderSessionTrajectories(session_id, viewer_reduce_rendered_trajectory);
                 }
+                const auto preview = session_drag_preview_poses.find(session_id);
+                renderSessionConstraintEllipsoids(session, preview == session_drag_preview_poses.end() ? nullptr : &preview->second);
                 renderGroundControlPoints(session.ground_control_points, session.point_clouds_container);
                 renderControlPoints(session.control_points, session.point_clouds_container);
 
@@ -5034,6 +5036,7 @@ void display()
 
             ImGui::ColorEdit3("Background", (float*)&bg_color, ImGuiColorEditFlags_NoInputs);
             pointsColorMenu();
+            lidarConstraintsView().menu();
 
             ImGui::Separator();
 
@@ -5237,6 +5240,8 @@ void display()
     info_window(infoLines, appShortcuts);
 
     end3DAndDrawLabels();
+
+    lidarConstraintsView().legend();
 
     if (compass_ruler)
         drawMiniCompassWithRuler();

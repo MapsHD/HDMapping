@@ -9,7 +9,6 @@
 
 namespace
 {
-    constexpr double weak_eigenvalue_ratio = 0.05; // to the largest eigenvalue
     constexpr double weak_normal_share = 0.05; // of all normals; 1/3 when they are spread evenly
     constexpr double strong_coupling = 0.8; // correlation of two parameters
     constexpr double near_axis = 0.9; // cosine of the angle between a direction and a map axis

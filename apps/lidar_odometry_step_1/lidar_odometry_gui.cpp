@@ -145,6 +145,7 @@ bool trajectory_points_dirty = true; // GUI-thread edits; worker changes are ide
 std::mutex trajectory_preview_mutex;
 std::shared_ptr<const std::vector<WorkerData>> trajectory_preview;
 std::optional<Vector3> processing_head; // protected by trajectory_preview_mutex
+std::optional<LidarHessian> lidar_hessian; // protected by trajectory_preview_mutex
 step1_render::TrajectoryFollow trajectory_follow;
 
 void publish_processing_head(const Eigen::Vector3d& position)
@@ -154,6 +155,12 @@ void publish_processing_head(const Eigen::Vector3d& position)
         return;
     std::scoped_lock lock(trajectory_preview_mutex);
     processing_head = Vector3{ p.x(), p.y(), p.z() };
+}
+
+void publish_lidar_hessian(const LidarHessian& hessian)
+{
+    std::scoped_lock lock(trajectory_preview_mutex);
+    lidar_hessian = hessian;
 }
 
 void publish_trajectory_preview(const std::vector<WorkerData>& source, bool force)
@@ -1895,6 +1902,102 @@ static void recording_span_gui()
         ImGui::SetTooltip("Last minus first loaded raw IMU timestamp, including gaps. Separate from processing time.");
 }
 
+//! One bar of lidar_hessian_gui(): red when a direction is not constrained, green when all are constrained equally.
+static void balance_bar(const char* label, const Eigen::Matrix3d& information)
+{
+    const DirectionalBalance result = directional_balance(information);
+    const float balance = static_cast<float>(result.balance);
+    char text[64];
+    std::snprintf(text, sizeof(text), "%s %.3f", label, balance);
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(ImColor::HSV(balance / 3.0f, 0.8f, 0.7f)));
+    ImGui::ProgressBar(balance, ImVec2(400.0f, 0.0f), text);
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "3 * smallest eigenvalue / trace\n"
+            "0: a direction is not constrained, 1: all directions are constrained equally\n"
+            "Eigenvalues: %.3e, %.3e, %.3e\n"
+            "Weakest direction (map axes): %.2f, %.2f, %.2f",
+            result.eigenvalues.x(),
+            result.eigenvalues.y(),
+            result.eigenvalues.z(),
+            result.weakest_direction.x(),
+            result.weakest_direction.y(),
+            result.weakest_direction.z());
+}
+
+//! Table of a matrix. colors holds the entries scaled to [-1, 1]: red is positive, blue negative, no colour is zero.
+static void matrix_table(
+    const char* id, const Eigen::MatrixXd& matrix, const Eigen::MatrixXd& colors, const std::vector<const char*>& names, const char* format)
+{
+    const int size = static_cast<int>(matrix.rows());
+    if (!ImGui::BeginTable(id, size + 1, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX))
+        return;
+    const float width = ImGui::CalcTextSize("-0.0e+00").x;
+    ImGui::TableSetupColumn("");
+    for (int col = 0; col < size; ++col)
+        ImGui::TableSetupColumn(names[col], ImGuiTableColumnFlags_WidthFixed, width);
+    ImGui::TableHeadersRow();
+    for (int row = 0; row < size; ++row)
+    {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(names[row]);
+        for (int col = 0; col < size; ++col)
+        {
+            ImGui::TableNextColumn();
+            const float value = static_cast<float>(colors(row, col));
+            const float alpha = 0.75f * std::min(std::abs(value), 1.0f);
+            const ImVec4 color = value > 0.0f ? ImVec4(0.85f, 0.2f, 0.15f, alpha) : ImVec4(0.15f, 0.4f, 0.9f, alpha);
+            ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(color));
+            ImGui::Text(format, matrix(row, col));
+        }
+    }
+    ImGui::EndTable();
+}
+
+//! What the LiDAR points of the last processed node constrain: bars and matrices.
+static void lidar_hessian_gui()
+{
+    if (!ImGui::CollapsingHeader("LiDAR Hessian", ImGuiTreeNodeFlags_DefaultOpen))
+        return;
+    const auto latest = []
+    {
+        std::scoped_lock lock(trajectory_preview_mutex);
+        return lidar_hessian;
+    }();
+    if (!latest)
+    {
+        ImGui::TextDisabled("Awaiting the first node");
+        return;
+    }
+    if (latest->at_rest)
+    {
+        ImGui::TextDisabled("Node %zu is at rest: not optimized", latest->node + 1);
+        return;
+    }
+
+    ImGui::Text("Node %zu, LiDAR only (without motion model)", latest->node + 1);
+    balance_bar("Translation", latest->hessian.topLeftCorner<3, 3>());
+    balance_bar("Rotation", latest->hessian.bottomRightCorner<3, 3>());
+    balance_bar("Normals", latest->normals);
+
+    if (ImGui::TreeNodeEx("Hessian", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        matrix_table(
+            "hessian", latest->hessian, scale_hessian_for_colors(latest->hessian), { "x", "y", "z", "rot x", "rot y", "rot z" }, "%.1e");
+        ImGui::TextDisabled("Map axes [m, rad]. Red: positive, blue: negative.");
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNodeEx("Normals", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        const Eigen::Matrix3d mean = latest->normals / static_cast<double>(std::max<size_t>(latest->num_normals, 1));
+        matrix_table("normals", mean, mean, { "x", "y", "z" }, "%.3f");
+        ImGui::TextDisabled("Mean of n * n^T over %zu matched normals, unweighted", latest->num_normals);
+        ImGui::TreePop();
+    }
+}
+
 void progress_window()
 {
     ImGui::Begin("Progress", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
@@ -1950,6 +2053,7 @@ void progress_window()
     ImGui::ProgressBar(progress, ImVec2(-1.0f, 0.0f), progressText);
     ImGui::Text("%s", timeInfo);
     resources_gui();
+    lidar_hessian_gui();
 
     ImGui::SliderFloat("Resume after inactivity", &trajectory_follow.idleSeconds, 1.f, 30.f, "%.0f s");
     if (!loComputing)
@@ -2105,6 +2209,7 @@ static void launchPipeline(const std::string& folder, bool compute, bool save)
     {
         std::scoped_lock lock(trajectory_preview_mutex);
         processing_head.reset();
+        lidar_hessian.reset();
     }
     loQuitting = false;
     if (!folder.empty())
@@ -3325,6 +3430,7 @@ int main(int argc, char* argv[])
 
             params.publish_trajectory = publish_trajectory_preview;
             params.publish_processing_head = publish_processing_head;
+            params.publish_lidar_hessian = publish_lidar_hessian;
             [[maybe_unused]] ProcessingActivity activity;
             initGL(&argc, argv, winTitle, display, mouse);
             trajectory_renderer.init();

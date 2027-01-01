@@ -22,6 +22,7 @@
 
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 
+#include "lidar_hessian.h"
 #include "output_folders.h"
 #include "point_to_point_sums.h"
 #include "pose_chain_solver.h"
@@ -104,6 +105,7 @@ struct LidarOdometryParams
     // Optional GUI observer, called by the producer only at safe trajectory boundaries.
     std::function<void(const std::vector<WorkerData>&, bool)> publish_trajectory;
     std::function<void(const Eigen::Vector3d&)> publish_processing_head; // completed worker, never the predicted tail
+    std::function<void(const LidarHessian&)> publish_lidar_hessian; // once per worker; computed only when set
 
     // filter points
     bool skip_first_file = true; // drop the first LAZ file's points during load (IMU data is kept)

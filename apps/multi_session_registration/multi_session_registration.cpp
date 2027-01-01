@@ -15,6 +15,7 @@
 #include <rlImGui.h>
 
 #include <ImGuizmo.h>
+#include <implot.h>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -67,6 +68,7 @@
 #include "edge_explorer_window.h"
 #include "gizmo_pivot.h"
 #include "ground_truth_spacing_detector.h"
+#include "lidar_constraints_window.h"
 #include "multi_session_factor_graph.h"
 #include "project_control_points.h"
 #include "project_file.h"
@@ -272,6 +274,7 @@ UndoStack undo_stack;
 ProjectControlPoints project_control_points;
 ControlPointsWindow control_points_window;
 EdgeExplorerWindow edge_explorer_window;
+LidarConstraintsWindow lidar_constraints_window;
 
 TaitBryanPose motion_model_weights = { 0.01, 0.01, 0.01, 0.1, 0.1, 0.1 };
 ///////////////////////////////////////////////////////////////////////////////////
@@ -4909,6 +4912,13 @@ void display()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Cut the point clouds with 2 planes and keep only the section between them");
 
+            if (lidarConstraintsView().available())
+            {
+                ImGui::MenuItem("LiDAR constraint details", nullptr, lidar_constraints_window.open());
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("How well LiDAR held each node of step 1: plot along the trajectory, Hessian and normals");
+            }
+
             ImGui::Separator();
             ImGui::MenuItem("Edge explorer", nullptr, &edge_explorer_window.open);
             if (ImGui::IsItemHovered())
@@ -5235,6 +5245,8 @@ void display()
     }
     prev_is_loop_closure_gui = is_loop_closure_gui;
 
+    lidar_constraints_window.gui(sessions, session_drag_preview_poses, is_loop_closure_gui);
+
     cor_window();
 
     info_window(infoLines, appShortcuts);
@@ -5292,7 +5304,8 @@ void mouse(int glut_button, int state, int x, int y)
             }
             else if (io.KeyCtrl)
             {
-                setNewRotationCenterToClosestTrajectoryPoint(sessions, x, y);
+                if (const auto pick = setNewRotationCenterToClosestTrajectoryPoint(sessions, x, y))
+                    lidar_constraints_window.select(sessions, *pick);
             }
         }
 
@@ -5360,6 +5373,7 @@ int main(int argc, char* argv[])
 
         [[maybe_unused]] ProcessingActivity activity;
         initGL(&argc, argv, winTitle, display, mouse);
+        ImPlot::CreateContext();
 
         // --mjp / --mjs take the following non-flag arguments; bare arguments are classified by extension.
         std::string project_file;
@@ -5449,6 +5463,7 @@ int main(int argc, char* argv[])
         mainLoop();
 
         releaseSessionRenderers();
+        ImPlot::DestroyContext();
         shutdownGL();
     } catch (const std::bad_alloc& e)
     {

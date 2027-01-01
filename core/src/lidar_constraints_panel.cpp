@@ -1,4 +1,4 @@
-#include "lidar_constraints_panel.h"
+#include <Core/lidar_constraints_panel.h>
 
 #include <imgui.h>
 #include <implot.h>
@@ -152,7 +152,7 @@ void LidarConstraintsPanel::plot()
     ImPlot::EndPlot();
 }
 
-bool LidarConstraintsPanel::gui(const std::vector<PointCloud>& scans, const PoseOfScan& pose_of_scan)
+bool LidarConstraintsPanel::gui(const std::vector<PointCloud>& scans, const PoseOfScan& pose_of_scan, const std::function<void()>& header)
 {
     if (!open)
         return false;
@@ -162,6 +162,8 @@ bool LidarConstraintsPanel::gui(const std::vector<PointCloud>& scans, const Pose
     ImGui::SetNextWindowSize(ImVec2(std::min(620.0f, available.x), std::min(900.0f, 0.9f * available.y)), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("LiDAR constraint details", &open))
     {
+        if (header)
+            header();
         if (nodes_.empty())
             ImGui::TextDisabled("No scan has metadata from step 1");
         else

@@ -12,6 +12,7 @@ set(SOURCES
     qgis_export.cpp
     gizmo_pivot.cpp
     ground_truth_spacing_detector.cpp
+    lidar_constraints_window.cpp
     project_file.cpp
     raylib_utils.cpp
     session_store.cpp

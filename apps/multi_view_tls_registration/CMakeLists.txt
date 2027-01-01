@@ -20,7 +20,6 @@ set(SOURCES
     multi_view_tls_registration_gui.cpp multi_view_tls_registration.h
     ../lidar_odometry_step_1/lidar_odometry_utils.cpp
     bow_loop_closure_detector.h bow_loop_closure_detector.cpp
-    lidar_constraints_panel.h lidar_constraints_panel.cpp
 )
 
 # Windows: add resource file
@@ -80,7 +79,6 @@ target_include_directories(
           imgui_raylib
           rlimgui
           imguizmo_raylib
-          implot_raylib
           unordered_dense::unordered_dense
           spdlog::spdlog
           ${PLATFORM_LASZIP_LIB}

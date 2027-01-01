@@ -45,6 +45,7 @@
 #include <Core/gnss.h>
 #include <Core/gnss_filter_json.h>
 #include <Core/icp.h>
+#include <Core/lidar_constraints_panel.h>
 #include <Core/lidar_constraints_view.h>
 #include <Core/manual_pose_graph_loop_closure.h>
 #include <Core/ndt.h>
@@ -104,7 +105,6 @@
 
 #include "../lidar_odometry_step_1/lidar_odometry_utils.h"
 #include "bow_loop_closure_detector.h"
-#include "lidar_constraints_panel.h"
 #include "multi_view_tls_registration.h"
 
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>

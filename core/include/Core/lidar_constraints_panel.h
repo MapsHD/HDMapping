@@ -10,7 +10,7 @@
 #include <vector>
 
 //! Window with the LiDAR constraints that step 1 saved (PointCloud::trajectory_metadata): a plot along the trajectory and
-//! the details of the selected node. Needs an ImPlot context.
+//! the details of the selected node. Shared by steps 2 and 3. Needs an ImPlot context.
 class LidarConstraintsPanel
 {
 public:
@@ -23,8 +23,9 @@ public:
     //! @param generation changes whenever scans were loaded
     void update(const std::vector<PointCloud>& scans, int generation);
 
+    //! @param header widgets to draw at the top of the window
     //! @return true when the user asks to move the camera to selectedPosition()
-    bool gui(const std::vector<PointCloud>& scans, const PoseOfScan& pose_of_scan);
+    bool gui(const std::vector<PointCloud>& scans, const PoseOfScan& pose_of_scan, const std::function<void()>& header = {});
 
     //! Selects the node that a trajectory pose belongs to. Ignored while the window is closed or if the scan has no metadata.
     void select(size_t scan, size_t pose);

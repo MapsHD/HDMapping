@@ -34,13 +34,25 @@ void getClosestTrajectoriesPoint(
     int& index_loop_closure_target,
     bool pick_target,
     double& time_stamp_offset);
+//! A pose of a scan's local trajectory.
+struct TrajectoryPick
+{
+    SessionID session;
+    size_t scan;
+    size_t pose;
+};
 //! Ctrl + middle/right click outside loop closure picking (like Step 2): moves the rotation center to the
 //! trajectory point of a visible session closest to the mouse ray, or to the z = 0 plane if there is none.
-void setNewRotationCenterToClosestTrajectoryPoint(const SessionStore& sessions, int x, int y);
+//! Returns that trajectory point.
+std::optional<TrajectoryPick> setNewRotationCenterToClosestTrajectoryPoint(const SessionStore& sessions, int x, int y);
 //! Per-session GPU buffers (ScanRenderer) of the loaded sessions. syncSessionRenderers() runs once per frame; it
 //! re-uploads after invalidateSessionRenderers() or when the loaded sessions change, else only scans whose pose changed.
 void syncSessionRenderers(const SessionStore& sessions);
 void invalidateSessionRenderers();
+//! Changes whenever syncSessionRenderers() re-uploads, so whenever sessions were loaded or removed.
+int sessionRenderersGeneration();
+//! "<ID>: <session folder>/<file name>"
+std::string sessionName(const SessionStore& sessions, SessionID id);
 //! Turns the RGB colors of the points on or off and re-uploads. When on, the RGB mode is selected if a loaded session
 //! has colors; sessions without colors keep the look of the "Session color" mode.
 void setRgbColors(const SessionStore& sessions, bool enabled);

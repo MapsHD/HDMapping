@@ -3,6 +3,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <random>
@@ -198,34 +199,38 @@ void getClosestTrajectoriesPoint(
     camera.moveEulerRotationCenterTo(center);
 }
 
-void setNewRotationCenterToClosestTrajectoryPoint(const SessionStore& sessions, int x, int y)
+std::optional<TrajectoryPick> setNewRotationCenterToClosestTrajectoryPoint(const SessionStore& sessions, int x, int y)
 {
     const auto laser_beam = GetLaserBeam(x, y);
     double min_distance = std::numeric_limits<double>::max();
     Eigen::Vector3d center;
+    std::optional<TrajectoryPick> pick;
 
     for (const SessionID id : sessions.loadedIds())
     {
         const Session& session = sessions.at(id);
         if (!session.visible)
             continue;
-        for (const auto& pc : session.point_clouds_container.point_clouds)
-            for (const auto& node : pc.local_trajectory)
+        const auto& pcs = session.point_clouds_container.point_clouds;
+        for (size_t i = 0; i < pcs.size(); i++)
+            for (size_t j = 0; j < pcs[i].local_trajectory.size(); j++)
             {
-                Eigen::Vector3d vp = pc.m_pose * node.m_pose.translation();
+                Eigen::Vector3d vp = pcs[i].m_pose * pcs[i].local_trajectory[j].m_pose.translation();
                 double dist = distance_point_to_line(vp, laser_beam);
                 if (dist < min_distance)
                 {
                     min_distance = dist;
                     center = vp;
+                    pick = TrajectoryPick{ id, i, j };
                 }
             }
     }
 
-    if (min_distance == std::numeric_limits<double>::max())
-        setNewRotationCenter(x, y);
-    else
+    if (pick)
         setNewRotationCenter(center);
+    else
+        setNewRotationCenter(x, y);
+    return pick;
 }
 
 static void updateConstraintsView(const SessionStore& sessions, const std::vector<SessionID>& ids)
@@ -288,6 +293,17 @@ void syncSessionRenderers(const SessionStore& sessions)
 void invalidateSessionRenderers()
 {
     renderers_valid = false;
+}
+
+int sessionRenderersGeneration()
+{
+    return renderers_generation;
+}
+
+std::string sessionName(const SessionStore& sessions, SessionID id)
+{
+    const std::filesystem::path path(sessions.at(id).session_file_name);
+    return std::to_string(id) + ": " + (path.parent_path().filename() / path.filename()).string();
 }
 
 void setRgbColors(const SessionStore& sessions, bool enabled)

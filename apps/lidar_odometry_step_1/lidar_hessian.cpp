@@ -130,6 +130,16 @@ DirectionalBalance directional_balance(const Eigen::Matrix3d& information)
     return result;
 }
 
+Eigen::Vector3d inverse_eigenvalue_radii(const DirectionalBalance& balance, double size)
+{
+    constexpr double max_elongation = 20.0; // an unconstrained direction would be infinitely long
+    const double largest = balance.eigenvalues.maxCoeff();
+    if (largest <= 0.0)
+        return Eigen::Vector3d::Zero();
+    const Eigen::Vector3d ratios = (balance.eigenvalues / largest).cwiseMax(1.0 / max_elongation);
+    return size * ratios.cwiseInverse();
+}
+
 Eigen::Matrix<double, 6, 6> sum_lidar_hessian(const std::vector<PointToPointSums>& pose_sums, const std::vector<Eigen::Affine3d>& poses)
 {
     Eigen::Matrix<double, 6, 6> result = Eigen::Matrix<double, 6, 6>::Zero();

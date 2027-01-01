@@ -108,6 +108,17 @@ bool show_initial_points = true;
 bool show_trajectory = true;
 bool show_trajectory_as_axes = false;
 bool show_prediction_vectors = false;
+bool show_hessian_ellipsoids = true; // all of the ones below
+struct HessianEllipsoid
+{
+    const char* name;
+    ImVec4 color;
+    bool show = true;
+};
+HessianEllipsoid translation_ellipsoid{ "Translation", ImVec4(1.0f, 0.6f, 0.1f, 1.0f) };
+HessianEllipsoid rotation_ellipsoid{ "Rotation", ImVec4(0.9f, 0.3f, 0.9f, 1.0f) };
+HessianEllipsoid normals_ellipsoid{ "Normals", ImVec4(0.2f, 0.8f, 1.0f, 1.0f) };
+float hessian_ellipsoid_size = 0.3f; // [m], radius in the best constrained direction
 bool intermediate_trajectory_prediction_axes = false;
 bool show_covs_indoor = false;
 bool show_covs_outdoor = false;
@@ -1974,6 +1985,46 @@ static void matrix_table(
     ImGui::EndTable();
 }
 
+//! Ellipsoid with radii proportional to 1 / eigenvalue: long in the directions that the LiDAR points constrain weakly.
+static void draw_hessian_ellipsoid(const HessianEllipsoid& ellipsoid, const Eigen::Matrix3d& information, const Vector3& center)
+{
+    if (!ellipsoid.show)
+        return;
+    const DirectionalBalance balance = directional_balance(information);
+    const Eigen::Vector3d radii = inverse_eigenvalue_radii(balance, hessian_ellipsoid_size);
+    if (radii.isZero())
+        return;
+    Eigen::Affine3d transform = Eigen::Affine3d::Identity();
+    transform.linear() = balance.directions * radii.asDiagonal();
+    transform.translation() = Eigen::Vector3d(center.x, center.y, center.z);
+    draw_ellipse(transform, Eigen::Vector3f(ellipsoid.color.x, ellipsoid.color.y, ellipsoid.color.z));
+}
+
+static void hessian_ellipsoids_gui()
+{
+    ImGui::Checkbox("Show Hessian ellipsoids", &show_hessian_ellipsoids);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Radii ~ 1 / eigenvalue: long where the LiDAR points constrain weakly.\n"
+            "Translation: position along the axis. Rotation: turning about the axis. Normals: surfaces facing along the axis.\n"
+            "In each, the strongest direction has the set size; the others are at most 20 times longer.");
+    if (!show_hessian_ellipsoids)
+        return;
+    ImGui::Indent();
+    for (HessianEllipsoid* ellipsoid : { &translation_ellipsoid, &rotation_ellipsoid, &normals_ellipsoid })
+    {
+        if (ellipsoid != &translation_ellipsoid)
+            ImGui::SameLine();
+        ImGui::PushID(ellipsoid);
+        ImGui::Checkbox("##show", &ellipsoid->show);
+        ImGui::SameLine();
+        ImGui::TextColored(ellipsoid->color, "%s", ellipsoid->name);
+        ImGui::PopID();
+    }
+    ImGui::SliderFloat("Ellipsoid size", &hessian_ellipsoid_size, 0.05f, 2.0f, "%.2f m");
+    ImGui::Unindent();
+}
+
 //! What the LiDAR points of the last processed node constrain: bars and matrices.
 static void lidar_hessian_gui()
 {
@@ -2140,6 +2191,7 @@ void progress_window()
     ImGui::Checkbox("Show trajectory", &show_trajectory);
     ImGui::Checkbox("Show trajectory as axes", &show_trajectory_as_axes);
     ImGui::Checkbox("Show prediction vectors", &show_prediction_vectors);
+    hessian_ellipsoids_gui();
     ImGui::Checkbox("Show intermediate trajectory prediction axes", &intermediate_trajectory_prediction_axes);
     ImGui::Checkbox("Show without filtered buckets", &show_without_filtered_buckets);
     ImGui::Checkbox("Show normal vectors indoor", &show_normal_vectors_indoor);
@@ -2564,10 +2616,10 @@ void display()
         }
     }
     const bool trajectory_running = loRunning.load();
-    const auto [preview, head] = [] // retain an immutable snapshot for this whole frame
+    const auto [preview, head, node_hessian] = [] // retain an immutable snapshot for this whole frame
     {
         std::scoped_lock lock(trajectory_preview_mutex);
-        return std::make_pair(trajectory_preview, processing_head);
+        return std::make_tuple(trajectory_preview, processing_head, lidar_hessian);
     }();
     static const std::vector<WorkerData> empty_preview;
     const auto& display_workers = !trajectory_running ? worker_data : preview ? *preview : empty_preview;
@@ -2678,6 +2730,13 @@ void display()
             rlVertex3f(head->x, head->y, head->z + 1);
         }
         rlEnd();
+    }
+
+    if (show_hessian_ellipsoids && head && node_hessian)
+    {
+        draw_hessian_ellipsoid(translation_ellipsoid, node_hessian->hessian.topLeftCorner<3, 3>(), *head);
+        draw_hessian_ellipsoid(rotation_ellipsoid, node_hessian->hessian.bottomRightCorner<3, 3>(), *head);
+        draw_hessian_ellipsoid(normals_ellipsoid, node_hessian->normals, *head);
     }
 
     const unsigned indoor_flags =
@@ -3120,6 +3179,7 @@ void display()
                 ImGui::MenuItem("Show trajectory", nullptr, &show_trajectory);
                 ImGui::MenuItem("Show trajectory as axes", nullptr, &show_trajectory_as_axes);
                 ImGui::MenuItem("Show prediction vectors", nullptr, &show_prediction_vectors);
+                ImGui::MenuItem("Show Hessian ellipsoids", nullptr, &show_hessian_ellipsoids);
                 ImGui::MenuItem("Show intermediate trajectory prediction axes", nullptr, &intermediate_trajectory_prediction_axes);
 
                 ImGui::MenuItem("Show compass/ruler", "key C", &compass_ruler);

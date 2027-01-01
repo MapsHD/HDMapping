@@ -1,0 +1,42 @@
+#pragma once
+
+#include "point_to_point_sums.h"
+
+#include <Eigen/Dense>
+
+#include <cstddef>
+#include <vector>
+
+//! Constraints that the LiDAR points alone give to one node (worker) of step 1, for display only.
+//! The motion model, the fixed origin and the damping are left out: they would hide a direction the scan does not see.
+struct LidarHessian
+{
+    //! Order x, y, z [m], then rotations about the x, y, z axes of the map [rad] through the sensor.
+    Eigen::Matrix<double, 6, 6> hessian = Eigen::Matrix<double, 6, 6>::Zero();
+    Eigen::Matrix3d normals = Eigen::Matrix3d::Zero(); //!< sum of n * n^T over the matched bucket normals, unweighted
+    size_t num_normals = 0;
+    size_t node = 0;
+    bool at_rest = false; //!< the node was not optimized, so it has no matrices
+
+    void add_normal(const Eigen::Vector3d& normal);
+};
+
+//! How evenly a symmetric 3x3 information matrix constrains the three directions.
+struct DirectionalBalance
+{
+    Eigen::Vector3d eigenvalues = Eigen::Vector3d::Zero(); //!< ascending
+    Eigen::Vector3d weakest_direction = Eigen::Vector3d::Zero();
+    //! 3 * smallest eigenvalue / trace: 0 when a direction is not constrained, 1 when all three are constrained equally.
+    double balance = 0.0;
+};
+
+//! All zero for a matrix that is not finite or has no positive trace.
+DirectionalBalance directional_balance(const Eigen::Matrix3d& information);
+
+//! Sums the per-pose AtPA of one node. Its Tait-Bryan rotations are converted to rotations about the map axes, as
+//! om, fi, ka are degenerate by themselves at fi = +-90 deg; a pose exactly there is skipped.
+Eigen::Matrix<double, 6, 6> sum_lidar_hessian(const std::vector<PointToPointSums>& pose_sums, const std::vector<Eigen::Affine3d>& poses);
+
+//! Entries scaled to [-1, 1] for colouring: by the largest diagonal entry of the translation and of the rotation block,
+//! as their units differ.
+Eigen::Matrix<double, 6, 6> scale_hessian_for_colors(const Eigen::Matrix<double, 6, 6>& hessian);

@@ -1645,6 +1645,34 @@ bool process_worker_step_2(
     return true;
 }
 
+//! The LiDAR constraints of a node as its last optimize_lidar_odometry() call used them.
+static LidarHessian lidar_hessian_of_node(
+    const std::vector<Point3Di>& intermediate_points,
+    const std::vector<PointBuckets>& point_buckets,
+    const LidarOdometryHessianChunks& hessian_chunks,
+    const bool use_view_point_and_normal_vectors,
+    const size_t node)
+{
+    LidarHessian result;
+    result.node = node;
+    result.hessian = sum_lidar_hessian(hessian_chunks.pose_sums, hessian_chunks.sums_trajectory);
+
+    for (size_t i = 0; i < point_buckets.size(); ++i)
+    {
+        const Eigen::Vector3d sensor = hessian_chunks.sums_trajectory[intermediate_points[i].index_pose].translation();
+        const auto add = [&](const NDT::Bucket* bucket)
+        {
+            // the same selection as in add_bucket_contribution()
+            if (is_usable_target(bucket) && !(use_view_point_and_normal_vectors && bucket->normal_vector.dot(sensor - bucket->mean) < 0))
+                result.add_normal(bucket->normal_vector);
+        };
+        add(point_buckets[i].indoor);
+        if (hessian_chunks.sums_use_outdoor)
+            add(point_buckets[i].outdoor);
+    }
+    return result;
+}
+
 bool process_worker_step_lidar_odometry_core(
     WorkerData& worker_data,
     const WorkerData& prev_worker_data,
@@ -1905,6 +1933,14 @@ bool process_worker_step_lidar_odometry_core(
             break;
         }
     }
+
+    if (params.publish_lidar_hessian && params.nr_iter > 0)
+        params.publish_lidar_hessian(lidar_hessian_of_node(
+            intermediate_points,
+            point_buckets,
+            hessian_chunks,
+            params.ablation_study_use_view_point_and_normal_vectors,
+            static_cast<size_t>(i)));
 
     for (const LookupStats& s : chunk_lookup_stats)
     {
@@ -2179,7 +2215,16 @@ static bool compute_step_2_impl(
             // a merged stretch at rest keeps its pose: no prediction and no optimization
             const bool optimize = !worker_data[i].stationary;
             if (!optimize)
+            {
                 spdlog::info("node {} / {} is at rest: pose kept", i + 1, worker_data.size());
+                if (params.publish_lidar_hessian)
+                {
+                    LidarHessian at_rest;
+                    at_rest.node = static_cast<size_t>(i);
+                    at_rest.at_rest = true;
+                    params.publish_lidar_hessian(at_rest);
+                }
+            }
             double elapsed_seconds_process_worker_step_1 = 0.0;
             double elapsed_seconds_process_worker_step_2 = 0.0;
             double elapsed_seconds_process_worker_step_lidar_odometry_core = 0.0;

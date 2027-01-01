@@ -3195,12 +3195,38 @@ void uploadClouds()
         csPointCloud = CS_GRAD_INTENS;
 }
 
-void loadSession(const std::string& session_file_name)
+//! Drops the current session with its GNSS and TUM data, so that nothing of it is saved into the session opened next.
+//! Display settings stay.
+void closeSession()
 {
-    spdlog::info("Session file: '{}'", session_file_name);
+    session.clear();
+    session.session_file_name.clear();
+    session.working_directory.clear();
 
+    GNSS gnss;
+    gnss.show_correspondences = tls_registration.gnss.show_correspondences;
+    tls_registration.gnss = gnss;
+    tls_registration.tum.tum_poses.clear();
+    tls_registration.tum.version++;
+
+    session_file_name.clear();
+    session_loaded = false;
+    session_total_number_of_points = 0;
+    index_loop_closure_source = 0;
+    index_loop_closure_target = 0;
+    index_begin = 0;
+    index_end = 0;
+    scan_renderer.rebuildAll(session.point_clouds_container.point_clouds);
+    SetWindowTitle(winTitle.c_str());
+}
+
+void loadSession(const std::string& file_name)
+{
+    spdlog::info("Session file: '{}'", file_name);
+
+    closeSession();
     if (session.load(
-            fs::path(session_file_name).string(),
+            fs::path(file_name).string(),
             tls_registration.is_decimate,
             tls_registration.bucket_x,
             tls_registration.bucket_y,
@@ -3208,10 +3234,11 @@ void loadSession(const std::string& session_file_name)
             tls_registration.calculate_offset))
     {
         session_loaded = true;
+        session_file_name = file_name;
         index_begin = 0;
         index_end = session.point_clouds_container.point_clouds.size() - 1;
 
-        std::string newTitle = winTitle + " - " + truncPath(session_file_name);
+        std::string newTitle = winTitle + " - " + truncPath(file_name);
         SetWindowTitle(newTitle.c_str());
 
         for (const auto& pc : session.point_clouds_container.point_clouds)
@@ -3223,7 +3250,15 @@ void loadSession(const std::string& session_file_name)
 
         // Restore the ENU projection origin and the GNSS / TUM tracks that
         // writeGnssTumToSessionFile() stored alongside the core session data.
-        readGnssTumFromSessionFile(fs::path(session_file_name).string(), tls_registration.gnss, tls_registration.tum);
+        readGnssTumFromSessionFile(fs::path(file_name).string(), tls_registration.gnss, tls_registration.tum);
+    }
+    else
+    {
+        // The session is only partly read: saving it would overwrite good poses.
+        closeSession();
+        spdlog::error("Failed loading session '{}'", file_name);
+        [[maybe_unused]] pfd::message message("Open session", "Could not load session:\n" + file_name, pfd::choice::ok, pfd::icon::error);
+        message.result();
     }
 }
 
@@ -3266,17 +3301,16 @@ void loadSessionFromPath(const std::string& path)
     }
 
     setLocationHintFromFile(path);
-    session_file_name = path;
     loadSession(path);
 }
 
 void openSession()
 {
-    session_file_name = mandeye::fd::OpenFileDialogOneFile("Open session", mandeye::fd::Session_filter);
+    const std::string file_name = mandeye::fd::OpenFileDialogOneFile("Open session", mandeye::fd::Session_filter);
 
-    if (session_file_name.size() > 0)
+    if (file_name.size() > 0)
     {
-        loadSession(session_file_name);
+        loadSession(file_name);
     }
 }
 
@@ -3534,7 +3568,10 @@ void openLaz(bool fillInSession)
     if (input_file_names.size() == 0)
         return; // dialog cancelled -- leave any already-loaded session untouched
 
-    session.point_clouds_container.point_clouds.clear();
+    // The offset shown in Settings is subtracted from the scans while they are read, so it stays.
+    const Eigen::Vector3d offset = session.point_clouds_container.offset;
+    closeSession();
+    session.point_clouds_container.offset = offset;
     session.working_directory = fs::path(input_file_names[0]).parent_path().string();
 
     spdlog::info("Creating session from las/laz files:");
@@ -3549,9 +3586,16 @@ void openLaz(bool fillInSession)
             tls_registration.bucket_z,
             tls_registration.calculate_offset,
             session.load_cache_mode))
+    {
+        closeSession();
+        session.point_clouds_container.offset = offset;
         spdlog::error("Error loading session! Check input files laz/las");
-    else
-        spdlog::info("Loaded: {} point_clouds", session.point_clouds_container.point_clouds.size());
+        [[maybe_unused]] pfd::message message(
+            "Open las/laz", "Could not load the selected las/laz file(s).", pfd::choice::ok, pfd::icon::error);
+        message.result();
+        return;
+    }
+    spdlog::info("Loaded: {} point_clouds", session.point_clouds_container.point_clouds.size());
 
     finalizeScanSession(fs::path(input_file_names[0]).parent_path().string(), fillInSession);
 }
@@ -3648,6 +3692,7 @@ void loadE57Files(const std::vector<std::string>& input_file_names, bool fillInS
         return;
     }
 
+    closeSession();
     session.point_clouds_container.point_clouds = std::move(loaded);
     session.working_directory = fs::path(input_file_names[0]).parent_path().string();
     spdlog::info(
@@ -6053,7 +6098,8 @@ void display()
         }
     }
 
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
+    // Without scans, saving would only overwrite a session with an empty one.
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false) && !session.point_clouds_container.point_clouds.empty())
     {
         if (io.KeyShift)
             saveSubsession();

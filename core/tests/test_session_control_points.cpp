@@ -81,6 +81,40 @@ TEST_CASE("Session keeps ground control points and control points when saved and
     CHECK(loaded_cp.is_z_0 == cp.is_z_0);
 }
 
+TEST_CASE("Session::load replaces the session loaded before")
+{
+    namespace fs = std::filesystem;
+    const auto stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto file_with_points = fs::temp_directory_path() / ("hdmapping-session-a-" + stamp + ".mjs");
+    const auto file_empty = fs::temp_directory_path() / ("hdmapping-session-b-" + stamp + ".mjs");
+
+    Session with_points;
+    with_points.ground_control_points.gpcs.push_back(GroundControlPoint{});
+    with_points.control_points.cps.push_back(ControlPoint{});
+    REQUIRE(with_points.save(file_with_points.string(), "", "", false));
+    REQUIRE(Session{}.save(file_empty.string(), "", "", false));
+
+    Session session;
+    const auto load = [&](const fs::path& file)
+    {
+        return session.load(file.string(), false, 0.1, 0.1, 0.1, false);
+    };
+
+    // Opened twice: the control points are not doubled
+    REQUIRE(load(file_with_points));
+    REQUIRE(load(file_with_points));
+    CHECK(session.ground_control_points.gpcs.size() == 1);
+    CHECK(session.control_points.cps.size() == 1);
+
+    // Another session does not get them
+    REQUIRE(load(file_empty));
+    CHECK(session.ground_control_points.gpcs.empty());
+    CHECK(session.control_points.cps.empty());
+
+    CHECK(fs::remove(file_with_points));
+    CHECK(fs::remove(file_empty));
+}
+
 TEST_CASE("copy_name shortens a long name between UTF-8 characters")
 {
     char name[8];

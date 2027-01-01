@@ -10,6 +10,7 @@ project(hdmapping_shared_tests)
 # ExternalProject_Add), and doctest compiles fast enough not to add
 # noticeably to build time.
 add_executable(hdmapping_shared_tests
+    test_parse_positive_double.cpp
     test_pose_interpolation.cpp
     test_session_paths.cpp
 )

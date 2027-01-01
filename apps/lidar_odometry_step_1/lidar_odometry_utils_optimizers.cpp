@@ -1639,6 +1639,7 @@ static LidarHessian lidar_hessian_of_node(
     LidarHessian result;
     result.node = node;
     result.hessian = sum_lidar_hessian(hessian_chunks.pose_sums, hessian_chunks.sums_trajectory);
+    result.node_rotation = hessian_chunks.sums_trajectory.front().linear();
 
     for (size_t i = 0; i < point_buckets.size(); ++i)
     {

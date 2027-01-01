@@ -19,9 +19,14 @@ struct LidarHessian
     size_t num_normals = 0;
     size_t node = 0;
     bool at_rest = false; //!< the node was not optimized, so it has no matrices
+    Eigen::Matrix3d node_rotation = Eigen::Matrix3d::Identity(); //!< of the node's first pose in the map, when the matrices were computed
 
     void add_normal(const Eigen::Vector3d& normal);
 };
+
+//! The same constraints with the matrices in other axes: rotation takes vectors from the present axes to the new ones.
+//! node_rotation follows, so it stays the node's rotation relative to the axes of the matrices.
+LidarHessian rotate_lidar_hessian(const LidarHessian& lidar_hessian, const Eigen::Matrix3d& rotation);
 
 //! How evenly a symmetric 3x3 information matrix constrains the three directions.
 struct DirectionalBalance

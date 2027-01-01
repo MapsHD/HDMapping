@@ -1253,14 +1253,23 @@ static bool write_result_files(
         outfile.close();
         result.success = static_cast<bool>(outfile) && result.success;
 
-        // save trajectory metadata, one row per row of the trajectory
+        // save trajectory metadata, one row per row of the trajectory and in the axes of its poses
+        const Eigen::Matrix3d map_to_scan = worker_data_concatenated[i].intermediate_trajectory[0].linear().transpose();
         const fs::path metadata_path = outwd / trajectory_metadata_file_name(i);
         std::ofstream out_metadata(metadata_path);
         out_metadata << trajectory_metadata_header() << '\n' << std::setprecision(20);
         for (const auto& [node, first_pose] : nodes_of_scan[i])
         {
-            const bool has_hessian = static_cast<size_t>(node) < params.lidar_hessians.size() && params.lidar_hessians[node];
-            const std::string values = trajectory_metadata_values(has_hessian ? &*params.lidar_hessians[node] : nullptr);
+            std::optional<LidarHessian> lidar_hessian;
+            if (static_cast<size_t>(node) < params.lidar_hessians.size())
+                lidar_hessian = params.lidar_hessians[node];
+            if (lidar_hessian)
+            {
+                // through the node's own axes: the consistency may have turned the node since the odometry
+                const Eigen::Matrix3d node_to_scan = map_to_scan * worker_data[node].intermediate_trajectory[0].linear();
+                lidar_hessian = rotate_lidar_hessian(*lidar_hessian, node_to_scan * lidar_hessian->node_rotation.transpose());
+            }
+            const std::string values = trajectory_metadata_values(lidar_hessian ? &*lidar_hessian : nullptr);
             for (const auto& timestamp : worker_data[node].intermediate_trajectory_timestamps)
                 out_metadata << timestamp.first * 1e9 << " " << node << " " << values << '\n';
         }

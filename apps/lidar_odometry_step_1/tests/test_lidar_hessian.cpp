@@ -78,6 +78,28 @@ TEST_CASE("sum_lidar_hessian: rotations are about the map axes, also near fi = 9
     }
 }
 
+TEST_CASE("rotate_lidar_hessian: same constraints in other axes, and back")
+{
+    LidarHessian node; // y is the weak translation, z the weak rotation
+    node.hessian.diagonal() << 3.0, 1.0, 2.0, 6.0, 5.0, 4.0;
+    node.hessian(0, 4) = node.hessian(4, 0) = 0.5; // x and rot y
+    node.add_normal(Eigen::Vector3d::UnitX());
+
+    // x -> y, y -> -x
+    const Eigen::Matrix3d quarter = Eigen::AngleAxisd(std::acos(0.0), Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    const LidarHessian turned = rotate_lidar_hessian(node, quarter);
+    Eigen::Matrix<double, 6, 1> diagonal;
+    diagonal << 1.0, 3.0, 2.0, 5.0, 6.0, 4.0;
+    CHECK((turned.hessian.diagonal() - diagonal).norm() < 1e-9);
+    CHECK(turned.hessian(1, 3) == doctest::Approx(-0.5)); // y and rot -x
+    CHECK(turned.normals(1, 1) == doctest::Approx(1.0));
+    CHECK(turned.num_normals == 1);
+
+    const LidarHessian back = rotate_lidar_hessian(turned, turned.node_rotation.transpose());
+    CHECK((back.hessian - node.hessian).norm() < 1e-9);
+    CHECK((back.normals - node.normals).norm() < 1e-9);
+}
+
 TEST_CASE("interpret_lidar_hessian: names the weak direction and the coupled parameters")
 {
     LidarHessian node;

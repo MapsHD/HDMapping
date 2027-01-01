@@ -95,6 +95,19 @@ void LidarHessian::add_normal(const Eigen::Vector3d& normal)
     ++num_normals;
 }
 
+LidarHessian rotate_lidar_hessian(const LidarHessian& lidar_hessian, const Eigen::Matrix3d& rotation)
+{
+    Eigen::Matrix<double, 6, 6> both = Eigen::Matrix<double, 6, 6>::Zero(); // translations and rotations turn alike
+    both.topLeftCorner<3, 3>() = rotation;
+    both.bottomRightCorner<3, 3>() = rotation;
+
+    LidarHessian result = lidar_hessian;
+    result.hessian = both * lidar_hessian.hessian * both.transpose();
+    result.normals = rotation * lidar_hessian.normals * rotation.transpose();
+    result.node_rotation = rotation * lidar_hessian.node_rotation;
+    return result;
+}
+
 DirectionalBalance directional_balance(const Eigen::Matrix3d& information)
 {
     DirectionalBalance result;

@@ -1891,13 +1891,18 @@ bool process_worker_step_lidar_odometry_core(
         }
     }
 
-    if (params.publish_lidar_hessian && params.nr_iter > 0)
-        params.publish_lidar_hessian(lidar_hessian_of_node(
+    if (params.nr_iter > 0)
+    {
+        std::optional<LidarHessian>& lidar_hessian = params.lidar_hessians[i];
+        lidar_hessian = lidar_hessian_of_node(
             intermediate_points,
             point_buckets,
             hessian_chunks,
             params.ablation_study_use_view_point_and_normal_vectors,
-            static_cast<size_t>(i)));
+            static_cast<size_t>(i));
+        if (params.publish_lidar_hessian)
+            params.publish_lidar_hessian(*lidar_hessian);
+    }
 
     for (const LookupStats& s : chunk_lookup_stats)
     {
@@ -2134,6 +2139,7 @@ static bool compute_step_2_impl(
     LidarOdometryHessianChunks hessian_chunks;
     PointsGlobalSpill spill(params); // a spill directory set: points_global lives in this call's file, removed at the end
     params.consecutive_distance = 0.0; // summed over this run only
+    params.lidar_hessians.assign(worker_data.size(), std::nullopt);
 
     spdlog::stopwatch stopwatch_worker;
     if (initialize_lidar_odometry(worker_data, params, ts_failure, loProgress, pause, debugMsg, lookup_stats))

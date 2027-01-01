@@ -25,6 +25,7 @@ set(SOURCES
   lidar_odometry.cpp lidar_odometry.h
   cell_exit_tracker.h
   lidar_hessian.h lidar_hessian.cpp
+  trajectory_metadata.h trajectory_metadata.cpp
   point_to_point_sums.h
   pose_chain_solver.h pose_chain_solver.cpp
   points_global_spill.h points_global_spill.cpp

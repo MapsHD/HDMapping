@@ -8,7 +8,8 @@
 #include <string>
 #include <vector>
 
-//! Constraints that the LiDAR points alone give to one node (worker) of step 1, for display only.
+//! Constraints that the LiDAR points alone give to one node (worker) of step 1, for display and
+//! export (trajectory_metadata.h); the odometry does not use them.
 //! The motion model, the fixed origin and the damping are left out: they would hide a direction the scan does not see.
 struct LidarHessian
 {

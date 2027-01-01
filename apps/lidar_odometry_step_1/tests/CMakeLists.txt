@@ -23,6 +23,8 @@ add_executable(lidar_odometry_step_1_tests
     test_normal_histogram.cpp
     test_lidar_hessian.cpp
     ../lidar_hessian.cpp
+    test_trajectory_metadata.cpp
+    ../trajectory_metadata.cpp
     ${RECORDING_SOURCE_CORE_FILES}
     ../lidar_odometry_utils.cpp
     ../output_folders.cpp

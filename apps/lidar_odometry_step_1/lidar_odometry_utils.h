@@ -105,7 +105,7 @@ struct LidarOdometryParams
     // Optional GUI observer, called by the producer only at safe trajectory boundaries.
     std::function<void(const std::vector<WorkerData>&, bool)> publish_trajectory;
     std::function<void(const Eigen::Vector3d&)> publish_processing_head; // completed worker, never the predicted tail
-    std::function<void(const LidarHessian&)> publish_lidar_hessian; // once per worker; computed only when set
+    std::function<void(const LidarHessian&)> publish_lidar_hessian; // once per worker
 
     // filter points
     bool skip_first_file = true; // drop the first LAZ file's points during load (IMU data is kept)
@@ -171,6 +171,10 @@ struct LidarOdometryParams
     double stationary_rest_th_acc = 0.5; // acc threshold for rest detection [m/s²]
     double stationary_min_duration = 10.0; // shortest stretch at rest that is handled [s]
     std::vector<StationarySegment> stationary_segments; // detected by the last compute_step_1
+
+    // runtime state, not a parameter: LiDAR constraints per node of the last compute_step_2, empty for a node that was not
+    // optimized; exported to trajectory_metadata_N.csv
+    std::vector<std::optional<LidarHessian>> lidar_hessians;
 
     // VQF magnetometer (only used when vqf_useMagnetometer is true)
     bool vqf_useMagnetometer = false; // use 9D mode (with magnetometer) instead of 6D

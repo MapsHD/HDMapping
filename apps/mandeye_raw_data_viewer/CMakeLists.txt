@@ -12,6 +12,7 @@ set(SOURCES
   ../lidar_odometry_step_1/lidar_odometry_utils.cpp
   ../lidar_odometry_step_1/lidar_odometry_utils_optimizers.cpp
   ../lidar_odometry_step_1/lidar_hessian.cpp
+  ../lidar_odometry_step_1/trajectory_metadata.cpp
   ../lidar_odometry_step_1/pose_chain_solver.cpp
   ../lidar_odometry_step_1/points_global_spill.cpp
   ../lidar_odometry_step_1/output_folders.cpp

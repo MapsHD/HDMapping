@@ -3,6 +3,7 @@
 #include "laz_csv_source.h"
 #include "raw_cloud_loader.h"
 #include "tbb/tbb.h"
+#include "trajectory_metadata.h"
 #include <mutex>
 
 #include <Core/imu_rest_detection.h>
@@ -734,6 +735,7 @@ bool compute_step_1(
         spdlog::warn("unknown stationary_mode '{}', using 'off'", params.stationary_mode);
     std::vector<std::pair<double, double>> rest_segments;
     params.stationary_segments.clear();
+    params.lidar_hessians.clear();
     if (stationary_mode != StationaryMode::Off)
     {
         rest_segments = detect_stationary_segments(trajectory, params);
@@ -1250,6 +1252,25 @@ static bool write_result_files(
         }
         outfile.close();
         result.success = static_cast<bool>(outfile) && result.success;
+
+        // save trajectory metadata, one row per row of the trajectory
+        const fs::path metadata_path = outwd / trajectory_metadata_file_name(i);
+        std::ofstream out_metadata(metadata_path);
+        out_metadata << trajectory_metadata_header() << '\n' << std::setprecision(20);
+        for (const auto& [node, first_pose] : nodes_of_scan[i])
+        {
+            const bool has_hessian = static_cast<size_t>(node) < params.lidar_hessians.size() && params.lidar_hessians[node];
+            const std::string values = trajectory_metadata_values(has_hessian ? &*params.lidar_hessians[node] : nullptr);
+            for (const auto& timestamp : worker_data[node].intermediate_trajectory_timestamps)
+                out_metadata << timestamp.first * 1e9 << " " << node << " " << values << '\n';
+        }
+        out_metadata.close();
+        if (!out_metadata)
+        {
+            std::scoped_lock lock(console_mutex);
+            std::cerr << "Failed to write " << metadata_path << ".\n";
+            result.success = false;
+        }
         return result;
     };
 

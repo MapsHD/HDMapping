@@ -34,6 +34,10 @@ struct DirectionalBalance
 //! All zero for a matrix that is not finite or has no positive trace.
 DirectionalBalance directional_balance(const Eigen::Matrix3d& information);
 
+//! Radii of an ellipsoid along balance.directions, proportional to 1 / eigenvalue: size for the largest eigenvalue, longer
+//! for the others, at most 20 * size. All zero when there are no constraints.
+Eigen::Vector3d inverse_eigenvalue_radii(const DirectionalBalance& balance, double size);
+
 //! Sums the per-pose AtPA of one node. Its Tait-Bryan rotations are converted to rotations about the map axes, as
 //! om, fi, ka are degenerate by themselves at fi = +-90 deg; a pose exactly there is skipped.
 Eigen::Matrix<double, 6, 6> sum_lidar_hessian(const std::vector<PointToPointSums>& pose_sums, const std::vector<Eigen::Affine3d>& poses);

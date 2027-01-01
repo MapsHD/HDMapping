@@ -35,6 +35,14 @@ TEST_CASE("directional_balance: eigenvalues are in x, y, z order, not sorted")
     CHECK(result.balance == doctest::Approx(0.5));
 }
 
+TEST_CASE("inverse_eigenvalue_radii: weaker directions are longer, up to a limit")
+{
+    const Eigen::Matrix3d information = Eigen::Vector3d(0.0, 50.0, 100.0).asDiagonal();
+    const Eigen::Vector3d radii = inverse_eigenvalue_radii(directional_balance(information), 0.3);
+    CHECK((radii - Eigen::Vector3d(6.0, 0.6, 0.3)).norm() < 1e-9);
+    CHECK(inverse_eigenvalue_radii(DirectionalBalance{}, 0.3).norm() == 0.0);
+}
+
 TEST_CASE("sum_lidar_hessian: rotations are about the map axes, also near fi = 90 deg")
 {
     Eigen::Matrix3d information;

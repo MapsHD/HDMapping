@@ -3407,10 +3407,32 @@ std::string saveSession(std::string output_file_name = "")
     }
 }
 
+//! Asks where to save a session made from the scans in `scans_dir`. Another folder is required, because the scans are written
+//! next to the session file under their own names and would replace the originals. Empty if cancelled.
+std::string askSessionFileOutside(const fs::path& scans_dir)
+{
+    while (true)
+    {
+        const std::string file_name =
+            mandeye::fd::SaveFileDialog("Save session as", mandeye::fd::Session_filter, ".mjs", session_file_name);
+        std::error_code ec;
+        if (file_name.empty() || !fs::equivalent(fs::path(file_name).parent_path(), scans_dir, ec))
+            return file_name;
+
+        pfd::message(
+            "Save session as",
+            "This folder contains the scans you opened. Saving here would overwrite them.\n\nPlease choose another folder.",
+            pfd::choice::ok,
+            pfd::icon::warning)
+            .result();
+    }
+}
+
 // Shared tail of openLaz()/openE57(): once session.point_clouds_container is
 // populated, wire up the viewer state and -- when fillInSession is set --
 // materialize a fresh on-disk session (result folder + per-scan .laz +
-// trajectory_lio_*.csv). `sourceDir` is only used for the window title.
+// trajectory_lio_*.csv). `sourceDir` is the folder of the opened scans: it is
+// shown in the window title, and a new session is not saved into it.
 //
 // NOTE: the fillInSession branch mean-centres every cloud, which only makes
 // sense for las/laz where the clouds have no pose. openE57() always passes
@@ -3500,7 +3522,9 @@ void finalizeScanSession(const std::string& sourceDir, bool fillInSession)
             session.point_clouds_container.poses_file_name =
                 "dummy"; // non empty file names signal poses present, new file names will be created on save
 
-            std::string output_file_name = saveSession();
+            std::string output_file_name = askSessionFileOutside(sourceDir);
+            if (!output_file_name.empty())
+                output_file_name = saveSession(output_file_name);
 
             if (output_file_name.size() > 0)
             {

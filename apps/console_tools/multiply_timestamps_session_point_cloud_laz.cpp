@@ -12,6 +12,7 @@
 #include <spdlog/spdlog.h>
 
 #include <HDMapping/ConsoleProgress.h>
+#include <HDMapping/ParsePositiveDouble.h>
 
 bool load_pc(PointCloud& pc, const std::string& input_file_name)
 {
@@ -100,6 +101,13 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    const auto multiplier = parsePositiveDouble(argv[3]);
+    if (!multiplier)
+    {
+        std::cerr << "Invalid timestamp multiplier '" << argv[3] << "'. Expected a positive finite number." << std::endl;
+        return 1;
+    }
+
     PointCloud pc;
 
     if (!load_pc(pc, argv[1]))
@@ -112,7 +120,7 @@ int main(int argc, char* argv[])
     // so divide by 1e9 to keep the input's units.
     for (auto& t : pc.timestamps)
     {
-        t *= atof(argv[3]) / 1e9;
+        t *= *multiplier / 1e9;
     }
 
     if (!exportLaz(argv[2], pc.points_local, pc.intensities, pc.timestamps))

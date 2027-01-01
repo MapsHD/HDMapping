@@ -7,6 +7,7 @@
 #include <Core/transformations.h>
 
 #include <HDMapping/ConsoleProgress.h>
+#include <HDMapping/ParsePositiveDouble.h>
 
 inline void split(std::string& str, char delim, std::vector<std::string>& out)
 {
@@ -25,6 +26,13 @@ int main(int argc, char* argv[])
     if (argc != 4)
     {
         std::cout << "USAGE: " << argv[0] << " input_point_cloud output_point_cloud multiplier(e.g. 1000)" << std::endl;
+        return 1;
+    }
+
+    const auto multiplier = parsePositiveDouble(argv[3]);
+    if (!multiplier)
+    {
+        std::cerr << "Invalid timestamp multiplier '" << argv[3] << "'. Expected a positive finite number." << std::endl;
         return 1;
     }
 
@@ -76,7 +84,7 @@ int main(int argc, char* argv[])
                 ltn.timestamps.second = 0.0;
                 ltn.imu_om_fi_ka = { 0, 0, 0 };
 
-                ltn.timestamps.first *= atof(argv[3]);
+                ltn.timestamps.first *= *multiplier;
 
                 local_trajectory.push_back(ltn);
             }
@@ -100,7 +108,7 @@ int main(int argc, char* argv[])
                 std::istringstream(strs[13]) >> ltn.timestamps.second;
                 ltn.imu_om_fi_ka = { 0, 0, 0 };
 
-                ltn.timestamps.first *= atof(argv[3]);
+                ltn.timestamps.first *= *multiplier;
 
                 local_trajectory.push_back(ltn);
             }
@@ -126,7 +134,7 @@ int main(int argc, char* argv[])
                 std::istringstream(strs[15]) >> ltn.imu_om_fi_ka.y();
                 std::istringstream(strs[16]) >> ltn.imu_om_fi_ka.z();
 
-                ltn.timestamps.first *= atof(argv[3]);
+                ltn.timestamps.first *= *multiplier;
 
                 local_trajectory.push_back(ltn);
             }

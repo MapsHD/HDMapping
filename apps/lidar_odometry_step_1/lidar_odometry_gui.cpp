@@ -112,12 +112,19 @@ bool show_hessian_ellipsoids = true; // all of the ones below
 struct HessianEllipsoid
 {
     const char* name;
+    const char* hint;
     ImVec4 color;
     bool show = true;
 };
-HessianEllipsoid translation_ellipsoid{ "Translation", ImVec4(1.0f, 0.6f, 0.1f, 1.0f) };
-HessianEllipsoid rotation_ellipsoid{ "Rotation", ImVec4(0.9f, 0.3f, 0.9f, 1.0f) };
-HessianEllipsoid normals_ellipsoid{ "Normals", ImVec4(0.2f, 0.8f, 1.0f, 1.0f) };
+HessianEllipsoid translation_ellipsoid{ "Translation",
+                                        "Long along an axis: LiDAR holds the position weakly along it, e.g. along a corridor.",
+                                        ImVec4(1.0f, 0.6f, 0.1f, 1.0f) };
+HessianEllipsoid rotation_ellipsoid{ "Rotation",
+                                     "Long along an axis: LiDAR holds the orientation weakly when turning about it (z: heading).",
+                                     ImVec4(0.9f, 0.3f, 0.9f, 1.0f) };
+HessianEllipsoid normals_ellipsoid{ "Normals",
+                                    "Long along an axis: few matched surfaces face it. Describes the scene, not the optimizer.",
+                                    ImVec4(0.2f, 0.8f, 1.0f, 1.0f) };
 float hessian_ellipsoid_size = 0.3f; // [m], radius in the best constrained direction
 bool intermediate_trajectory_prediction_axes = false;
 bool show_covs_indoor = false;
@@ -2003,11 +2010,18 @@ static void draw_hessian_ellipsoid(const HessianEllipsoid& ellipsoid, const Eige
 static void hessian_ellipsoids_gui()
 {
     ImGui::Checkbox("Show Hessian ellipsoids", &show_hessian_ellipsoids);
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Radii ~ 1 / eigenvalue: long where the LiDAR points constrain weakly.\n"
-            "Translation: position along the axis. Rotation: turning about the axis. Normals: surfaces facing along the axis.\n"
-            "In each, the strongest direction has the set size; the others are at most 20 times longer.");
+            "Longer = weaker LiDAR constraint in that direction. Round = all directions are held equally.\n"
+            "\n"
+            "Radius ~ 1 / eigenvalue: 5 times longer means a 5 times smaller eigenvalue.\n"
+            "Each ellipsoid is scaled to its own strongest direction, so compare shapes, not sizes.\n"
+            "The length is limited to 20 times the strongest direction.\n"
+            "\n"
+            "The motion model is not included: a long ellipsoid is not an error, but LIO relies more on\n"
+            "the motion prediction there. If it stays long over many nodes, check the trajectory for drift.");
     if (!show_hessian_ellipsoids)
         return;
     ImGui::Indent();
@@ -2019,8 +2033,11 @@ static void hessian_ellipsoids_gui()
         ImGui::Checkbox("##show", &ellipsoid->show);
         ImGui::SameLine();
         ImGui::TextColored(ellipsoid->color, "%s", ellipsoid->name);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", ellipsoid->hint);
         ImGui::PopID();
     }
+    ImGui::TextDisabled("Longer = weaker LiDAR constraint in that direction");
     ImGui::SliderFloat("Ellipsoid size", &hessian_ellipsoid_size, 0.05f, 2.0f, "%.2f m");
     ImGui::Unindent();
 }

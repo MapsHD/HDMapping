@@ -24,8 +24,8 @@ struct LidarHessian
 //! How evenly a symmetric 3x3 information matrix constrains the three directions.
 struct DirectionalBalance
 {
-    Eigen::Vector3d eigenvalues = Eigen::Vector3d::Zero(); //!< ascending
-    Eigen::Vector3d weakest_direction = Eigen::Vector3d::Zero();
+    Eigen::Vector3d eigenvalues = Eigen::Vector3d::Zero(); //!< in x, y, z order: each at the axis its direction is closest to
+    Eigen::Matrix3d directions = Eigen::Matrix3d::Zero(); //!< unit eigenvectors in columns, in the order of eigenvalues
     //! 3 * smallest eigenvalue / trace: 0 when a direction is not constrained, 1 when all three are constrained equally.
     double balance = 0.0;
 };

@@ -3,6 +3,7 @@
 #include <Core/transformations.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 void LidarHessian::add_normal(const Eigen::Vector3d& normal)
@@ -21,9 +22,30 @@ DirectionalBalance directional_balance(const Eigen::Matrix3d& information)
         return result;
 
     const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(information);
-    result.eigenvalues = solver.eigenvalues();
-    result.weakest_direction = solver.eigenvectors().col(0);
-    result.balance = std::clamp(3.0 * result.eigenvalues.x() / trace, 0.0, 1.0);
+    const Eigen::Matrix3d& vectors = solver.eigenvectors();
+
+    // the one-to-one assignment of eigenvectors to axes that aligns them best
+    std::array<int, 3> order = { 0, 1, 2 };
+    std::array<int, 3> best = order;
+    double best_alignment = -1.0;
+    do
+    {
+        double alignment = 0.0;
+        for (int axis = 0; axis < 3; ++axis)
+            alignment += vectors(axis, order[axis]) * vectors(axis, order[axis]);
+        if (alignment > best_alignment)
+        {
+            best_alignment = alignment;
+            best = order;
+        }
+    } while (std::next_permutation(order.begin(), order.end()));
+
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        result.eigenvalues[axis] = solver.eigenvalues()[best[axis]];
+        result.directions.col(axis) = vectors.col(best[axis]) * (vectors(axis, best[axis]) < 0.0 ? -1.0 : 1.0);
+    }
+    result.balance = std::clamp(3.0 * solver.eigenvalues()[0] / trace, 0.0, 1.0);
     return result;
 }
 

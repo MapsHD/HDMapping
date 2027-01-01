@@ -16,13 +16,23 @@ TEST_CASE("directional_balance: box, corridor and no data")
     CHECK(corridor.num_normals == 2);
     const DirectionalBalance weak = directional_balance(corridor.normals);
     CHECK(weak.balance == doctest::Approx(0.0));
-    CHECK(std::abs(weak.weakest_direction.x()) == doctest::Approx(1.0));
+    CHECK(std::abs(weak.directions(0, 0)) == doctest::Approx(1.0));
 
     LidarHessian box = corridor;
     box.add_normal(Eigen::Vector3d::UnitX());
     CHECK(directional_balance(box.normals).balance == doctest::Approx(1.0));
 
     CHECK(directional_balance(Eigen::Matrix3d::Zero()).balance == 0.0);
+}
+
+TEST_CASE("directional_balance: eigenvalues are in x, y, z order, not sorted")
+{
+    const Eigen::Vector3d values(3.0, 1.0, 2.0);
+    const Eigen::Matrix3d rotation = Eigen::AngleAxisd(0.3, Eigen::Vector3d(1.0, 2.0, -1.0).normalized()).toRotationMatrix();
+    const DirectionalBalance result = directional_balance(rotation * values.asDiagonal() * rotation.transpose());
+    CHECK((result.eigenvalues - values).norm() < 1e-9);
+    CHECK((result.directions - rotation).norm() < 1e-9);
+    CHECK(result.balance == doctest::Approx(0.5));
 }
 
 TEST_CASE("sum_lidar_hessian: rotations are about the map axes, also near fi = 90 deg")

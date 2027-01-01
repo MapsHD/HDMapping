@@ -1902,28 +1902,46 @@ static void recording_span_gui()
         ImGui::SetTooltip("Last minus first loaded raw IMU timestamp, including gaps. Separate from processing time.");
 }
 
-//! One bar of lidar_hessian_gui(): red when a direction is not constrained, green when all are constrained equally.
-static void balance_bar(const char* label, const Eigen::Matrix3d& information)
+//! Balance of a matrix: red when a direction is not constrained, green when all are constrained equally. Below it, the
+//! three eigenvalues in x, y, z order, each as a bar relative to the largest one.
+static void balance_bars(const char* label, const Eigen::Matrix3d& information)
 {
+    constexpr float width = 400.0f;
     const DirectionalBalance result = directional_balance(information);
-    const float balance = static_cast<float>(result.balance);
+    const auto bar = [](float value, float bar_width, const char* text)
+    {
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(ImColor::HSV(value / 3.0f, 0.8f, 0.7f)));
+        ImGui::ProgressBar(value, ImVec2(bar_width, 0.0f), text);
+        ImGui::PopStyleColor();
+    };
+
     char text[64];
+    const float balance = static_cast<float>(result.balance);
     std::snprintf(text, sizeof(text), "%s %.3f", label, balance);
-    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(ImColor::HSV(balance / 3.0f, 0.8f, 0.7f)));
-    ImGui::ProgressBar(balance, ImVec2(400.0f, 0.0f), text);
-    ImGui::PopStyleColor();
+    bar(balance, width, text);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
             "3 * smallest eigenvalue / trace\n"
-            "0: a direction is not constrained, 1: all directions are constrained equally\n"
-            "Eigenvalues: %.3e, %.3e, %.3e\n"
-            "Weakest direction (map axes): %.2f, %.2f, %.2f",
-            result.eigenvalues.x(),
-            result.eigenvalues.y(),
-            result.eigenvalues.z(),
-            result.weakest_direction.x(),
-            result.weakest_direction.y(),
-            result.weakest_direction.z());
+            "0: a direction is not constrained, 1: all directions are constrained equally");
+
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const double largest = result.eigenvalues.maxCoeff();
+    for (int k = 0; k < 3; ++k)
+    {
+        if (k > 0)
+            ImGui::SameLine();
+        const double eigenvalue = result.eigenvalues[k];
+        std::snprintf(text, sizeof(text), "%c %.3e", "xyz"[k], eigenvalue);
+        bar(largest > 0.0 ? static_cast<float>(std::clamp(eigenvalue / largest, 0.0, 1.0)) : 0.0f, (width - 2.0f * spacing) / 3.0f, text);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Eigenvalue whose direction is closest to %c; the bar is relative to the largest\nIts direction (map axes): %.2f, %.2f, "
+                "%.2f",
+                "xyz"[k],
+                result.directions(0, k),
+                result.directions(1, k),
+                result.directions(2, k));
+    }
 }
 
 //! Table of a matrix. colors holds the entries scaled to [-1, 1]: red is positive, blue negative, no colour is zero.
@@ -1978,9 +1996,10 @@ static void lidar_hessian_gui()
     }
 
     ImGui::Text("Node %zu, LiDAR only (without motion model)", latest->node + 1);
-    balance_bar("Translation", latest->hessian.topLeftCorner<3, 3>());
-    balance_bar("Rotation", latest->hessian.bottomRightCorner<3, 3>());
-    balance_bar("Normals", latest->normals);
+    balance_bars("Translation", latest->hessian.topLeftCorner<3, 3>());
+    balance_bars("Rotation", latest->hessian.bottomRightCorner<3, 3>());
+    const Eigen::Matrix3d mean_normals = latest->normals / static_cast<double>(std::max<size_t>(latest->num_normals, 1));
+    balance_bars("Normals", mean_normals);
 
     if (ImGui::TreeNodeEx("Hessian", ImGuiTreeNodeFlags_DefaultOpen))
     {
@@ -1991,8 +2010,7 @@ static void lidar_hessian_gui()
     }
     if (ImGui::TreeNodeEx("Normals", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        const Eigen::Matrix3d mean = latest->normals / static_cast<double>(std::max<size_t>(latest->num_normals, 1));
-        matrix_table("normals", mean, mean, { "x", "y", "z" }, "%.3f");
+        matrix_table("normals", mean_normals, mean_normals, { "x", "y", "z" }, "%.3f");
         ImGui::TextDisabled("Mean of n * n^T over %zu matched normals, unweighted", latest->num_normals);
         ImGui::TreePop();
     }

@@ -2001,6 +2001,20 @@ static void lidar_hessian_gui()
     const Eigen::Matrix3d mean_normals = latest->normals / static_cast<double>(std::max<size_t>(latest->num_normals, 1));
     balance_bars("Normals", mean_normals);
 
+    if (ImGui::TreeNodeEx("Interpretation", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 400.0f);
+        for (const LidarHessianNote& note : interpret_lidar_hessian(*latest))
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, note.warning ? ImVec4(1.0f, 0.6f, 0.2f, 1.0f) : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+            ImGui::TextUnformatted(note.text.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::TextDisabled("Rules of thumb, not calibrated limits.");
+        ImGui::PopTextWrapPos();
+        ImGui::TreePop();
+    }
+
     if (ImGui::TreeNodeEx("Hessian", ImGuiTreeNodeFlags_DefaultOpen))
     {
         matrix_table(

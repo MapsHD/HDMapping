@@ -69,3 +69,34 @@ TEST_CASE("sum_lidar_hessian: rotations are about the map axes, also near fi = 9
         CHECK((sum_lidar_hessian({ sums }, { transform }) - expected).norm() < 1e-6 * expected.norm());
     }
 }
+
+TEST_CASE("interpret_lidar_hessian: names the weak direction and the coupled parameters")
+{
+    LidarHessian node;
+    node.hessian.diagonal() << 1.0, 100.0, 100.0, 50.0, 50.0, 50.0;
+    for (int i = 0; i < 2; ++i)
+    {
+        node.add_normal(Eigen::Vector3d::UnitY());
+        node.add_normal(Eigen::Vector3d::UnitZ());
+    }
+    std::vector<LidarHessianNote> notes = interpret_lidar_hessian(node);
+    REQUIRE(notes.size() == 5);
+    CHECK(notes[0].warning);
+    CHECK(notes[0].text.find("along x (1.0 %)") != std::string::npos);
+    CHECK_FALSE(notes[1].warning);
+    CHECK(notes[2].warning);
+    CHECK_FALSE(notes[3].warning);
+    CHECK(notes[4].warning);
+
+    node.hessian(0, 0) = 100.0;
+    node.hessian(1, 5) = node.hessian(5, 1) = -0.9 * std::sqrt(100.0 * 50.0);
+    node.add_normal(Eigen::Vector3d::UnitX());
+    notes = interpret_lidar_hessian(node);
+    CHECK_FALSE(notes[0].warning);
+    CHECK_FALSE(notes[2].warning);
+    CHECK(notes[3].warning);
+    CHECK(notes[3].text.find("y and rot z (90.0 %)") != std::string::npos);
+
+    for (const LidarHessianNote& note : interpret_lidar_hessian(LidarHessian{}))
+        CHECK_FALSE(note.text.empty());
+}

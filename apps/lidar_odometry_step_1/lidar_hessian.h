@@ -5,6 +5,7 @@
 #include <Eigen/Dense>
 
 #include <cstddef>
+#include <string>
 #include <vector>
 
 //! Constraints that the LiDAR points alone give to one node (worker) of step 1, for display only.
@@ -40,3 +41,14 @@ Eigen::Matrix<double, 6, 6> sum_lidar_hessian(const std::vector<PointToPointSums
 //! Entries scaled to [-1, 1] for colouring: by the largest diagonal entry of the translation and of the rotation block,
 //! as their units differ.
 Eigen::Matrix<double, 6, 6> scale_hessian_for_colors(const Eigen::Matrix<double, 6, 6>& hessian);
+
+//! One line of the interpretation of a LidarHessian.
+struct LidarHessianNote
+{
+    std::string text;
+    bool warning = false;
+};
+
+//! Explains the eigenvalues and matrices in words: translation, rotation, normals, coupling and a summary, in this order.
+//! The limits are rules of thumb, not calibrated on recordings.
+std::vector<LidarHessianNote> interpret_lidar_hessian(const LidarHessian& lidar_hessian);

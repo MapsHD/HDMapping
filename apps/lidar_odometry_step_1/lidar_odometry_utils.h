@@ -397,6 +397,9 @@ struct PointBuckets
     int nv_bin_outdoor = -1;
 };
 
+//! Number of bins of normal_vector_bucket_index().
+constexpr size_t NORMAL_VECTOR_BUCKET_COUNT = 101 * 101 * 101;
+
 // Bin of a unit normal vector (each component in (-1, 1)) in the normal-vector histogram used for anisotropic
 // weighting: a 101 x 101 x 101 grid with cells 0.02 wide on each axis, each component binned on its own.
 inline int normal_vector_bucket_index(double x, double y, double z)
@@ -543,6 +546,9 @@ struct LidarOdometryHessianChunks
     bool sums_use_outdoor = false;
     //! Set by the caller: a point's bucket is not the one of the previous call, so no sums can be kept.
     bool buckets_changed = true;
+    //! Normal-vector histograms (anisotropic weighting): points per bin in the current node, all zero between nodes.
+    std::vector<double> table_buckets_nv_indoor;
+    std::vector<double> table_buckets_nv_outdoor;
     PoseChainSolver solver;
 };
 
@@ -575,8 +581,6 @@ void optimize_lidar_odometry(
     const bool& ablation_study_use_threshold_outer_rgd,
     const double& convergence_result,
     const double& convergence_delta_threshold_outer_rgd,
-    const std::vector<double>& table_buckets_nv_indoor,
-    const std::vector<double>& table_buckets_nv_outdoor,
     LidarOdometryHessianChunks& hessian_chunks);
 
 void optimize_sf2(

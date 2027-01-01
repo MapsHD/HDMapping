@@ -847,6 +847,8 @@ bool PointClouds::load_whu_tls(
     std::vector<PointCloud> point_clouds_nodata;
 
     point_clouds_nodata.resize(input_file_names.size()); // pre-allocate
+    size_t rejected_metadata = 0;
+    std::string first_rejected_metadata;
 
     for (size_t i = 0; i < input_file_names.size(); i++)
     {
@@ -979,12 +981,28 @@ bool PointClouds::load_whu_tls(
             infile.close();
 
             pc.local_trajectory = local_trajectory;
+
+            // optional: sessions of older versions have none
+            const auto metadata_path = trj_path.parent_path() / trajectory_metadata_file_name(strs.back());
+            if (std::error_code ec; std::filesystem::exists(metadata_path, ec))
+            {
+                std::vector<double> timestamps;
+                timestamps.reserve(pc.local_trajectory.size());
+                for (const auto& node : pc.local_trajectory)
+                    timestamps.push_back(node.timestamps.first);
+                std::string error;
+                if (!load_trajectory_metadata(metadata_path, timestamps, pc.trajectory_metadata, error) && rejected_metadata++ == 0)
+                    first_rejected_metadata = "'" + metadata_path.string() + "' " + error;
+            }
         }
         else
         {
             // std::cerr << "trajectory path: '" << trj_path.string() << "' does not exist" << std::endl;
         }
     }
+
+    if (rejected_metadata > 0)
+        spdlog::warn("Ignoring {} trajectory metadata file(s); the first: {}", rejected_metadata, first_rejected_metadata);
 
     //// load actual pointclouds
     point_clouds.resize(point_clouds_nodata.size());

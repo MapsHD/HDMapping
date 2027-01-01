@@ -3,6 +3,7 @@
 #include "lidar_odometry_utils.h"
 #include "points_global_spill.h"
 #include "run_report.h"
+#include "sum_lidar_hessian.h"
 #include <atomic>
 #include <cstring>
 #include <spdlog/spdlog.h>

@@ -22,11 +22,11 @@
 
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
 
-#include "lidar_hessian.h"
 #include "output_folders.h"
 #include "point_to_point_sums.h"
 #include "pose_chain_solver.h"
 
+#include <Core/lidar_hessian.h>
 #include <Core/ndt.h>
 #include <Core/structures.h>
 #include <Core/transformations.h>

@@ -1,7 +1,5 @@
 #pragma once
 
-#include "point_to_point_sums.h"
-
 #include <Eigen/Dense>
 
 #include <cstddef>
@@ -9,7 +7,7 @@
 #include <vector>
 
 //! Constraints that the LiDAR points alone give to one node (worker) of step 1, for display and
-//! export (trajectory_metadata.h); the odometry does not use them.
+//! export (Core/trajectory_metadata.h); the odometry does not use them.
 //! The motion model, the fixed origin and the damping are left out: they would hide a direction the scan does not see.
 struct LidarHessian
 {
@@ -43,10 +41,6 @@ DirectionalBalance directional_balance(const Eigen::Matrix3d& information);
 //! Radii of an ellipsoid along balance.directions, proportional to 1 / eigenvalue: size for the largest eigenvalue, longer
 //! for the others, at most 20 * size. All zero when there are no constraints.
 Eigen::Vector3d inverse_eigenvalue_radii(const DirectionalBalance& balance, double size);
-
-//! Sums the per-pose AtPA of one node. Its Tait-Bryan rotations are converted to rotations about the map axes, as
-//! om, fi, ka are degenerate by themselves at fi = +-90 deg; a pose exactly there is skipped.
-Eigen::Matrix<double, 6, 6> sum_lidar_hessian(const std::vector<PointToPointSums>& pose_sums, const std::vector<Eigen::Affine3d>& poses);
 
 //! Entries scaled to [-1, 1] for colouring: by the largest diagonal entry of the translation and of the rotation block,
 //! as their units differ.

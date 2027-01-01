@@ -15,11 +15,13 @@ add_executable(hdmapping_core_tests
     test_gnss_filter.cpp
     test_gnss_topocentric.cpp
     test_kml_placemarks.cpp
+    test_lidar_hessian.cpp
     test_point_cloud_decimate.cpp
     test_point_cloud_las_colors.cpp
     test_resso_scan_names.cpp
     test_save_poses.cpp
     test_session_control_points.cpp
+    test_trajectory_metadata.cpp
 )
 
 target_include_directories(hdmapping_core_tests PRIVATE

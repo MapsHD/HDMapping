@@ -3,11 +3,11 @@
 #include "laz_csv_source.h"
 #include "raw_cloud_loader.h"
 #include "tbb/tbb.h"
-#include "trajectory_metadata.h"
 #include <mutex>
 
 #include <Core/imu_rest_detection.h>
 #include <Core/system_info.hpp>
+#include <Core/trajectory_metadata.h>
 #include <Fusion.h>
 #include <HDMapping/ConsoleProgress.h>
 #include <HDMapping/SessionPaths.h>
@@ -1255,7 +1255,7 @@ static bool write_result_files(
 
         // save trajectory metadata, one row per row of the trajectory and in the axes of its poses
         const Eigen::Matrix3d map_to_scan = worker_data_concatenated[i].intermediate_trajectory[0].linear().transpose();
-        const fs::path metadata_path = outwd / trajectory_metadata_file_name(i);
+        const fs::path metadata_path = outwd / trajectory_metadata_file_name(std::to_string(i));
         std::ofstream out_metadata(metadata_path);
         out_metadata << trajectory_metadata_header() << '\n' << std::setprecision(20);
         for (const auto& [node, first_pose] : nodes_of_scan[i])

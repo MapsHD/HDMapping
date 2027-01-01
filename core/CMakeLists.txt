@@ -15,10 +15,12 @@ set(CORE_BASE_SOURCES
     src/instrument_offset.cpp
     src/kml_control_point_importer.cpp
     src/kml_placemarks.cpp
+    src/lidar_hessian.cpp
     src/nmea.cpp
     src/point_cloud.cpp
     src/point_clouds.cpp
     src/session.cpp
+    src/trajectory_metadata.cpp
     src/tum.cpp
    # # src/utils.cpp # TODO(mwlasiuk) : broken AF ...
 )

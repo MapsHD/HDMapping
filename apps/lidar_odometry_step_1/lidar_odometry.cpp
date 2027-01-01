@@ -7,6 +7,7 @@
 
 #include <Core/imu_rest_detection.h>
 #include <Core/system_info.hpp>
+#include <Core/trajectory_metadata.h>
 #include <Fusion.h>
 #include <HDMapping/ConsoleProgress.h>
 #include <HDMapping/SessionPaths.h>
@@ -734,6 +735,7 @@ bool compute_step_1(
         spdlog::warn("unknown stationary_mode '{}', using 'off'", params.stationary_mode);
     std::vector<std::pair<double, double>> rest_segments;
     params.stationary_segments.clear();
+    params.lidar_hessians.clear();
     if (stationary_mode != StationaryMode::Off)
     {
         rest_segments = detect_stationary_segments(trajectory, params);
@@ -1250,6 +1252,34 @@ static bool write_result_files(
         }
         outfile.close();
         result.success = static_cast<bool>(outfile) && result.success;
+
+        // save trajectory metadata, one row per row of the trajectory and in the axes of its poses
+        const Eigen::Matrix3d map_to_scan = worker_data_concatenated[i].intermediate_trajectory[0].linear().transpose();
+        const fs::path metadata_path = outwd / trajectory_metadata_file_name(std::to_string(i));
+        std::ofstream out_metadata(metadata_path);
+        out_metadata << trajectory_metadata_header() << '\n' << std::setprecision(20);
+        for (const auto& [node, first_pose] : nodes_of_scan[i])
+        {
+            std::optional<LidarHessian> lidar_hessian;
+            if (static_cast<size_t>(node) < params.lidar_hessians.size())
+                lidar_hessian = params.lidar_hessians[node];
+            if (lidar_hessian)
+            {
+                // through the node's own axes: the consistency may have turned the node since the odometry
+                const Eigen::Matrix3d node_to_scan = map_to_scan * worker_data[node].intermediate_trajectory[0].linear();
+                lidar_hessian = rotate_lidar_hessian(*lidar_hessian, node_to_scan * lidar_hessian->node_rotation.transpose());
+            }
+            const std::string values = trajectory_metadata_values(lidar_hessian ? &*lidar_hessian : nullptr);
+            for (const auto& timestamp : worker_data[node].intermediate_trajectory_timestamps)
+                out_metadata << timestamp.first * 1e9 << " " << node << " " << values << '\n';
+        }
+        out_metadata.close();
+        if (!out_metadata)
+        {
+            std::scoped_lock lock(console_mutex);
+            std::cerr << "Failed to write " << metadata_path << ".\n";
+            result.success = false;
+        }
         return result;
     };
 

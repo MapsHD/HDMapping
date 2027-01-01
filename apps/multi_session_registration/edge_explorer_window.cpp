@@ -5,7 +5,6 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <filesystem>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -13,12 +12,6 @@
 namespace
 {
     constexpr const char* kNoLabel = "(no label)";
-
-    std::string sessionName(const SessionStore& sessions, SessionID id)
-    {
-        const std::filesystem::path path(sessions.at(id).session_file_name);
-        return std::to_string(id) + ": " + (path.parent_path().filename() / path.filename()).string();
-    }
 
     const char* labelName(const std::optional<EdgeLabel>& label)
     {

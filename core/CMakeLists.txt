@@ -15,10 +15,12 @@ set(CORE_BASE_SOURCES
     src/instrument_offset.cpp
     src/kml_control_point_importer.cpp
     src/kml_placemarks.cpp
+    src/lidar_hessian.cpp
     src/nmea.cpp
     src/point_cloud.cpp
     src/point_clouds.cpp
     src/session.cpp
+    src/trajectory_metadata.cpp
     src/tum.cpp
    # # src/utils.cpp # TODO(mwlasiuk) : broken AF ...
 )
@@ -201,3 +203,23 @@ target_include_directories(core_raylib_utils PRIVATE
     ${EXTERNAL_LIBRARIES_DIRECTORY}/include
 )
 target_link_libraries(core_raylib_utils PUBLIC core_raylib raylib_widgets rlimgui imgui_raylib)
+
+# ImGui views and widgets shared by steps 1, 2 and 3. Not in core_raylib, which does not depend on ImGui, nor in
+# core_raylib_utils, whose function names step 2 defines itself.
+add_library(core_raylib_gui STATIC
+    src/lidar_constraints_panel.cpp
+    src/lidar_constraints_view.cpp
+    src/lidar_hessian_gui.cpp
+)
+target_compile_definitions(core_raylib_gui PRIVATE WITH_GUI=1)
+target_include_directories(core_raylib_gui PRIVATE
+    include
+    ${EIGEN3_INCLUDE_DIR}
+    ${LASZIP_INCLUDE_DIR}/LASzip/include
+    ${THIRDPARTY_DIRECTORY}/json/include
+    ${THIRDPARTY_DIRECTORY}/observation_equations/codes
+    ${EXTERNAL_LIBRARIES_DIRECTORY}/include
+    ${THIRDPARTY_DIRECTORY}/vqf/vqf/cpp
+    ${THIRDPARTY_DIRECTORY}/Fusion/Fusion
+)
+target_link_libraries(core_raylib_gui PUBLIC core_raylib raylib_widgets imgui_raylib implot_raylib)

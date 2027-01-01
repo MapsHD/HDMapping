@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <Core/structures.h>
+#include <Core/trajectory_metadata.h>
 
 class PointCloud
 {
@@ -127,6 +128,7 @@ public:
     // std::vector<GeoPoint> available_geo_points;
     bool choosing_geo = false;
     std::vector<LocalTrajectoryNode> local_trajectory;
+    TrajectoryMetadata trajectory_metadata; //!< LiDAR constraints of local_trajectory; empty for older sessions
     bool show_local_trajectory = false;
     bool show_color = true;
     bool fuse_inclination_from_IMU = false;

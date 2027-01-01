@@ -92,6 +92,14 @@ public:
     // right before draw().
     void syncPoses(const std::vector<PointCloud>& pointClouds);
 
+    //! Colors of the trajectory poses, for drawTrajectories().
+    struct TrajectoryColors
+    {
+        //! One color per pose of the scan's local_trajectory. A scan with another number of colors keeps its traj_color.
+        std::vector<std::vector<Color>> scans;
+        int version = 0; //!< changes with the colors; > 0
+    };
+
     // colorMode switches every scan from its flat render_color to a
     // per-point colormap gradient (see ScanColorMode). Intensity is
     // normalized per scan at rebuild() time (raw intensity range varies by
@@ -213,6 +221,8 @@ public:
     // cluttered by trajectory points/markers outside the slab.
     // useInitialPose: see draw() -- draws each scan's trajectory/markers at
     // m_initial_pose instead of m_pose.
+    // colors: see TrajectoryColors; nullptr draws every trajectory in its
+    // traj_color.
     void drawTrajectories(
         const std::vector<PointCloud>& pointClouds,
         int reduceRenderedTrajectory,
@@ -221,7 +231,8 @@ public:
         bool yzIntersection = false,
         bool xyIntersection = false,
         bool useInitialPose = false,
-        float imuDiffScale = 10.0f) const;
+        float imuDiffScale = 10.0f,
+        const TrajectoryColors* colors = nullptr) const;
 
     // Draws a single already-cached scan (see rebuild()) straight from its
     // persistent, full-resolution GPU buffer -- no CPU re-transform or
@@ -313,6 +324,8 @@ private:
     {
         unsigned int vao = 0;
         unsigned int vbo = 0;
+        unsigned int colorVbo = 0; //!< RGBA8 per vertex; 0 when drawn in traj_color
+        int builtColorVersion = 0; //!< 0 without colors
         int vertexCount = 0;
         Eigen::Affine3d lastPose = Eigen::Affine3d::Identity();
         bool hasPose = false;
@@ -326,7 +339,7 @@ private:
     // lastVertexCount_ below being mutable) without needing non-const
     // access to *this itself.
     void unloadTraj(TrajGPU& traj) const;
-    void rebuildTrajectoryGPU(TrajGPU& traj, const PointCloud& pc, int stride) const;
+    void rebuildTrajectoryGPU(TrajGPU& traj, const PointCloud& pc, int stride, const std::vector<Color>* colors, int colorVersion) const;
 
     mutable std::vector<TrajGPU> trajClouds_;
 

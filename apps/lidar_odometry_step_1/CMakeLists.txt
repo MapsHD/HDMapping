@@ -24,7 +24,7 @@ set(SOURCES
   lidar_odometry_utils_optimizers.cpp
   lidar_odometry.cpp lidar_odometry.h
   cell_exit_tracker.h
-  lidar_hessian.h lidar_hessian.cpp
+  sum_lidar_hessian.h sum_lidar_hessian.cpp
   point_to_point_sums.h
   pose_chain_solver.h pose_chain_solver.cpp
   points_global_spill.h points_global_spill.cpp
@@ -73,6 +73,7 @@ target_link_libraries(
           step1_run_report
           # core_raylib_utils brings in core_raylib (core, raylib), raylib_widgets and rlImGui.
           core_raylib_utils
+          core_raylib_gui
           imgui_raylib
           imguizmo_raylib
           vqf

@@ -1,14 +1,13 @@
 #pragma once
 
-#include "point_to_point_sums.h"
-
 #include <Eigen/Dense>
 
 #include <cstddef>
 #include <string>
 #include <vector>
 
-//! Constraints that the LiDAR points alone give to one node (worker) of step 1, for display only.
+//! Constraints that the LiDAR points alone give to one node (worker) of step 1, for display and
+//! export (Core/trajectory_metadata.h); the odometry does not use them.
 //! The motion model, the fixed origin and the damping are left out: they would hide a direction the scan does not see.
 struct LidarHessian
 {
@@ -18,9 +17,17 @@ struct LidarHessian
     size_t num_normals = 0;
     size_t node = 0;
     bool at_rest = false; //!< the node was not optimized, so it has no matrices
+    Eigen::Matrix3d node_rotation = Eigen::Matrix3d::Identity(); //!< of the node's first pose in the map, when the matrices were computed
 
     void add_normal(const Eigen::Vector3d& normal);
 };
+
+//! The same constraints with the matrices in other axes: rotation takes vectors from the present axes to the new ones.
+//! node_rotation follows, so it stays the node's rotation relative to the axes of the matrices.
+LidarHessian rotate_lidar_hessian(const LidarHessian& lidar_hessian, const Eigen::Matrix3d& rotation);
+
+//! A direction is weak when its eigenvalue is below this share of the largest one. A rule of thumb.
+inline constexpr double weak_eigenvalue_ratio = 0.05;
 
 //! How evenly a symmetric 3x3 information matrix constrains the three directions.
 struct DirectionalBalance
@@ -34,13 +41,12 @@ struct DirectionalBalance
 //! All zero for a matrix that is not finite or has no positive trace.
 DirectionalBalance directional_balance(const Eigen::Matrix3d& information);
 
+//! Smallest / largest eigenvalue, in [0, 1]; compare with weak_eigenvalue_ratio. 0 when there are no constraints.
+double weakest_to_strongest(const DirectionalBalance& balance);
+
 //! Radii of an ellipsoid along balance.directions, proportional to 1 / eigenvalue: size for the largest eigenvalue, longer
 //! for the others, at most 20 * size. All zero when there are no constraints.
 Eigen::Vector3d inverse_eigenvalue_radii(const DirectionalBalance& balance, double size);
-
-//! Sums the per-pose AtPA of one node. Its Tait-Bryan rotations are converted to rotations about the map axes, as
-//! om, fi, ka are degenerate by themselves at fi = +-90 deg; a pose exactly there is skipped.
-Eigen::Matrix<double, 6, 6> sum_lidar_hessian(const std::vector<PointToPointSums>& pose_sums, const std::vector<Eigen::Affine3d>& poses);
 
 //! Entries scaled to [-1, 1] for colouring: by the largest diagonal entry of the translation and of the rotation block,
 //! as their units differ.

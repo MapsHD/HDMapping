@@ -1,8 +1,6 @@
 #include <doctest.h>
 
-#include "../lidar_hessian.h"
-
-#include <Core/transformations.h>
+#include <Core/lidar_hessian.h>
 
 #include <cmath>
 #include <vector>
@@ -33,6 +31,8 @@ TEST_CASE("directional_balance: eigenvalues are in x, y, z order, not sorted")
     CHECK((result.eigenvalues - values).norm() < 1e-9);
     CHECK((result.directions - rotation).norm() < 1e-9);
     CHECK(result.balance == doctest::Approx(0.5));
+    CHECK(weakest_to_strongest(result) == doctest::Approx(1.0 / 3.0));
+    CHECK(weakest_to_strongest(DirectionalBalance{}) == 0.0);
 }
 
 TEST_CASE("inverse_eigenvalue_radii: weaker directions are longer, up to a limit")
@@ -43,39 +43,26 @@ TEST_CASE("inverse_eigenvalue_radii: weaker directions are longer, up to a limit
     CHECK(inverse_eigenvalue_radii(DirectionalBalance{}, 0.3).norm() == 0.0);
 }
 
-TEST_CASE("sum_lidar_hessian: rotations are about the map axes, also near fi = 90 deg")
+TEST_CASE("rotate_lidar_hessian: same constraints in other axes, and back")
 {
-    Eigen::Matrix3d information;
-    information << 5.0, 1.0, 0.5, 1.0, 4.0, 0.2, 0.5, 0.2, 3.0;
-    const std::vector<Eigen::Vector3d> points = { { 1.0, 2.0, 3.0 }, { -4.0, 0.5, 1.0 }, { 2.0, -3.0, 0.7 } };
+    LidarHessian node; // y is the weak translation, z the weak rotation
+    node.hessian.diagonal() << 3.0, 1.0, 2.0, 6.0, 5.0, 4.0;
+    node.hessian(0, 4) = node.hessian(4, 0) = 0.5; // x and rot y
+    node.add_normal(Eigen::Vector3d::UnitX());
 
-    for (const double fi : { 0.2, 1.5 })
-    {
-        TaitBryanPose pose;
-        pose.px = 10.0;
-        pose.py = -20.0;
-        pose.pz = 3.0;
-        pose.om = 0.4;
-        pose.fi = fi;
-        pose.ka = -1.1;
-        const Eigen::Affine3d transform = affine_matrix_from_pose_tait_bryan(pose);
-        const PoseTerms pose_terms(pose);
+    // x -> y, y -> -x
+    const Eigen::Matrix3d quarter = Eigen::AngleAxisd(std::acos(0.0), Eigen::Vector3d::UnitZ()).toRotationMatrix();
+    const LidarHessian turned = rotate_lidar_hessian(node, quarter);
+    Eigen::Matrix<double, 6, 1> diagonal;
+    diagonal << 1.0, 3.0, 2.0, 5.0, 6.0, 4.0;
+    CHECK((turned.hessian.diagonal() - diagonal).norm() < 1e-9);
+    CHECK(turned.hessian(1, 3) == doctest::Approx(-0.5)); // y and rot -x
+    CHECK(turned.normals(1, 1) == doctest::Approx(1.0));
+    CHECK(turned.num_normals == 1);
 
-        PointToPointSums sums;
-        Eigen::Matrix<double, 6, 6> expected = Eigen::Matrix<double, 6, 6>::Zero();
-        for (const Eigen::Vector3d& point : points)
-        {
-            sums.add(PointToPointSums::of_point(pose_terms, PointTerms(pose_terms, point), Eigen::Vector3d::Zero(), information));
-
-            const Eigen::Vector3d r = transform.linear() * point;
-            Eigen::Matrix<double, 3, 6> jacobian;
-            jacobian.leftCols<3>().setIdentity();
-            for (int axis = 0; axis < 3; ++axis)
-                jacobian.col(3 + axis) = Eigen::Vector3d::Unit(axis).cross(r);
-            expected += jacobian.transpose() * information * jacobian;
-        }
-        CHECK((sum_lidar_hessian({ sums }, { transform }) - expected).norm() < 1e-6 * expected.norm());
-    }
+    const LidarHessian back = rotate_lidar_hessian(turned, turned.node_rotation.transpose());
+    CHECK((back.hessian - node.hessian).norm() < 1e-9);
+    CHECK((back.normals - node.normals).norm() < 1e-9);
 }
 
 TEST_CASE("interpret_lidar_hessian: names the weak direction and the coupled parameters")

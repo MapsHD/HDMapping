@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/lidar_hessian_gui.h>
 #include <Core/point_clouds.h>
 #include <Core/raylib_render.hpp>
 
@@ -25,6 +26,12 @@ public:
     //! The ellipsoids of one scan, drawn at pose.
     void drawEllipsoids(const PointCloud& scan, const Eigen::Affine3d& pose) const;
 
+    //! Whether any scan has metadata.
+    bool available() const
+    {
+        return available_;
+    }
+
     //! ImGui submenu; nothing when no scan has metadata.
     void menu();
 
@@ -39,12 +46,10 @@ private:
         Strength, //!< weakest eigenvalue
     };
 
-    static constexpr int num_tables = 3; //!< translation, rotation, normals
-
     bool available_ = false;
     Metric metric_ = Metric::Off;
-    int table_ = 0;
-    bool show_ellipsoids_[num_tables] = { false, false, false };
+    int table_ = 0; //!< index in lidar_hessian_tables
+    bool show_ellipsoids_[num_lidar_hessian_tables] = { false, false, false };
     int ellipsoid_spacing_ = 10; //!< nodes
     float ellipsoid_size_ = 0.3f; //!< [m], radius in the best constrained direction
 

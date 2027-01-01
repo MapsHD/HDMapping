@@ -73,6 +73,7 @@ target_link_libraries(
           step1_run_report
           # core_raylib_utils brings in core_raylib (core, raylib), raylib_widgets and rlImGui.
           core_raylib_utils
+          core_raylib_gui
           imgui_raylib
           imguizmo_raylib
           vqf

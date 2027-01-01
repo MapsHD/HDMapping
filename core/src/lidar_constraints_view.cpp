@@ -1,7 +1,5 @@
 #include <Core/lidar_constraints_view.h>
 
-#include <Core/lidar_hessian.h>
-
 #include <imgui.h>
 
 #include "rlgl.h"
@@ -15,30 +13,9 @@
 
 namespace
 {
-    struct Table
-    {
-        const char* name;
-        const char* hint;
-        Color color; //!< of the ellipsoids, as in step 1
-    };
-    const Table tables[] = {
-        { "Translation", "How well the LiDAR points hold the position", Color{ 255, 153, 26, 255 } },
-        { "Rotation", "How well the LiDAR points hold the orientation", Color{ 230, 77, 230, 255 } },
-        { "Normals", "How many matched surfaces face each direction; describes the scene, not the optimizer", Color{ 51, 204, 255, 255 } },
-    };
-
     constexpr double balance_min = 0.01;
     constexpr Color no_constraints_color{ 130, 130, 130, 255 };
     constexpr Color scale_colors[] = { { 225, 45, 35, 255 }, { 255, 225, 130, 255 }, { 65, 130, 230, 255 } }; // weak, middle, strong
-
-    Eigen::Matrix3d information_of(const LidarHessian& node, int table)
-    {
-        if (table == 0)
-            return node.hessian.topLeftCorner<3, 3>();
-        if (table == 1)
-            return node.hessian.bottomRightCorner<3, 3>();
-        return node.normals;
-    }
 
     //! Position of value on the logarithmic scale, in [0, 1].
     double scale_position(double value, double min, double max)
@@ -111,12 +88,10 @@ void LidarConstraintsView::update(const std::vector<const std::vector<PointCloud
     {
         if (node.at_rest)
             return -1.0;
-        const Eigen::Vector3d eigenvalues = directional_balance(information_of(node, table_)).eigenvalues;
-        const double weakest = std::max(eigenvalues.minCoeff(), 0.0);
+        const DirectionalBalance balance = directional_balance(lidar_hessian_table(node, table_));
         if (metric_ == Metric::Strength)
-            return weakest;
-        const double strongest = eigenvalues.maxCoeff();
-        return strongest > 0.0 ? weakest / strongest : 0.0;
+            return std::max(balance.eigenvalues.minCoeff(), 0.0);
+        return weakest_to_strongest(balance);
     };
 
     if (metric_ == Metric::Balance)
@@ -194,18 +169,18 @@ void LidarConstraintsView::drawEllipsoids(const PointCloud& scan, const Eigen::A
         const LidarHessian& node = metadata.nodes[index];
         if (node.at_rest || node.node % static_cast<size_t>(ellipsoid_spacing_) != 0)
             continue;
-        for (int table = 0; table < num_tables; ++table)
+        for (int table = 0; table < num_lidar_hessian_tables; ++table)
         {
             if (!show_ellipsoids_[table])
                 continue;
-            const DirectionalBalance balance = directional_balance(information_of(node, table));
+            const DirectionalBalance balance = directional_balance(lidar_hessian_table(node, table));
             const Eigen::Vector3d radii = inverse_eigenvalue_radii(balance, ellipsoid_size_);
             if (radii.isZero())
                 continue;
             Eigen::Affine3d transform = Eigen::Affine3d::Identity(); // the matrices are in the axes of the scan
             transform.linear() = pose.linear() * balance.directions * radii.asDiagonal();
             transform.translation() = pose * scan.local_trajectory[i].m_pose.translation();
-            draw_ellipsoid(transform, tables[table].color);
+            draw_ellipsoid(transform, lidar_hessian_tables[table].color);
         }
     }
 }
@@ -238,13 +213,13 @@ void LidarConstraintsView::menu()
             ImGui::SetTooltip("%s", metric.hint);
     }
     ImGui::BeginDisabled(metric_ == Metric::Off);
-    for (int table = 0; table < num_tables; ++table)
+    for (int table = 0; table < num_lidar_hessian_tables; ++table)
     {
         if (table > 0)
             ImGui::SameLine();
-        ImGui::RadioButton(tables[table].name, &table_, table);
+        ImGui::RadioButton(lidar_hessian_tables[table].name, &table_, table);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", tables[table].hint);
+            ImGui::SetTooltip("%s", lidar_hessian_tables[table].hint);
     }
     ImGui::EndDisabled();
 
@@ -255,15 +230,15 @@ void LidarConstraintsView::menu()
             "Longer = weaker LiDAR constraint in that direction; round = all directions are held equally.\n"
             "Each one is scaled to its own strongest direction, so compare shapes, not sizes.\n"
             "The length is limited to 20 times the strongest direction.");
-    for (int table = 0; table < num_tables; ++table)
+    for (int table = 0; table < num_lidar_hessian_tables; ++table)
     {
         if (table > 0)
             ImGui::SameLine();
         ImGui::PushID(table);
         ImGui::Checkbox("##ellipsoid", &show_ellipsoids_[table]);
         ImGui::SameLine();
-        const Color& c = tables[table].color;
-        ImGui::TextColored(ImVec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f), "%s", tables[table].name);
+        const Color& c = lidar_hessian_tables[table].color;
+        ImGui::TextColored(ImVec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f), "%s", lidar_hessian_tables[table].name);
         ImGui::PopID();
     }
     ImGui::SliderInt("Every n-th node", &ellipsoid_spacing_, 1, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
@@ -288,7 +263,7 @@ void LidarConstraintsView::legend()
     if (ImGui::Begin("LiDAR constraints", &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing))
     {
         const bool balance = metric_ == Metric::Balance;
-        ImGui::Text("%s: %s", tables[table_].name, balance ? "weakest / strongest direction" : "weakest direction");
+        ImGui::Text("%s: %s", lidar_hessian_tables[table_].name, balance ? "weakest / strongest direction" : "weakest direction");
 
         const ImVec2 size(18.0f * ImGui::GetFontSize(), ImGui::GetFontSize());
         const ImVec2 corner = ImGui::GetCursorScreenPos();

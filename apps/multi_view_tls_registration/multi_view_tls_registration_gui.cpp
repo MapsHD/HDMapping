@@ -27,6 +27,7 @@
 #include <imgui_internal.h>
 
 #include <ImGuizmo.h>
+#include <implot.h>
 
 #include <spdlog/spdlog.h>
 
@@ -103,6 +104,7 @@
 
 #include "../lidar_odometry_step_1/lidar_odometry_utils.h"
 #include "bow_loop_closure_detector.h"
+#include "lidar_constraints_panel.h"
 #include "multi_view_tls_registration.h"
 
 #include <HDMapping/HDMAPPING_ConfigureInfo.hpp>
@@ -264,6 +266,8 @@ bool checkClHelp(int argc, char** argv);
 ScanRenderer scan_renderer;
 //! LiDAR constraints saved by step 1 (View > LiDAR constraints).
 LidarConstraintsView lidar_constraints_view;
+//! The same constraints in numbers (Tools > LiDAR constraint details).
+LidarConstraintsPanel lidar_constraints_panel;
 //! Draws scan_renderer's clouds over several frames (View > Additive rendering).
 CloudAccumulator cloud_accumulator;
 
@@ -840,6 +844,7 @@ void getClosestTrajectoryPoint(Session& session_, int x, int y, bool gcpPicking,
         }
 
         picked_index = index_i;
+        lidar_constraints_panel.select(index_i, index_j);
     }
 
     app_state.camera.moveEulerRotationCenterTo(center);
@@ -5236,6 +5241,22 @@ namespace
     }
 } // namespace
 
+//! Pose that a scan is drawn at. Manual loop closure always draws scans at m_pose; otherwise it can be the initial pose or
+//! a gizmo drag.
+Eigen::Affine3d shownPose(size_t i)
+{
+    const PointClouds& container = session.point_clouds_container;
+    if (!is_loop_closure_gui)
+    {
+        if (container.show_with_initial_pose)
+            return container.point_clouds[i].m_initial_pose;
+        if (isGizmoDragging() && i >= static_cast<size_t>(gizmo_drag_first_index) &&
+            i - gizmo_drag_first_index < gizmo_drag_preview_poses.size())
+            return gizmo_drag_preview_poses[i - gizmo_drag_first_index];
+    }
+    return container.point_clouds[i].m_pose;
+}
+
 void renderScanNumbers(PointClouds& point_clouds_container)
 {
     if (scan_numbers == ScanNumbers::None)
@@ -5260,23 +5281,9 @@ void renderScanNumbers(PointClouds& point_clouds_container)
     float screenW = io.DisplaySize.x;
     float screenH = io.DisplaySize.y;
 
-    // Manual loop closure always draws scans at m_pose; the LIO segments editor can show the initial pose or a gizmo drag.
-    const auto shown_position = [&](size_t i) -> Eigen::Vector3d
-    {
-        if (!is_loop_closure_gui)
-        {
-            if (point_clouds_container.show_with_initial_pose)
-                return pointClouds[i].m_initial_pose.translation();
-            if (isGizmoDragging() && i >= static_cast<size_t>(gizmo_drag_first_index) &&
-                i - gizmo_drag_first_index < gizmo_drag_preview_poses.size())
-                return gizmo_drag_preview_poses[i - gizmo_drag_first_index].translation();
-        }
-        return pointClouds[i].m_pose.translation();
-    };
-
     for (size_t i = first; i < last; ++i)
     {
-        Vector2 screen = worldToScreen(shown_position(i), screenW, screenH);
+        Vector2 screen = worldToScreen(shownPose(i).translation(), screenW, screenH);
         drawOutlinedText(TextFormat("%d", static_cast<int>(i)), screen, 20, WHITE);
     }
 
@@ -5436,6 +5443,19 @@ void renderMeasureLabel()
     ImGuiIO& io = ImGui::GetIO();
     for (const auto& label : measure_tool.labels())
         drawOutlinedText(label.text.c_str(), worldToScreen(label.position, io.DisplaySize.x, io.DisplaySize.y), 20, label.color);
+}
+
+//! Marks the node selected in the LiDAR constraint details.
+void renderSelectedConstraintNode()
+{
+    const auto position = lidar_constraints_panel.selectedPosition(session.point_clouds_container.point_clouds, shownPose);
+    if (!position)
+        return;
+    const Matrix& m = frame_mvp_3d;
+    if (m.m3 * position->x() + m.m7 * position->y() + m.m11 * position->z() + m.m15 <= 0.0)
+        return; // behind the camera, where worldToScreen() mirrors it
+    const ImGuiIO& io = ImGui::GetIO();
+    DrawRing(worldToScreen(*position, io.DisplaySize.x, io.DisplaySize.y), 8.0f, 11.0f, 0.0f, 360.0f, 32, YELLOW);
 }
 
 // Commits a drag that is still in progress if its gizmo won't be processed
@@ -5644,6 +5664,7 @@ void display()
     showAxes();
     drawIntersectionGrids(session.point_clouds_container, session_dims);
     lidar_constraints_view.update({ &session.point_clouds_container.point_clouds }, scan_renderer.revision());
+    lidar_constraints_panel.update(session.point_clouds_container.point_clouds, scan_renderer.revision());
 
     // renderLoopClosure() hides every scan except the current source/target
     // range while loop closure editing is active (see its comment) --
@@ -6890,6 +6911,13 @@ void display()
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Cut the point cloud with 2 planes and keep only the section between them");
 
+                if (lidar_constraints_view.available())
+                {
+                    ImGui::MenuItem("LiDAR constraint details", nullptr, &lidar_constraints_panel.open);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("How well LiDAR held each node of step 1: plot along the trajectory, Hessian and normals");
+                }
+
                 ImGui::EndMenu();
             }
 
@@ -7377,6 +7405,13 @@ void display()
     if (is_lio_segments_gui)
         lio_segments_gui();
 
+    if (lidar_constraints_panel.gui(session.point_clouds_container.point_clouds, shownPose))
+    {
+        if (const auto position = lidar_constraints_panel.selectedPosition(session.point_clouds_container.point_clouds, shownPose))
+            app_state.camera.moveEulerRotationCenterTo(
+                Vector3{ static_cast<float>(position->x()), static_cast<float>(position->y()), static_cast<float>(position->z()) });
+    }
+
     if (is_translate_gui)
     {
         translate_gui();
@@ -7421,6 +7456,7 @@ void display()
     renderControlPointsLabels(session.control_points, session.point_clouds_container);
 
     renderMeasureLabel();
+    renderSelectedConstraintNode();
 
     lidar_constraints_view.legend();
 
@@ -7836,6 +7872,7 @@ bool initGL(int* argc, char** argv, const std::string& winTitleArg, void (*)(), 
     raylib_widgets::fitWindowToScreen(/*marginW=*/100, /*marginH=*/100, /*centerVertically=*/true);
 
     rlImGuiSetup(true);
+    ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_DockingEnable;
     io.ConfigDockingWithShift = true;
@@ -8071,6 +8108,7 @@ int main(int argc, char* argv[])
             UnloadTexture(bow_state.montage_tex);
 
         cloud_accumulator.release();
+        ImPlot::DestroyContext();
         rlImGuiShutdown();
         CloseWindow();
     } catch (const std::bad_alloc& e)

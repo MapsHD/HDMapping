@@ -204,9 +204,9 @@ target_include_directories(core_raylib_utils PRIVATE
 )
 target_link_libraries(core_raylib_utils PUBLIC core_raylib raylib_widgets rlimgui imgui_raylib)
 
-# Views with ImGui menus shared by steps 2 and 3. Not in core_raylib, which does not depend on ImGui, nor in
+# ImGui views and widgets shared by steps 1, 2 and 3. Not in core_raylib, which does not depend on ImGui, nor in
 # core_raylib_utils, whose function names step 2 defines itself.
-add_library(core_raylib_gui STATIC src/lidar_constraints_view.cpp)
+add_library(core_raylib_gui STATIC src/lidar_constraints_view.cpp src/lidar_hessian_gui.cpp)
 target_compile_definitions(core_raylib_gui PRIVATE WITH_GUI=1)
 target_include_directories(core_raylib_gui PRIVATE
     include

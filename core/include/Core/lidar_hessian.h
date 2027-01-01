@@ -41,6 +41,9 @@ struct DirectionalBalance
 //! All zero for a matrix that is not finite or has no positive trace.
 DirectionalBalance directional_balance(const Eigen::Matrix3d& information);
 
+//! Smallest / largest eigenvalue, in [0, 1]; compare with weak_eigenvalue_ratio. 0 when there are no constraints.
+double weakest_to_strongest(const DirectionalBalance& balance);
+
 //! Radii of an ellipsoid along balance.directions, proportional to 1 / eigenvalue: size for the largest eigenvalue, longer
 //! for the others, at most 20 * size. All zero when there are no constraints.
 Eigen::Vector3d inverse_eigenvalue_radii(const DirectionalBalance& balance, double size);

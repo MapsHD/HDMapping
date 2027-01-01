@@ -31,6 +31,8 @@ TEST_CASE("directional_balance: eigenvalues are in x, y, z order, not sorted")
     CHECK((result.eigenvalues - values).norm() < 1e-9);
     CHECK((result.directions - rotation).norm() < 1e-9);
     CHECK(result.balance == doctest::Approx(0.5));
+    CHECK(weakest_to_strongest(result) == doctest::Approx(1.0 / 3.0));
+    CHECK(weakest_to_strongest(DirectionalBalance{}) == 0.0);
 }
 
 TEST_CASE("inverse_eigenvalue_radii: weaker directions are longer, up to a limit")

@@ -142,6 +142,12 @@ DirectionalBalance directional_balance(const Eigen::Matrix3d& information)
     return result;
 }
 
+double weakest_to_strongest(const DirectionalBalance& balance)
+{
+    const double largest = balance.eigenvalues.maxCoeff();
+    return largest > 0.0 ? std::max(balance.eigenvalues.minCoeff(), 0.0) / largest : 0.0;
+}
+
 Eigen::Vector3d inverse_eigenvalue_radii(const DirectionalBalance& balance, double size)
 {
     constexpr double max_elongation = 20.0; // an unconstrained direction would be infinitely long

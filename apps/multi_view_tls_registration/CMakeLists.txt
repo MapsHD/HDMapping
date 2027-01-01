@@ -74,6 +74,7 @@ target_include_directories(
           # see core/CMakeLists.txt) -- ScanRenderer (the GPU point-cloud
           # renderer this app uses) lives there.
           core_raylib
+          core_gui
           core_raylib_gui
           raylib_widgets
           imgui_raylib

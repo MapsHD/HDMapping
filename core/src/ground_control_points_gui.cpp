@@ -1,0 +1,357 @@
+#include <pch/pch.h>
+
+#include <Core/core_gui.h>
+#include <Core/gui_constants.h>
+#include <Core/transformations.h>
+
+#include <python-scripts/point-to-point-metrics/point_to_point_source_to_target_tait_bryan_wc_jacobian.h>
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cstring>
+
+void ground_control_points_gui(GroundControlPoints& ground_control_points, PointClouds& point_clouds_container)
+{
+    auto& gpcs = ground_control_points.gpcs;
+
+    ground_control_points.hovered_gcp_index = -1;
+    ground_control_points.hovered_action = GroundControlPoints::HoverAction::None;
+
+    if (ImGui::Begin("Ground Control Point", &ground_control_points.is_imgui))
+    {
+        ImGui::Checkbox("Draw uncertainty", &ground_control_points.draw_uncertainty);
+        ImGui::SetNextItemWidth(ImGuiNumberWidth);
+        ImGui::InputDouble(
+            "Default lidar height above ground [m]", &ground_control_points.default_lidar_height_above_ground, 0.0, 10.0, "%.3f");
+
+        // ImGui::Text("To show Ground Control Point (GCP) candidate please press 'CTRL'");
+        ImGui::Text("To pick trajectory node please press 'CTRL + left/middle mouse'");
+        ImGui::Text("At least 3 linked GCPs needed!");
+
+        const bool node_picked =
+            ground_control_points.picking_mode_index_to_node_inner != -1 && ground_control_points.picking_mode_index_to_node_outer != -1;
+        if (node_picked)
+            ImGui::Text(
+                "Picked node: [%d][%d]",
+                ground_control_points.picking_mode_index_to_node_inner,
+                ground_control_points.picking_mode_index_to_node_outer);
+        else
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.0f, 1.0f), "No node picked. Pick one to enable 'Add GCP' and 'Link to picked node'");
+
+        if (ImGui::Button("Add unlinked GCP"))
+        {
+            GroundControlPoint gcp{};
+            gcp.index_to_node_inner = -1;
+            gcp.index_to_node_outer = -1;
+            gcp.lidar_height_above_ground = ground_control_points.default_lidar_height_above_ground;
+            gcp.sigma_x = 0.1;
+            gcp.sigma_y = 0.1;
+            gcp.sigma_z = 0.1;
+            strcpy(gcp.name, "default_name");
+            gpcs.push_back(gcp);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("GCP with coordinates only. Type its coordinates, then link it with 'Link to picked node'");
+
+        if (node_picked)
+        {
+            ImGui::SameLine();
+            if (ImGui::Button("Add GCP"))
+            {
+                GroundControlPoint gcp;
+                gcp.index_to_node_inner = ground_control_points.picking_mode_index_to_node_inner;
+                gcp.index_to_node_outer = ground_control_points.picking_mode_index_to_node_outer;
+                gcp.lidar_height_above_ground = ground_control_points.default_lidar_height_above_ground;
+                gcp.sigma_x = 0.1;
+                gcp.sigma_y = 0.1;
+                gcp.sigma_z = 0.1;
+                const auto& p = point_clouds_container.point_clouds[gcp.index_to_node_inner]
+                                    .local_trajectory[gcp.index_to_node_outer]
+                                    .m_pose.translation();
+                Eigen::Vector3d position_global = point_clouds_container.point_clouds[gcp.index_to_node_inner].m_pose * p;
+
+                gcp.x = position_global.x();
+                gcp.y = position_global.y();
+                gcp.z = position_global.z();
+                strcpy(gcp.name, "default_name");
+
+                gpcs.push_back(gcp);
+            }
+            // int picking_mode_index_to_node_inner = -1;
+            // int picking_mode_index_to_node_outer = -1;
+        }
+
+        ImGui::NewLine();
+        ImGui::Separator();
+        ImGui::NewLine();
+
+        int remove_gcp_index = -1;
+        for (int i = 0; i < gpcs.size(); i++)
+        {
+            ImGui::Text(("GCP_" + std::to_string(i) + " (" + gpcs[i].name + ")").c_str());
+            ImGui::SameLine();
+            if (ImGui::Button(("Remove##" + std::to_string(i)).c_str()))
+            {
+                remove_gcp_index = i;
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ground_control_points.hovered_gcp_index = i;
+                ground_control_points.hovered_action = GroundControlPoints::HoverAction::Remove;
+            }
+
+            if (is_linked(gpcs[i], point_clouds_container))
+                ImGui::Text("linked to node [%d][%d]", gpcs[i].index_to_node_inner, gpcs[i].index_to_node_outer);
+            else
+                ImGui::TextColored(
+                    ImVec4(1.0f, 0.6f, 0.0f, 1.0f),
+                    node_picked ? "unlinked" : "unlinked - to link, pick a node with CTRL + left/middle mouse");
+            if (node_picked)
+            {
+                ImGui::SameLine();
+                if (ImGui::Button(("Link to picked node##" + std::to_string(i)).c_str()))
+                {
+                    gpcs[i].index_to_node_inner = ground_control_points.picking_mode_index_to_node_inner;
+                    gpcs[i].index_to_node_outer = ground_control_points.picking_mode_index_to_node_outer;
+                }
+                if (ImGui::IsItemHovered())
+                {
+                    ground_control_points.hovered_gcp_index = i;
+                    ground_control_points.hovered_action = GroundControlPoints::HoverAction::Link;
+                    ImGui::SetTooltip(
+                        "Link this GCP to the trajectory node picked with CTRL + click (node [%d][%d]). Coordinates are kept",
+                        ground_control_points.picking_mode_index_to_node_inner,
+                        ground_control_points.picking_mode_index_to_node_outer);
+                }
+            }
+            if (is_linked(gpcs[i], point_clouds_container))
+            {
+                ImGui::SameLine();
+                if (ImGui::Button(("Set Z from node##" + std::to_string(i)).c_str()))
+                {
+                    const auto& pc = point_clouds_container.point_clouds[gpcs[i].index_to_node_inner];
+                    const Eigen::Vector3d node = pc.m_pose * pc.local_trajectory[gpcs[i].index_to_node_outer].m_pose.translation();
+                    gpcs[i].z = node.z() - gpcs[i].lidar_height_above_ground;
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "Set the ground height (Z) from the linked node minus lidar_height_above_ground.\n"
+                        "For GCPs with unknown height, e.g. imported from KMZ/KML. Leaves sigma Z unchanged");
+            }
+
+            ImGui::PushItemWidth(ImGuiNumberWidth);
+            ImGui::InputText(("GCP name##" + std::to_string(i)).c_str(), gpcs[i].name, IM_ARRAYSIZE(gpcs[i].name));
+
+            ImGui::Text("sigma [m]:");
+            ImGui::InputDouble(("X##" + std::to_string(i)).c_str(), &gpcs[i].sigma_x, 0.0, 0.0, "%.3f");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(xText);
+            ImGui::SameLine();
+            ImGui::InputDouble(("Y##" + std::to_string(i)).c_str(), &gpcs[i].sigma_y, 0.0, 0.0, "%.3f");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(yText);
+            ImGui::SameLine();
+            ImGui::InputDouble(("Z##" + std::to_string(i)).c_str(), &gpcs[i].sigma_z, 0.0, 0.0, "%.3f");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(zText);
+
+            ImGui::Text("coordinates [m]:");
+            ImGui::InputDouble(("X##c" + std::to_string(i)).c_str(), &gpcs[i].x);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(xText);
+            ImGui::SameLine();
+            ImGui::InputDouble(("Y##c" + std::to_string(i)).c_str(), &gpcs[i].y);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(yText);
+            ImGui::SameLine();
+            ImGui::InputDouble(("Z##c" + std::to_string(i)).c_str(), &gpcs[i].z);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(zText);
+
+            ImGui::InputDouble(("lidar_height_above_ground [m]##" + std::to_string(i)).c_str(), &gpcs[i].lidar_height_above_ground);
+            ImGui::PopItemWidth();
+
+            ImGui::NewLine();
+        }
+
+        if (remove_gcp_index != -1)
+        {
+            std::vector<GroundControlPoint> new_gcps;
+            for (int i = 0; i < gpcs.size(); i++)
+            {
+                if (i != remove_gcp_index)
+                {
+                    new_gcps.push_back(gpcs[i]);
+                }
+            }
+            gpcs = new_gcps;
+        }
+
+        const auto linked_count = std::count_if(
+            gpcs.begin(),
+            gpcs.end(),
+            [&](const GroundControlPoint& gcp)
+            {
+                return is_linked(gcp, point_clouds_container);
+            });
+        if (linked_count >= 3)
+        {
+            if (ImGui::Button("Register session to GCPs"))
+            {
+                ////////////////////////////////////
+                TaitBryanPose pose_s;
+                pose_s.px = 0.0;
+                pose_s.py = 0.0;
+                pose_s.pz = 0.0;
+                pose_s.om = 0.0;
+                pose_s.fi = 0.0;
+                pose_s.ka = 0.0;
+
+                std::vector<Eigen::Triplet<double>> tripletListA;
+                std::vector<Eigen::Triplet<double>> tripletListP;
+                std::vector<Eigen::Triplet<double>> tripletListB;
+
+                // GCPs
+                for (int i = 0; i < gpcs.size(); i++)
+                {
+                    if (!is_linked(gpcs[i], point_clouds_container))
+                        continue;
+                    Eigen::Vector3d p_s = point_clouds_container.point_clouds[gpcs[i].index_to_node_inner].m_pose *
+                        point_clouds_container.point_clouds[gpcs[i].index_to_node_inner]
+                            .local_trajectory[gpcs[i].index_to_node_outer]
+                            .m_pose.translation();
+
+                    Eigen::Matrix<double, 3, 6, Eigen::RowMajor> jacobian;
+
+                    point_to_point_source_to_target_tait_bryan_wc_jacobian(
+                        jacobian, pose_s.px, pose_s.py, pose_s.pz, pose_s.om, pose_s.fi, pose_s.ka, p_s.x(), p_s.y(), p_s.z());
+
+                    double delta_x;
+                    double delta_y;
+                    double delta_z;
+                    Eigen::Vector3d p_t(gpcs[i].x, gpcs[i].y, gpcs[i].z + gpcs[i].lidar_height_above_ground);
+                    point_to_point_source_to_target_tait_bryan_wc(
+                        delta_x,
+                        delta_y,
+                        delta_z,
+                        pose_s.px,
+                        pose_s.py,
+                        pose_s.pz,
+                        pose_s.om,
+                        pose_s.fi,
+                        pose_s.ka,
+                        p_s.x(),
+                        p_s.y(),
+                        p_s.z(),
+                        p_t.x(),
+                        p_t.y(),
+                        p_t.z());
+
+                    int ir = tripletListB.size();
+                    int ic = 0;
+
+                    for (int row = 0; row < 3; row++)
+                    {
+                        for (int col = 0; col < 6; col++)
+                        {
+                            if (jacobian(row, col) != 0.0)
+                            {
+                                tripletListA.emplace_back(ir + row, ic + col, -jacobian(row, col));
+                            }
+                        }
+                    }
+                    tripletListP.emplace_back(ir + 0, ir + 0, 1.0 / (gpcs[i].sigma_x * gpcs[i].sigma_x));
+                    tripletListP.emplace_back(ir + 1, ir + 1, 1.0 / (gpcs[i].sigma_y * gpcs[i].sigma_y));
+                    tripletListP.emplace_back(ir + 2, ir + 2, 1.0 / (gpcs[i].sigma_z * gpcs[i].sigma_z));
+
+                    tripletListB.emplace_back(ir, 0, delta_x);
+                    tripletListB.emplace_back(ir + 1, 0, delta_y);
+                    tripletListB.emplace_back(ir + 2, 0, delta_z);
+
+                    std::cout << "GCP: delta_x " << delta_x << " delta_y " << delta_y << " delta_z " << delta_z << std::endl;
+                }
+
+                Eigen::SparseMatrix<double> matA(tripletListB.size(), 6);
+                Eigen::SparseMatrix<double> matP(tripletListB.size(), tripletListB.size());
+                Eigen::SparseMatrix<double> matB(tripletListB.size(), 1);
+
+                matA.setFromTriplets(tripletListA.begin(), tripletListA.end());
+                matP.setFromTriplets(tripletListP.begin(), tripletListP.end());
+                matB.setFromTriplets(tripletListB.begin(), tripletListB.end());
+
+                Eigen::SparseMatrix<double> AtPA(6, 6);
+                Eigen::SparseMatrix<double> AtPB(6, 1);
+
+                {
+                    Eigen::SparseMatrix<double> AtP = matA.transpose() * matP;
+                    AtPA = (AtP)*matA;
+                    AtPB = (AtP)*matB;
+                }
+
+                tripletListA.clear();
+                tripletListP.clear();
+                tripletListB.clear();
+
+                std::cout << "AtPA.size: " << AtPA.size() << std::endl;
+                std::cout << "AtPB.size: " << AtPB.size() << std::endl;
+
+                std::cout << "start solving AtPA=AtPB" << std::endl;
+                Eigen::SimplicialCholesky<Eigen::SparseMatrix<double>> solver(AtPA);
+
+                std::cout << "x = solver.solve(AtPB)" << std::endl;
+                Eigen::SparseMatrix<double> x = solver.solve(AtPB);
+
+                std::vector<double> h_x;
+
+                for (int k = 0; k < x.outerSize(); ++k)
+                {
+                    for (Eigen::SparseMatrix<double>::InnerIterator it(x, k); it; ++it)
+                    {
+                        h_x.push_back(it.value());
+                    }
+                }
+
+                std::cout << "h_x.size(): " << h_x.size() << std::endl;
+
+                if (h_x.size() == 6)
+                {
+                    std::cout << "AtPA=AtPB SOLVED" << std::endl;
+                    pose_s.px = h_x[0];
+                    pose_s.py = h_x[1];
+                    pose_s.pz = h_x[2];
+                    pose_s.om = h_x[3];
+                    pose_s.fi = h_x[4];
+                    pose_s.ka = h_x[5];
+
+                    auto m_pose = affine_matrix_from_pose_tait_bryan(pose_s);
+
+                    for (size_t i = 0; i < point_clouds_container.point_clouds.size(); i++)
+                    {
+                        point_clouds_container.point_clouds[i].m_pose = m_pose * point_clouds_container.point_clouds[i].m_pose;
+                        point_clouds_container.point_clouds[i].pose =
+                            pose_tait_bryan_from_affine_matrix(point_clouds_container.point_clouds[i].m_pose);
+                        point_clouds_container.point_clouds[i].gui_translation[0] = point_clouds_container.point_clouds[i].pose.px;
+                        point_clouds_container.point_clouds[i].gui_translation[1] = point_clouds_container.point_clouds[i].pose.py;
+                        point_clouds_container.point_clouds[i].gui_translation[2] = point_clouds_container.point_clouds[i].pose.pz;
+                        point_clouds_container.point_clouds[i].gui_rotation[0] = rad2deg(point_clouds_container.point_clouds[i].pose.om);
+                        point_clouds_container.point_clouds[i].gui_rotation[1] = rad2deg(point_clouds_container.point_clouds[i].pose.fi);
+                        point_clouds_container.point_clouds[i].gui_rotation[2] = rad2deg(point_clouds_container.point_clouds[i].pose.ka);
+                    }
+                }
+                else
+                {
+                    std::cout << "AtPA=AtPB FAILED" << std::endl;
+                }
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("trajectory is rigid");
+            }
+        }
+
+        ImGui::End();
+    }
+
+    return;
+}

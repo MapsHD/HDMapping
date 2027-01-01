@@ -38,7 +38,6 @@ public:
 
     std::vector<GroundControlPoint> gpcs;
     double default_lidar_height_above_ground = 0.15;
-    // Data members stay outside WITH_GUI so the class layout is identical in GUI and non-GUI builds.
     bool is_imgui = false;
     bool picking_mode = false;
     int picking_mode_index_to_node_inner = -1;
@@ -52,15 +51,11 @@ public:
         Link, //!< "Link to picked node"
         Remove, //!< "Remove"
     };
-    //! GCP whose Link/Remove button is hovered (-1: none) and which button. imgui() updates both every frame.
+    //! GCP whose Link/Remove button is hovered (-1: none) and which button. ground_control_points_gui() updates both every frame.
     int hovered_gcp_index = -1;
     HoverAction hovered_action = HoverAction::None;
 
     //! Adds an unlinked GCP for each named ground position, with sigma `sigma` on every axis. Names already present are
     //! skipped. Returns the number of GCPs added.
     int add_unlinked(const std::vector<std::string>& names, const std::vector<Eigen::Vector3d>& positions, double sigma);
-
-#if WITH_GUI == 1
-    void imgui(PointClouds& point_clouds_container);
-#endif
 };

@@ -48,9 +48,9 @@ target_include_directories(imgui_raylib PUBLIC ${IMGUI_RAYLIB_DIR})
 # around and renders garbage.
 target_compile_definitions(imgui_raylib PUBLIC ImDrawIdx=unsigned\ int)
 # NOTE: deliberately NOT defining IMGUI_DISABLE_OBSOLETE_FUNCTIONS (unlike
-# mandeye-colors) -- core's WITH_GUI=1 sources call a few of ImGui's
+# mandeye-colors) -- core_gui calls a few of ImGui's
 # "obsolete" functions (e.g. SetWindowFontScale), which that flag compiles
-# out entirely (declaration included), breaking the link against core.a.
+# out entirely (declaration included), breaking the link against core_gui.a.
 
 # Pinned to a specific commit (rather than mandeye-colors' floating `main`)
 # for build reproducibility.

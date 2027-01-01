@@ -25,6 +25,7 @@
 #include <Core/export_laz.h>
 #include <Core/hash_utils.h>
 #include <Core/lidar_hessian_gui.h>
+#include <Core/observation_picking.h>
 #include <Core/pfd_wrapper.hpp>
 #include <Core/processing_activity.h>
 #include <Core/raylib_render.hpp>

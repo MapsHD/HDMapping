@@ -17,6 +17,7 @@ set(CORE_BASE_SOURCES
     src/kml_placemarks.cpp
     src/lidar_hessian.cpp
     src/nmea.cpp
+    src/observation_picking.cpp
     src/point_cloud.cpp
     src/point_clouds.cpp
     src/session.cpp
@@ -62,13 +63,8 @@ if(NOT MSVC)
     target_compile_options(core_math PRIVATE $<$<CONFIG:RelWithDebInfo>:-g0>)
 endif()
 
-set(CORE_GUI_SOURCES
-    src/manual_pose_graph_loop_closure.cpp
-    src/observation_picking.cpp
-)
-
 # core_pfd -- native file/folder picker dialogs (mandeye::fd, wrapping
-# portable-file-dialogs), split out of CORE_GUI_SOURCES into its own minimal
+# portable-file-dialogs), split out of core into its own minimal
 # target so non-core GUI consumers (the camera_lidar_* apps, via calib_core)
 # can reuse it without linking core_math/PROJ/vqf/Fusion/plycpp/
 # imgui/ImGuizmo, none of which pfd_wrapper.cpp
@@ -93,17 +89,8 @@ set_target_properties(core_e57 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # kml_placemarks.cpp uses stb_image.h's zlib inflater to unpack KMZ files.
 set_source_files_properties(src/kml_placemarks.cpp PROPERTIES INCLUDE_DIRECTORIES ${THIRDPARTY_DIRECTORY})
 
-function(add_core_target target_name with_gui)
-    if(${with_gui})
-        set(SOURCES ${CORE_BASE_SOURCES} ${CORE_GUI_SOURCES})
-        set(DEFINES WITH_GUI=1)
-    else()
-        set(SOURCES ${CORE_BASE_SOURCES})
-        set(DEFINES WITH_GUI=0)
-    endif()
-
-    add_library(${target_name} STATIC ${SOURCES})
-    target_compile_definitions(${target_name} PRIVATE ${DEFINES})
+function(add_core_target target_name)
+    add_library(${target_name} STATIC ${CORE_BASE_SOURCES})
     # core_e57 (PUBLIC) provides mandeye::e57io + pulls E57Format/Xerces-C onto
     # the final link line for consumers that call it.
     target_link_libraries(${target_name} PRIVATE core_math ${PLATFORM_LASZIP_LIB} ${PLATFORM_MISCELLANEOUS_LIBS} PROJ::proj spdlog::spdlog vqf Fusion plycpp PUBLIC core_e57)
@@ -117,19 +104,11 @@ function(add_core_target target_name with_gui)
         ${THIRDPARTY_DIRECTORY}/vqf/vqf/cpp
         ${THIRDPARTY_DIRECTORY}/Fusion/Fusion
     )
-
-    if(${with_gui})
-        target_include_directories(${target_name} PRIVATE
-            ${THIRDPARTY_DIRECTORY}/imgui
-            ${THIRDPARTY_DIRECTORY}/ImGuizmo
-            ${THIRDPARTY_DIRECTORY}/portable-file-dialogs-master
-        )
-    endif()
 endfunction()
 
 # core_no_gui is used by the unit tests and the console tools only - if they are not built, do not waste time building it
 if(BUILD_TESTING OR BUILD_WITH_CLI_TOOLS)
-    add_core_target(core_no_gui FALSE)
+    add_core_target(core_no_gui)
 
     target_precompile_headers(core_no_gui
         PRIVATE include/pch/pch.h
@@ -139,7 +118,7 @@ if(BUILD_TESTING OR BUILD_WITH_CLI_TOOLS)
         POSITION_INDEPENDENT_CODE ON)
 endif()
 
-add_core_target(core TRUE)
+add_core_target(core)
 target_link_libraries(core PUBLIC core_pfd)
 if(APPLE)
     target_sources(core PRIVATE src/processing_activity.mm)
@@ -150,6 +129,22 @@ endif()
 target_precompile_headers(core
         PRIVATE include/pch/pch.h
 )
+
+# core_gui -- ImGui windows that edit core data (<Core/core_gui.h>), used by step 2. Separate from core so that core
+# doesn't depend on ImGui.
+add_library(core_gui STATIC
+    src/control_points_gui.cpp
+    src/ground_control_points_gui.cpp
+    src/manual_loop_closure_gui.cpp
+)
+target_include_directories(core_gui PRIVATE
+    include
+    ${EIGEN3_INCLUDE_DIR}
+    ${LASZIP_INCLUDE_DIR}/LASzip/include
+    ${THIRDPARTY_DIRECTORY}/observation_equations/codes
+)
+target_link_libraries(core_gui PUBLIC core imgui_raylib PRIVATE core_math ${PLATFORM_LASZIP_LIB} ${PLATFORM_MISCELLANEOUS_LIBS})
+set_target_properties(core_gui PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ============================================================================
 # core_raylib -- shared raylib rendering/camera/picking infrastructure

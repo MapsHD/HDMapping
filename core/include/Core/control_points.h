@@ -38,7 +38,6 @@ public:
     bool is_imgui = false;
     std::vector<ControlPoint> cps;
 
-    // Data members stay outside WITH_GUI so the class layout is identical in GUI and non-GUI builds.
     bool picking_mode = false;
     bool draw_uncertainty = false;
     int index_picked_point = -1;
@@ -52,8 +51,4 @@ public:
     //! Adds an unlinked CP for each named target position, with sigma `sigma` on every axis. Names already present are
     //! skipped. Returns the number of CPs added.
     int add_unlinked(const std::vector<std::string>& names, const std::vector<Eigen::Vector3d>& positions, double sigma);
-
-#if WITH_GUI == 1
-    void imgui(PointClouds& point_clouds_container, const Eigen::Vector3f& rotation_center);
-#endif
 };

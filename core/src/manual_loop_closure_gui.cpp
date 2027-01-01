@@ -1,29 +1,13 @@
 #include <pch/pch.h>
 
-#if WITH_GUI == 1
-#include <imgui.h>
-
+#include <Core/core_gui.h>
 #include <Core/export_laz.h>
-#include <Core/gnss.h>
-#include <Core/icp.h>
-#include <Core/m_estimators.h>
-#include <Core/manual_pose_graph_loop_closure.h>
-#include <Core/pair_wise_iterative_closest_point.h>
+#include <Core/gui_constants.h>
 #include <Core/pfd_wrapper.hpp>
 #include <Core/transformations.h>
-#include <Core/utils.hpp>
 #include <HDMapping/Assert.h>
 
-#include <python-scripts/constraints/quaternion_constraint_jacobian.h>
-#include <python-scripts/constraints/relative_pose_quaternion_cw_jacobian.h>
-#include <python-scripts/constraints/relative_pose_quaternion_wc_jacobian.h>
-#include <python-scripts/constraints/relative_pose_rodrigues_wc_jacobian.h>
-#include <python-scripts/constraints/relative_pose_tait_bryan_cw_jacobian.h>
-#include <python-scripts/constraints/relative_pose_tait_bryan_wc_jacobian.h>
-#include <python-scripts/point-to-feature-metrics/point_to_line_tait_bryan_wc_jacobian.h>
-#include <python-scripts/point-to-point-metrics/point_to_point_source_to_target_tait_bryan_wc_jacobian.h>
-
-#include <common/include/cauchy.h>
+#include <imgui.h>
 
 namespace
 {
@@ -62,235 +46,237 @@ namespace
             ImGui::EndTable();
         }
     }
-} // namespace
 
-void ManualPoseGraphLoopClosure::icp_all_edges_step(
-    PointClouds& point_clouds_container, int num_edge_extended_before, int num_edge_extended_after)
-{
-    auto& run = icp_all_edges_run;
-    // The first step waits for a frame that shows the progress bar, since each step blocks the window.
-    if (!run.progress_drawn)
+    //! Runs the next "ICP all edges" step; finishes the run after the last one.
+    void icp_all_edges_step(
+        ManualPoseGraphLoopClosure& loop_closure,
+        PointClouds& point_clouds_container,
+        int num_edge_extended_before,
+        int num_edge_extended_after)
     {
-        return;
-    }
-    if (run.edge < static_cast<int>(edges.size()))
-    {
-        const float radius = run.radii[run.step];
-        std::cout << "ICP all edges: edge " << run.edge + 1 << " of " << edges.size() << ", search radius " << radius << " m" << std::endl;
-        if (run_icp(point_clouds_container, run.edge, radius, 30, num_edge_extended_before, num_edge_extended_after))
+        const auto& edges = loop_closure.edges;
+        auto& run = loop_closure.icp_all_edges_run;
+        // The first step waits for a frame that shows the progress bar, since each step blocks the window.
+        if (!run.progress_drawn)
         {
-            run.step++;
+            return;
         }
-        else
+        if (run.edge < static_cast<int>(edges.size()))
         {
-            std::cout << "ICP all edges: edge " << run.edge << " failed at search radius " << radius << " m" << std::endl;
-            run.failed.push_back(run.edge);
-            run.step = run.radii.size(); // an edge stops at its first failed step
+            const float radius = run.radii[run.step];
+            std::cout << "ICP all edges: edge " << run.edge + 1 << " of " << edges.size() << ", search radius " << radius << " m"
+                      << std::endl;
+            if (loop_closure.run_icp(point_clouds_container, run.edge, radius, 30, num_edge_extended_before, num_edge_extended_after))
+            {
+                run.step++;
+            }
+            else
+            {
+                std::cout << "ICP all edges: edge " << run.edge << " failed at search radius " << radius << " m" << std::endl;
+                run.failed.push_back(run.edge);
+                run.step = run.radii.size(); // an edge stops at its first failed step
+            }
+            if (run.step >= run.radii.size())
+            {
+                run.edge++;
+                run.step = 0;
+            }
         }
-        if (run.step >= run.radii.size())
-        {
-            run.edge++;
-            run.step = 0;
-        }
-    }
-    if (run.edge >= static_cast<int>(edges.size()))
-    {
-        run.running = false;
-        icp_failed_edges = run.failed;
-        icp_all_edges_count = edges.size();
-        std::cout << "ICP all edges: " << edges.size() - run.failed.size() << " of " << edges.size() << " edges refined" << std::endl;
-    }
-}
-
-void ManualPoseGraphLoopClosure::icp_all_edges_gui()
-{
-    auto& run = icp_all_edges_run;
-    const auto format_duration = [](double seconds)
-    {
-        const int s = static_cast<int>(seconds + 0.5);
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), "%d:%02d", s / 60, s % 60);
-        return std::string(buf);
-    };
-
-    if (run.running)
-    {
-        const size_t steps_per_edge = run.radii.size();
-        const double done = static_cast<double>(run.edge * steps_per_edge + run.step);
-        const double total = static_cast<double>(edges.size() * steps_per_edge);
-        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - run.start).count();
-        char overlay[96];
-        std::snprintf(
-            overlay,
-            sizeof(overlay),
-            "edge %d of %zu, radius %.2f m",
-            std::min(run.edge + 1, static_cast<int>(edges.size())),
-            edges.size(),
-            run.radii[std::min(run.step, steps_per_edge - 1)]);
-        ImGui::ProgressBar(total > 0.0 ? static_cast<float>(done / total) : 1.0f, ImVec2(350, 0), overlay);
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel"))
+        if (run.edge >= static_cast<int>(edges.size()))
         {
             run.running = false;
-            std::cout << "ICP all edges: cancelled after " << run.edge << " of " << edges.size() << " edges" << std::endl;
-        }
-        ImGui::SameLine();
-        if (done > 0.0)
-            ImGui::Text(
-                "%s elapsed, about %s left", format_duration(elapsed).c_str(), format_duration(elapsed * (total - done) / done).c_str());
-        else
-            ImGui::Text("%s elapsed", format_duration(elapsed).c_str());
-        run.progress_drawn = true;
-        return;
-    }
-
-    ImGui::BeginDisabled(edges.empty());
-    if (ImGui::Button("ICP all edges"))
-    {
-        run = IcpAllEdgesRun{};
-        run.running = true;
-        run.radii = icp_search_radii(static_cast<float>(icp_all_edges_start_radius));
-        run.start = std::chrono::steady_clock::now();
-        icp_all_edges_count = 0;
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(
-            "Refine every edge with ICP, coarse to fine from the start radius.\n"
-            "Run before 'Compute Pose Graph SLAM': an edge added without ICP holds the current misalignment.");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGuiNumberWidth);
-    ImGui::InputDouble("Start radius [m]", &icp_all_edges_start_radius, 0.0, 0.0, "%.2f");
-    if (icp_all_edges_start_radius < 0.01)
-        icp_all_edges_start_radius = 0.01;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "First ICP search radius; the run continues through 2.0, 1.0, 0.5, 0.25, 0.1 m below it.\n"
-            "Start above how far the edges are off: a larger radius converges from farther but takes longer.");
-
-    // Edge indexes shift when edges are added or removed elsewhere (e.g. the BoW window), so the result is only
-    // shown while the edge count still matches.
-    if (icp_all_edges_count > 0 && icp_all_edges_count == edges.size())
-    {
-        ImGui::SameLine();
-        if (icp_failed_edges.empty())
-        {
-            ImGui::Text("all %zu edges refined", edges.size());
-        }
-        else
-        {
-            std::string failed;
-            for (const int e : icp_failed_edges)
-                failed += (failed.empty() ? "" : ", ") + std::to_string(e);
-            ImGui::TextColored(orangeBorder, "ICP failed on edges: %s", failed.c_str());
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Check these edges: farther off than the start radius, or too little overlap");
-        }
-    }
-}
-
-void ManualPoseGraphLoopClosure::compute_pose_graph_slam(
-    PointClouds& point_clouds_container, GNSS& gnss, GroundControlPoints& gcps, ControlPoints& cps)
-{
-    if (keep_initial_trajectory_curvature)
-        set_initial_poses_as_motion_model(point_clouds_container);
-    else
-        set_current_poses_as_motion_model(point_clouds_container);
-    graph_slam(point_clouds_container, gnss, gcps, cps);
-}
-
-// Collapsible "GNSS gating": solution-type checkboxes, and the HDOP/VDOP gates and DOP scaling when the measurements have
-// those values, for gnss.filter, which Pose Graph SLAM and "Fuse trajectory with GNSS" share.
-static void gnss_filter_gui(GNSS& gnss)
-{
-    const auto counts = gnss.count_filtered();
-    const size_t total = gnss.gnss_poses.size();
-    const std::string title =
-        "GNSS gating (accepted " + std::to_string(counts.accepted) + " / " + std::to_string(total) + ")###gnss_gating";
-    if (!ImGui::TreeNode(title.c_str()))
-        return;
-
-    ImGui::Text("Solution types:");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("GGA fix quality of the measurements used for GNSS fusion; the others are left out");
-    constexpr std::pair<int, const char*> fix_types[] = {
-        { 4, "RTK fixed" }, { 5, "RTK float" }, { 2, "DGPS" }, { 1, "single" }, { 6, "dead reckoning" }
-    };
-    for (const auto& [code, name] : fix_types)
-    {
-        ImGui::SameLine();
-        bool is_accepted = gnss.filter.accepted_fix_quality.contains(code);
-        if (ImGui::Checkbox(name, &is_accepted))
-        {
-            if (is_accepted)
-                gnss.filter.accepted_fix_quality.insert(code);
-            else
-                gnss.filter.accepted_fix_quality.erase(code);
+            loop_closure.icp_failed_edges = run.failed;
+            loop_closure.icp_all_edges_count = edges.size();
+            std::cout << "ICP all edges: " << edges.size() - run.failed.size() << " of " << edges.size() << " edges refined" << std::endl;
         }
     }
 
-    const auto gate = [](const char* label, std::optional<double>& max_dop, const char* tooltip)
+    //! The "ICP all edges" button, start radius and progress.
+    void icp_all_edges_gui(ManualPoseGraphLoopClosure& loop_closure)
     {
-        bool enabled = max_dop.has_value();
-        if (ImGui::Checkbox(label, &enabled))
-            max_dop = enabled ? std::optional<double>(2.0) : std::nullopt;
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", tooltip);
-        if (max_dop)
+        const auto& edges = loop_closure.edges;
+        auto& run = loop_closure.icp_all_edges_run;
+        const auto format_duration = [](double seconds)
         {
+            const int s = static_cast<int>(seconds + 0.5);
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%d:%02d", s / 60, s % 60);
+            return std::string(buf);
+        };
+
+        if (run.running)
+        {
+            const size_t steps_per_edge = run.radii.size();
+            const double done = static_cast<double>(run.edge * steps_per_edge + run.step);
+            const double total = static_cast<double>(edges.size() * steps_per_edge);
+            const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - run.start).count();
+            char overlay[96];
+            std::snprintf(
+                overlay,
+                sizeof(overlay),
+                "edge %d of %zu, radius %.2f m",
+                std::min(run.edge + 1, static_cast<int>(edges.size())),
+                edges.size(),
+                run.radii[std::min(run.step, steps_per_edge - 1)]);
+            ImGui::ProgressBar(total > 0.0 ? static_cast<float>(done / total) : 1.0f, ImVec2(350, 0), overlay);
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(ImGuiNumberWidth);
-            ImGui::InputDouble((std::string("##") + label).c_str(), &*max_dop, 0.0, 0.0, "%.2f");
+            if (ImGui::Button("Cancel"))
+            {
+                run.running = false;
+                std::cout << "ICP all edges: cancelled after " << run.edge << " of " << edges.size() << " edges" << std::endl;
+            }
+            ImGui::SameLine();
+            if (done > 0.0)
+                ImGui::Text(
+                    "%s elapsed, about %s left",
+                    format_duration(elapsed).c_str(),
+                    format_duration(elapsed * (total - done) / done).c_str());
+            else
+                ImGui::Text("%s elapsed", format_duration(elapsed).c_str());
+            run.progress_drawn = true;
+            return;
         }
-    };
-    // The DOP gates and DOP scaling need HDOP and VDOP; while any of them is on, measurements without both are removed.
-    // So they are shown only if the measurements have both values (VDOP comes from NMEA GSA).
-    if (counts.with_hdop > 0 && counts.without_vdop < total)
-    {
-        gate(
-            "Max HDOP",
-            gnss.filter.max_hdop,
-            "Leave out GNSS measurements with a larger HDOP.\n"
-            "DOP is unitless: horizontal position error ~ HDOP x receiver range error");
-        ImGui::SameLine();
-        gate(
-            "Max VDOP",
-            gnss.filter.max_vdop,
-            "Leave out GNSS measurements with a larger VDOP.\n"
-            "DOP is unitless: vertical position error ~ VDOP x receiver range error");
 
-        bool scaling = gnss.filter.dop_scaling.has_value();
-        if (ImGui::Checkbox("Scale covariance by DOP", &scaling))
-            gnss.filter.dop_scaling = scaling ? std::optional<GnssFilter::DopScaling>(GnssFilter::DopScaling{}) : std::nullopt;
+        ImGui::BeginDisabled(edges.empty());
+        if (ImGui::Button("ICP all edges"))
+        {
+            run = ManualPoseGraphLoopClosure::IcpAllEdgesRun{};
+            run.running = true;
+            run.radii = PoseGraphLoopClosure::icp_search_radii(static_cast<float>(loop_closure.icp_all_edges_start_radius));
+            run.start = std::chrono::steady_clock::now();
+            loop_closure.icp_all_edges_count = 0;
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(
+                "Refine every edge with ICP, coarse to fine from the start radius.\n"
+                "Run before 'Compute Pose Graph SLAM': an edge added without ICP holds the current misalignment.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGuiNumberWidth);
+        ImGui::InputDouble("Start radius [m]", &loop_closure.icp_all_edges_start_radius, 0.0, 0.0, "%.2f");
+        if (loop_closure.icp_all_edges_start_radius < 0.01)
+            loop_closure.icp_all_edges_start_radius = 0.01;
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(
-                "Observation sigma = range error x DOP: sigma_xy = horizontal x HDOP, sigma_z = vertical x VDOP.\n"
-                "Off: every measurement has sigma 10 m in Pose Graph SLAM (weight 1 in 'Fuse trajectory with GNSS')");
-        if (gnss.filter.dop_scaling)
+                "First ICP search radius; the run continues through 2.0, 1.0, 0.5, 0.25, 0.1 m below it.\n"
+                "Start above how far the edges are off: a larger radius converges from farther but takes longer.");
+
+        // Edge indexes shift when edges are added or removed elsewhere (e.g. the BoW window), so the result is only
+        // shown while the edge count still matches.
+        if (loop_closure.icp_all_edges_count > 0 && loop_closure.icp_all_edges_count == edges.size())
         {
-            constexpr double min_range_error_m = 0.001;
-            ImGui::PushItemWidth(ImGuiNumberWidth);
             ImGui::SameLine();
-            ImGui::InputDouble("horizontal [m]", &gnss.filter.dop_scaling->horizontal_m, 0.0, 0.0, "%.3f");
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Range error for x and y: sigma_xy = this x HDOP. 10 m gives the unscaled weight at HDOP 1");
-            ImGui::SameLine();
-            ImGui::InputDouble("vertical [m]", &gnss.filter.dop_scaling->vertical_m, 0.0, 0.0, "%.3f");
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Range error for z: sigma_z = this x VDOP. 10 m gives the unscaled weight at VDOP 1");
-            ImGui::PopItemWidth();
-            gnss.filter.dop_scaling->horizontal_m = std::max(gnss.filter.dop_scaling->horizontal_m, min_range_error_m);
-            gnss.filter.dop_scaling->vertical_m = std::max(gnss.filter.dop_scaling->vertical_m, min_range_error_m);
+            if (loop_closure.icp_failed_edges.empty())
+            {
+                ImGui::Text("all %zu edges refined", edges.size());
+            }
+            else
+            {
+                std::string failed;
+                for (const int e : loop_closure.icp_failed_edges)
+                    failed += (failed.empty() ? "" : ", ") + std::to_string(e);
+                ImGui::TextColored(orangeBorder, "ICP failed on edges: %s", failed.c_str());
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Check these edges: farther off than the start radius, or too little overlap");
+            }
         }
     }
 
-    if (gnss.filter.needs_dop() && counts.invalid_dop > 0)
-        ImGui::TextColored(
-            ImVec4(1.0f, 0.7f, 0.0f, 1.0f), "%zu of %zu measurements removed: no valid HDOP/VDOP", counts.invalid_dop, total);
-    ImGui::TreePop();
-}
+    //! Collapsible "GNSS gating": solution-type checkboxes, and the HDOP/VDOP gates and DOP scaling when the measurements have
+    //! those values, for gnss.filter, which Pose Graph SLAM and "Fuse trajectory with GNSS" share.
+    void gnss_filter_gui(GNSS& gnss)
+    {
+        const auto counts = gnss.count_filtered();
+        const size_t total = gnss.gnss_poses.size();
+        const std::string title =
+            "GNSS gating (accepted " + std::to_string(counts.accepted) + " / " + std::to_string(total) + ")###gnss_gating";
+        if (!ImGui::TreeNode(title.c_str()))
+            return;
 
-void ManualPoseGraphLoopClosure::Gui(
+        ImGui::Text("Solution types:");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("GGA fix quality of the measurements used for GNSS fusion; the others are left out");
+        constexpr std::pair<int, const char*> fix_types[] = {
+            { 4, "RTK fixed" }, { 5, "RTK float" }, { 2, "DGPS" }, { 1, "single" }, { 6, "dead reckoning" }
+        };
+        for (const auto& [code, name] : fix_types)
+        {
+            ImGui::SameLine();
+            bool is_accepted = gnss.filter.accepted_fix_quality.contains(code);
+            if (ImGui::Checkbox(name, &is_accepted))
+            {
+                if (is_accepted)
+                    gnss.filter.accepted_fix_quality.insert(code);
+                else
+                    gnss.filter.accepted_fix_quality.erase(code);
+            }
+        }
+
+        const auto gate = [](const char* label, std::optional<double>& max_dop, const char* tooltip)
+        {
+            bool enabled = max_dop.has_value();
+            if (ImGui::Checkbox(label, &enabled))
+                max_dop = enabled ? std::optional<double>(2.0) : std::nullopt;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", tooltip);
+            if (max_dop)
+            {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(ImGuiNumberWidth);
+                ImGui::InputDouble((std::string("##") + label).c_str(), &*max_dop, 0.0, 0.0, "%.2f");
+            }
+        };
+        // The DOP gates and DOP scaling need HDOP and VDOP; while any of them is on, measurements without both are removed.
+        // So they are shown only if the measurements have both values (VDOP comes from NMEA GSA).
+        if (counts.with_hdop > 0 && counts.without_vdop < total)
+        {
+            gate(
+                "Max HDOP",
+                gnss.filter.max_hdop,
+                "Leave out GNSS measurements with a larger HDOP.\n"
+                "DOP is unitless: horizontal position error ~ HDOP x receiver range error");
+            ImGui::SameLine();
+            gate(
+                "Max VDOP",
+                gnss.filter.max_vdop,
+                "Leave out GNSS measurements with a larger VDOP.\n"
+                "DOP is unitless: vertical position error ~ VDOP x receiver range error");
+
+            bool scaling = gnss.filter.dop_scaling.has_value();
+            if (ImGui::Checkbox("Scale covariance by DOP", &scaling))
+                gnss.filter.dop_scaling = scaling ? std::optional<GnssFilter::DopScaling>(GnssFilter::DopScaling{}) : std::nullopt;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "Observation sigma = range error x DOP: sigma_xy = horizontal x HDOP, sigma_z = vertical x VDOP.\n"
+                    "Off: every measurement has sigma 10 m in Pose Graph SLAM (weight 1 in 'Fuse trajectory with GNSS')");
+            if (gnss.filter.dop_scaling)
+            {
+                constexpr double min_range_error_m = 0.001;
+                ImGui::PushItemWidth(ImGuiNumberWidth);
+                ImGui::SameLine();
+                ImGui::InputDouble("horizontal [m]", &gnss.filter.dop_scaling->horizontal_m, 0.0, 0.0, "%.3f");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Range error for x and y: sigma_xy = this x HDOP. 10 m gives the unscaled weight at HDOP 1");
+                ImGui::SameLine();
+                ImGui::InputDouble("vertical [m]", &gnss.filter.dop_scaling->vertical_m, 0.0, 0.0, "%.3f");
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Range error for z: sigma_z = this x VDOP. 10 m gives the unscaled weight at VDOP 1");
+                ImGui::PopItemWidth();
+                gnss.filter.dop_scaling->horizontal_m = std::max(gnss.filter.dop_scaling->horizontal_m, min_range_error_m);
+                gnss.filter.dop_scaling->vertical_m = std::max(gnss.filter.dop_scaling->vertical_m, min_range_error_m);
+            }
+        }
+
+        if (gnss.filter.needs_dop() && counts.invalid_dop > 0)
+            ImGui::TextColored(
+                ImVec4(1.0f, 0.7f, 0.0f, 1.0f), "%zu of %zu measurements removed: no valid HDOP/VDOP", counts.invalid_dop, total);
+        ImGui::TreePop();
+    }
+
+} // namespace
+
+void manual_loop_closure_gui(
+    ManualPoseGraphLoopClosure& loop_closure,
     PointClouds& point_clouds_container,
     int& index_loop_closure_source,
     int& index_loop_closure_target,
@@ -302,14 +288,18 @@ void ManualPoseGraphLoopClosure::Gui(
     int num_edge_extended_before,
     int num_edge_extended_after)
 {
+    auto& edges = loop_closure.edges;
+    int& index_active_edge = loop_closure.index_active_edge;
+    auto& icp_uncertainty = loop_closure.icp_uncertainty;
+
     if (point_clouds_container.point_clouds.size() > 0)
     {
-        if (icp_all_edges_run.running)
+        if (loop_closure.icp_all_edges_run.running)
         {
-            icp_all_edges_step(point_clouds_container, num_edge_extended_before, num_edge_extended_after);
+            icp_all_edges_step(loop_closure, point_clouds_container, num_edge_extended_before, num_edge_extended_after);
         }
 
-        if (!manipulate_active_edge)
+        if (!loop_closure.manipulate_active_edge)
         {
             // suboptimal as distance is computed each frame!
             double distance = (point_clouds_container.point_clouds[index_loop_closure_target].m_pose.translation() -
@@ -358,29 +348,29 @@ void ManualPoseGraphLoopClosure::Gui(
 
             if (ImGui::Button("Add edge"))
             {
-                add_edge(point_clouds_container, index_loop_closure_source, index_loop_closure_target);
+                loop_closure.add_edge(point_clouds_container, index_loop_closure_source, index_loop_closure_target);
                 index_active_edge = edges.size() - 1;
-                icp_all_edges_count = 0;
-                icp_all_edges_run.running = false;
+                loop_closure.icp_all_edges_count = 0;
+                loop_closure.icp_all_edges_run.running = false;
             }
             ImGui::SameLine();
             ImGui::Text("(number of active edges: %zu)", edges.size());
 
-            if (!manipulate_active_edge)
+            if (!loop_closure.manipulate_active_edge)
             {
-                icp_all_edges_gui();
+                icp_all_edges_gui(loop_closure);
 
-                ImGui::BeginDisabled(icp_all_edges_run.running);
+                ImGui::BeginDisabled(loop_closure.icp_all_edges_run.running);
                 if (ImGui::Button("Compute Pose Graph SLAM"))
-                    compute_pose_graph_slam(point_clouds_container, gnss, gcps, cps);
+                    loop_closure.compute_pose_graph_slam(point_clouds_container, gnss, gcps, cps);
                 ImGui::EndDisabled();
 
                 ImGui::SameLine();
-                ImGui::Checkbox("Keep initial trajectory curvature", &keep_initial_trajectory_curvature);
+                ImGui::Checkbox("Keep initial trajectory curvature", &loop_closure.keep_initial_trajectory_curvature);
 
                 if (gnss.gnss_poses.size() > 0)
                 {
-                    ImGui::Checkbox("Use GNSS correspondences in Pose Graph SLAM", &use_gnss_correspondences);
+                    ImGui::Checkbox("Use GNSS correspondences in Pose Graph SLAM", &loop_closure.use_gnss_correspondences);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip(
                             "When off, loaded GNSS poses are still shown but do not contribute any observations "
@@ -395,27 +385,27 @@ void ManualPoseGraphLoopClosure::Gui(
                     ImGui::SetTooltip("position/rotational uncertainties");
 
                 ImGui::PushItemWidth(ImGuiNumberWidth);
-                ImGui::InputDouble("px_1", &motion_model_w_px_1_sigma_m, 0.0, 0.0, "%.4f");
+                ImGui::InputDouble("px_1", &loop_closure.motion_model_w_px_1_sigma_m, 0.0, 0.0, "%.4f");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(xText);
                 ImGui::SameLine();
-                ImGui::InputDouble("om_1", &motion_model_w_om_1_sigma_deg, 0.0, 0.0, "%.3f");
+                ImGui::InputDouble("om_1", &loop_closure.motion_model_w_om_1_sigma_deg, 0.0, 0.0, "%.3f");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(omText);
 
-                ImGui::InputDouble("py_1", &motion_model_w_py_1_sigma_m, 0.0, 0.0, "%.4f");
+                ImGui::InputDouble("py_1", &loop_closure.motion_model_w_py_1_sigma_m, 0.0, 0.0, "%.4f");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(yText);
                 ImGui::SameLine();
-                ImGui::InputDouble("fi_1", &motion_model_w_fi_1_sigma_deg, 0.0, 0.0, "%.3f");
+                ImGui::InputDouble("fi_1", &loop_closure.motion_model_w_fi_1_sigma_deg, 0.0, 0.0, "%.3f");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(fiText);
 
-                ImGui::InputDouble("pz_1", &motion_model_w_pz_1_sigma_m, 0.0, 0.0, "%.4f");
+                ImGui::InputDouble("pz_1", &loop_closure.motion_model_w_pz_1_sigma_m, 0.0, 0.0, "%.4f");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(zText);
                 ImGui::SameLine();
-                ImGui::InputDouble("ka_1", &motion_model_w_ka_1_sigma_deg, 0.0, 0.0, "%.3f");
+                ImGui::InputDouble("ka_1", &loop_closure.motion_model_w_ka_1_sigma_deg, 0.0, 0.0, "%.3f");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(kaText);
 
@@ -424,50 +414,60 @@ void ManualPoseGraphLoopClosure::Gui(
 
                 if (ImGui::Button("Fuse trajectory with GNSS (trajectory is rigid)"))
                 {
-                    FuseTrajectoryWithGNSS(point_clouds_container, gnss);
+                    loop_closure.FuseTrajectoryWithGNSS(point_clouds_container, gnss);
                 }
 
                 if (ImGui::Button("Fuse trajectory with TUM (trajectory is rigid)"))
                 {
-                    FuseTrajectoryWithTUM(point_clouds_container, tum);
+                    loop_closure.FuseTrajectoryWithTUM(point_clouds_container, tum);
                 }
             }
         }
 
         if (edges.size() > 0)
-            ImGui::Checkbox("Manipulate active edge", &manipulate_active_edge);
+            ImGui::Checkbox("Manipulate active edge", &loop_closure.manipulate_active_edge);
 
-        if (edges.size() > 0 && manipulate_active_edge)
+        if (edges.size() > 0 && loop_closure.manipulate_active_edge)
         {
             ImGui::SameLine();
-            bool prev_gizmo = gizmo;
-            ImGui::Checkbox("Gizmo", &gizmo);
+            bool prev_gizmo = loop_closure.gizmo;
+            ImGui::Checkbox("Gizmo", &loop_closure.gizmo);
 
-            if (!gizmo)
+            if (!loop_closure.gizmo)
             {
                 if (ImGui::Button("ICP"))
-                    run_icp(
-                        point_clouds_container, index_active_edge, search_radious, 10, num_edge_extended_before, num_edge_extended_after);
+                    loop_closure.run_icp(
+                        point_clouds_container,
+                        index_active_edge,
+                        loop_closure.search_radious,
+                        10,
+                        num_edge_extended_before,
+                        num_edge_extended_after);
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(ImGuiNumberWidth);
-                ImGui::InputDouble("Search_radius [m]", &search_radious);
-                if (search_radious < 0.01)
-                    search_radious = 0.01;
+                ImGui::InputDouble("Search_radius [m]", &loop_closure.search_radious);
+                if (loop_closure.search_radious < 0.01)
+                    loop_closure.search_radious = 0.01;
 
                 if (ImGui::Button("ICP (2.0)"))
-                    run_icp(point_clouds_container, index_active_edge, 2.0, 30, num_edge_extended_before, num_edge_extended_after);
+                    loop_closure.run_icp(
+                        point_clouds_container, index_active_edge, 2.0, 30, num_edge_extended_before, num_edge_extended_after);
                 ImGui::SameLine();
                 if (ImGui::Button("ICP (1.0)"))
-                    run_icp(point_clouds_container, index_active_edge, 1.0, 30, num_edge_extended_before, num_edge_extended_after);
+                    loop_closure.run_icp(
+                        point_clouds_container, index_active_edge, 1.0, 30, num_edge_extended_before, num_edge_extended_after);
                 ImGui::SameLine();
                 if (ImGui::Button("ICP (0.5)"))
-                    run_icp(point_clouds_container, index_active_edge, 0.5, 30, num_edge_extended_before, num_edge_extended_after);
+                    loop_closure.run_icp(
+                        point_clouds_container, index_active_edge, 0.5, 30, num_edge_extended_before, num_edge_extended_after);
                 ImGui::SameLine();
                 if (ImGui::Button("ICP (0.25)"))
-                    run_icp(point_clouds_container, index_active_edge, 0.25, 30, num_edge_extended_before, num_edge_extended_after);
+                    loop_closure.run_icp(
+                        point_clouds_container, index_active_edge, 0.25, 30, num_edge_extended_before, num_edge_extended_after);
                 ImGui::SameLine();
                 if (ImGui::Button("ICP (0.1)"))
-                    run_icp(point_clouds_container, index_active_edge, 0.1, 30, num_edge_extended_before, num_edge_extended_after);
+                    loop_closure.run_icp(
+                        point_clouds_container, index_active_edge, 0.1, 30, num_edge_extended_before, num_edge_extended_after);
                 const char* const icp_uncertainty_methods[] = { "point-to-point", "point-to-plane", "ICP Monte Carlo" };
                 int method = static_cast<int>(icp_uncertainty.method);
                 ImGui::PushItemWidth(ImGuiNumberWidth * 2);
@@ -480,8 +480,8 @@ void ManualPoseGraphLoopClosure::Gui(
                         "edges, not as absolute accuracy.\n"
                         "ICP Monte Carlo: covariance of the results of the edge's ICP (30 iterations) run 'runs' times, each from\n"
                         "the current relative pose plus a random offset up to the start offsets. Takes time.");
-                icp_uncertainty.method = static_cast<IcpUncertaintyMethod>(method);
-                const bool monte_carlo = icp_uncertainty.method == IcpUncertaintyMethod::MonteCarlo;
+                icp_uncertainty.method = static_cast<ManualPoseGraphLoopClosure::IcpUncertaintyMethod>(method);
+                const bool monte_carlo = icp_uncertainty.method == ManualPoseGraphLoopClosure::IcpUncertaintyMethod::MonteCarlo;
 
                 ImGui::PushItemWidth(ImGuiNumberWidth);
                 if (monte_carlo)
@@ -512,7 +512,7 @@ void ManualPoseGraphLoopClosure::Gui(
                     icp_uncertainty_label,
                     sizeof(icp_uncertainty_label),
                     "Calculate ICP uncertainty for search radius %.3f m###icp_uncertainty",
-                    search_radious);
+                    loop_closure.search_radious);
                 if (ImGui::Button(icp_uncertainty_label))
                 {
                     icp_uncertainty.computed_method = icp_uncertainty.method;
@@ -520,10 +520,10 @@ void ManualPoseGraphLoopClosure::Gui(
                     icp_uncertainty.relative_pose = edges[index_active_edge].relative_pose_tb;
                     if (monte_carlo)
                     {
-                        icp_uncertainty.spread = compute_icp_montecarlo(
+                        icp_uncertainty.spread = loop_closure.compute_icp_montecarlo(
                             point_clouds_container,
                             index_active_edge,
-                            search_radious,
+                            loop_closure.search_radious,
                             30,
                             num_edge_extended_before,
                             num_edge_extended_after,
@@ -533,18 +533,20 @@ void ManualPoseGraphLoopClosure::Gui(
                     }
                     else
                     {
-                        icp_uncertainty.residuals = compute_icp_uncertainty(
-                                                        point_clouds_container,
-                                                        index_active_edge,
-                                                        search_radious,
-                                                        num_edge_extended_before,
-                                                        num_edge_extended_after,
-                                                        icp_uncertainty.method == IcpUncertaintyMethod::PointToPlane)
-                                                        .second;
+                        icp_uncertainty.residuals =
+                            loop_closure
+                                .compute_icp_uncertainty(
+                                    point_clouds_container,
+                                    index_active_edge,
+                                    loop_closure.search_radious,
+                                    num_edge_extended_before,
+                                    num_edge_extended_after,
+                                    icp_uncertainty.method == ManualPoseGraphLoopClosure::IcpUncertaintyMethod::PointToPlane)
+                                .second;
                     }
                 }
 
-                if (icp_uncertainty_is_current() && !monte_carlo)
+                if (loop_closure.icp_uncertainty_is_current() && !monte_carlo)
                 {
                     const IcpResidualStatistics& r = icp_uncertainty.residuals;
                     if (ImGui::BeginTable("residuals", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit))
@@ -577,7 +579,7 @@ void ManualPoseGraphLoopClosure::Gui(
                     covariance_table("covariance", r.covariance);
                 }
 
-                if (icp_uncertainty_is_current() && monte_carlo)
+                if (loop_closure.icp_uncertainty_is_current() && monte_carlo)
                 {
                     const IcpSpread& spread = icp_uncertainty.spread;
                     ImGui::Text("%d of %d runs converged", spread.number_of_converged_runs, spread.number_of_runs);
@@ -814,7 +816,7 @@ void ManualPoseGraphLoopClosure::Gui(
 
             // N / P: next / previous active edge, unless a text field is being edited.
             const ImGuiIO& io = ImGui::GetIO();
-            if (edge_hotkeys && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeyShift)
+            if (loop_closure.edge_hotkeys && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeyShift)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_N) && index_active_edge + 1 < static_cast<int>(edges.size()))
                     index_active_edge++;
@@ -849,20 +851,20 @@ void ManualPoseGraphLoopClosure::Gui(
 
                     if (ImGui::Button(("Remove##" + std::to_string(i)).c_str()))
                     {
-                        gizmo = false;
+                        loop_closure.gizmo = false;
 
-                        std::vector<Edge> new_edges;
+                        std::vector<ManualPoseGraphLoopClosure::Edge> new_edges;
                         for (int ni = 0; ni < edges.size(); ni++)
                         {
                             if (i != ni)
                                 new_edges.push_back(edges[ni]);
                         }
                         edges = new_edges;
-                        icp_all_edges_count = 0;
-                        icp_all_edges_run.running = false;
+                        loop_closure.icp_all_edges_count = 0;
+                        loop_closure.icp_all_edges_run.running = false;
 
                         index_active_edge = edges.empty() ? 0 : std::min(index_active_edge, static_cast<int>(edges.size()) - 1);
-                        manipulate_active_edge = !edges.empty();
+                        loop_closure.manipulate_active_edge = !edges.empty();
                         if (i == edges.size())
                             break;
                     }
@@ -907,7 +909,7 @@ void ManualPoseGraphLoopClosure::Gui(
             }
             ImGui::EndChild();
 
-            if (!edges.empty() && (prev_gizmo != gizmo || prev_index_active_edge != index_active_edge))
+            if (!edges.empty() && (prev_gizmo != loop_closure.gizmo || prev_index_active_edge != index_active_edge))
             {
                 HDMAPPING_ASSERT(index_active_edge >= 0 && index_active_edge < static_cast<int>(edges.size()));
                 auto m_to = point_clouds_container.point_clouds[edges[index_active_edge].index_from].m_pose *
@@ -933,5 +935,3 @@ void ManualPoseGraphLoopClosure::Gui(
         }
     }
 }
-
-#endif

@@ -197,7 +197,8 @@ TEST_CASE("Ros1BagFileWriter -> Ros1BagFileReader: canonical layout and IMU roun
             p.z = 1.5f;
             p.intensity = static_cast<float>(i % 200);
             p.ring = static_cast<uint16_t>(i % 64);
-            p.timestamp = t0 + 0.1 * static_cast<double>(c) + 1e-4 * static_cast<double>(i / 64);
+            const auto groupIndex = i / 64;
+            p.timestamp = t0 + 0.1 * static_cast<double>(c) + 1e-4 * static_cast<double>(groupIndex);
             clouds[c].push_back(p);
         }
     }

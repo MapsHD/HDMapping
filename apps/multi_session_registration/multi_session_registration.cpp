@@ -1101,8 +1101,10 @@ void undoRedoButtons()
 // other scan's points and the ground-truth scan's points trimmed to that scan's bounding box
 // (so a large ground-truth cloud doesn't drag in unrelated overlapping geometry), and returns
 // true. Returns false if neither/both sessions are ground truth -- caller handles that case.
-bool ground_truth_icp_source_target(std::vector<Eigen::Vector3d>& source_out, std::vector<Eigen::Vector3d>& target_out)
+// swapped_out: the ground truth is the edge's "to" scan, so ICP needs the inverse of the edge's relative pose.
+bool ground_truth_icp_source_target(std::vector<Eigen::Vector3d>& source_out, std::vector<Eigen::Vector3d>& target_out, bool& swapped_out)
 {
+    swapped_out = false;
     bool is_with_ground_truth = sessions.at(edges[index_active_edge].session_id_from).is_ground_truth ||
         sessions.at(edges[index_active_edge].session_id_to).is_ground_truth;
 
@@ -1127,6 +1129,7 @@ bool ground_truth_icp_source_target(std::vector<Eigen::Vector3d>& source_out, st
         index_session_to = edges[index_active_edge].session_id_from;
         index_from = edges[index_active_edge].index_to;
         index_to = edges[index_active_edge].index_from;
+        swapped_out = true;
     }
 
     double x_min = 1000000000000.0;
@@ -1198,7 +1201,8 @@ void icp_active_edge(float search_radius, int number_of_iterations = 30)
     std::vector<Eigen::Vector3d> source;
     std::vector<Eigen::Vector3d> target;
 
-    if (!ground_truth_icp_source_target(source, target))
+    bool swapped = false;
+    if (!ground_truth_icp_source_target(source, target, swapped))
     {
         source = sessions.at(edges[index_active_edge].session_id_to)
                      .point_clouds_container.point_clouds[edges[index_active_edge].index_to]
@@ -1207,9 +1211,11 @@ void icp_active_edge(float search_radius, int number_of_iterations = 30)
                      .point_clouds_container.point_clouds[edges[index_active_edge].index_from]
                      .points_local;
     }
+    if (swapped)
+        m_pose = m_pose.inverse();
 
     if (icp.compute(source, target, search_radius, number_of_iterations, m_pose))
-        edges[index_active_edge].relative_pose_tb = pose_tait_bryan_from_affine_matrix(m_pose);
+        edges[index_active_edge].relative_pose_tb = pose_tait_bryan_from_affine_matrix(swapped ? m_pose.inverse() : m_pose);
 }
 
 void on_loop_closure_gui_open()
@@ -1841,14 +1847,18 @@ void loop_closure_gui()
                             std::vector<Eigen::Vector3d> source;
                             std::vector<Eigen::Vector3d> target;
 
-                            if (ground_truth_icp_source_target(source, target))
+                            bool swapped = false;
+                            if (ground_truth_icp_source_target(source, target, swapped))
                             {
                                 int number_of_iterations = 10;
                                 PairWiseICP icp;
                                 auto m_pose = affine_matrix_from_pose_tait_bryan(edges[index_active_edge].relative_pose_tb);
+                                if (swapped)
+                                    m_pose = m_pose.inverse();
 
                                 if (icp.compute(source, target, search_radius, number_of_iterations, m_pose))
-                                    edges[index_active_edge].relative_pose_tb = pose_tait_bryan_from_affine_matrix(m_pose);
+                                    edges[index_active_edge].relative_pose_tb =
+                                        pose_tait_bryan_from_affine_matrix(swapped ? m_pose.inverse() : m_pose);
                             }
                             else
                             {

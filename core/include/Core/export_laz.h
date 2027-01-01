@@ -11,6 +11,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <Eigen/Eigen>
@@ -148,35 +149,39 @@ public:
         return true;
     }
 
+    //! Finishes the file. False if LASzip reports an error, e.g. because the disk is full (not for .las).
     bool close()
     {
         if (!writer_)
             return true;
 
+        // LASzip crashes if a writer that failed to close is closed again, so the destructor must not see it.
+        const laszip_POINTER writer = std::exchange(writer_, nullptr);
+        point_ = nullptr;
+
         laszip_I64 p_count = 0;
-        if (laszip_get_point_count(writer_, &p_count))
+        bool ok = true;
+        if (laszip_get_point_count(writer, &p_count))
         {
             fprintf(stderr, "DLL ERROR: getting point count\n");
-            return false;
+            ok = false;
         }
 
-        fprintf(stderr, "successfully written %lld points\n", p_count);
-
-        if (laszip_close_writer(writer_))
+        if (laszip_close_writer(writer))
         {
             fprintf(stderr, "DLL ERROR: closing laszip writer\n");
-            return false;
+            ok = false;
         }
 
-        if (laszip_destroy(writer_))
+        if (laszip_destroy(writer))
         {
             fprintf(stderr, "DLL ERROR: destroying laszip writer\n");
-            return false;
+            ok = false;
         }
 
-        writer_ = nullptr;
-        point_ = nullptr;
-        return true;
+        if (ok)
+            fprintf(stderr, "successfully written %lld points\n", p_count);
+        return ok;
     }
 
 private:

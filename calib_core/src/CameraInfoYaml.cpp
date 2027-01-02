@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -84,6 +85,23 @@ namespace
         return models;
     }
 } // namespace
+
+bool parseYamlImageDimension(const std::string& value, int& dimension)
+{
+    const auto comment = value.find('#');
+    if (comment != std::string::npos && comment > 0 && value[comment - 1] != ' ' && value[comment - 1] != '\t')
+        return false;
+    auto number = trim(value.substr(0, comment));
+    if (number.starts_with('+'))
+        number.erase(0, 1);
+    const char* end = number.data() + number.size();
+    int parsed = 0;
+    const auto result = std::from_chars(number.data(), end, parsed);
+    if (result.ec != std::errc{} || result.ptr != end || parsed <= 0)
+        return false;
+    dimension = parsed;
+    return true;
+}
 
 bool loadCameraInfoYaml(const std::string& path, Intrinsics& K)
 {

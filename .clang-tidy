@@ -9,7 +9,6 @@ Checks: >-
   -bugprone-float-loop-counter,
   -bugprone-implicit-widening-of-multiplication-result,
   -bugprone-incorrect-roundings,
-  -bugprone-integer-division,
   -bugprone-macro-parentheses,
   -bugprone-misplaced-widening-cast,
   -bugprone-narrowing-conversions,

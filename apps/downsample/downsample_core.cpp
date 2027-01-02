@@ -216,7 +216,7 @@ static void to_record(const laszip_point& p, bool extended, Record& r)
         r.classification = p.classification;
         r.flags = static_cast<uint8_t>(direction_edge | (p.synthetic_flag << 2) | (p.keypoint_flag << 3) | (p.withheld_flag << 4));
         r.scanner_channel = 0;
-        r.scan_angle = p.scan_angle_rank;
+        r.scan_angle = p.scan_angle_rank; // NOLINT(bugprone-signed-char-misuse) LAS scan angles can be negative.
     }
 }
 

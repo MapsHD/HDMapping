@@ -154,6 +154,9 @@ namespace calib
     //!       so this conversion is needed at the file-I/O boundary either way.
     void omFiKaFromMat3(const Eigen::Matrix3f& R, float& om_deg, float& fi_deg, float& ka_deg);
 
+    //! Read a positive image width or height from an OpenCV YAML scalar.
+    bool parseYamlImageDimension(const std::string& value, int& dimension);
+
     //! Load intrinsics from a camera_info.yaml in the flat layout
     //! insta360-to-images and insta360-test-calib write: top-level `width`,
     //! `height`, `fx`, `fy`, `cx`, `cy`, [`xi`,] and a `distortion` flow

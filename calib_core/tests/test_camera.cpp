@@ -501,6 +501,23 @@ TEST_CASE("CameraIdentity::empty: model/firmware alone do not count")
     CHECK(id.empty());
 }
 
+TEST_CASE("OpenCV YAML image dimensions must be positive integers")
+{
+    int dimension = 0;
+    REQUIRE(parseYamlImageDimension(" 1920 # pixels\r", dimension));
+    CHECK(dimension == 1920);
+    REQUIRE(parseYamlImageDimension("1080", dimension));
+    CHECK(dimension == 1080);
+    REQUIRE(parseYamlImageDimension(" +720\r", dimension));
+    CHECK(dimension == 720);
+
+    for (const char* value : { "192O", "108O", "192#0", "12.5", "0", "-1", "", " # missing", "999999999999999999999" })
+    {
+        CAPTURE(std::string(value));
+        CHECK_FALSE(parseYamlImageDimension(value, dimension));
+    }
+}
+
 // ── loadCameraInfoYaml ────────────────────────────────────────────────────────
 
 namespace

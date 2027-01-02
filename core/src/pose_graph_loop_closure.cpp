@@ -964,6 +964,16 @@ void PoseGraphLoopClosure::graph_slam(PointClouds& point_clouds_container, GNSS&
     std::cout << "Compute Pose Graph SLAM FINISHED" << std::endl;
 }
 
+void PoseGraphLoopClosure::compute_pose_graph_slam(
+    PointClouds& point_clouds_container, GNSS& gnss, GroundControlPoints& gcps, ControlPoints& cps)
+{
+    if (keep_initial_trajectory_curvature)
+        set_initial_poses_as_motion_model(point_clouds_container);
+    else
+        set_current_poses_as_motion_model(point_clouds_container);
+    graph_slam(point_clouds_container, gnss, gcps, cps);
+}
+
 void PoseGraphLoopClosure::FuseTrajectoryWithGNSS(PointClouds& point_clouds_container, GNSS& gnss)
 {
     log_accepted_gnss(gnss);

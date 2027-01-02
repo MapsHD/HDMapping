@@ -15,6 +15,7 @@
 
 #include <Eigen/Eigen>
 
+#include <Core/gui_constants.h>
 #include <Core/registration_plane_feature.h>
 #include <Core/structures.h>
 
@@ -31,13 +32,6 @@ using raylib_widgets::ShowMainDockSpace;
 
 constexpr float DEG_TO_RAD = M_PI / 180.0f;
 constexpr float RAD_TO_DEG = 180.0f / M_PI;
-constexpr float ImGuiNumberWidth = 120.0f;
-constexpr const char* omText = "Roll (left/right)";
-constexpr const char* fiText = "Pitch (up/down)";
-constexpr const char* kaText = "Yaw (turning left/right)";
-constexpr const char* xText = "Longitudinal (forward/backward)";
-constexpr const char* yText = "Lateral (left/right)";
-constexpr const char* zText = "Vertical (up/down)";
 
 // GLUT mouse codes, so mouse() keeps its GLUT-callback shape.
 constexpr int GLUT_LEFT_BUTTON = 0;

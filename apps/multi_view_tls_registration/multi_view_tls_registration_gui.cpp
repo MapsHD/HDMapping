@@ -38,12 +38,14 @@
 
 #include <Core/cloud_accumulator.hpp>
 #include <Core/control_point_importer.h>
+#include <Core/core_gui.h>
 #include <Core/e57_utils.h>
 #include <Core/export_laz.h>
 #include <Core/fmt_filesystem.hpp>
 #include <Core/georeferenced_export.h>
 #include <Core/gnss.h>
 #include <Core/gnss_filter_json.h>
+#include <Core/gui_constants.h>
 #include <Core/icp.h>
 #include <Core/lidar_constraints_panel.h>
 #include <Core/lidar_constraints_view.h>
@@ -162,17 +164,7 @@ using raylib_widgets::ShowMainDockSpace;
 const float DEG_TO_RAD = M_PI / 180.0f;
 const float RAD_TO_DEG = 180.0f / M_PI;
 
-const ImVec4 orangeBorder(1.0f, 0.5f, 0.0f, 1.0f);
-
 const std::string out_fn = "Output file name";
-
-constexpr float ImGuiNumberWidth = 120.0f;
-constexpr const char* omText = "Roll (left/right)";
-constexpr const char* fiText = "Pitch (up/down)";
-constexpr const char* kaText = "Yaw (turning left/right)";
-constexpr const char* xText = "Longitudinal (forward/backward)";
-constexpr const char* yText = "Lateral (left/right)";
-constexpr const char* zText = "Vertical (up/down)";
 
 const uint32_t window_width = 1600;
 const uint32_t window_height = 900;
@@ -2398,7 +2390,8 @@ void loop_closure_gui()
 
         int prev_index_active_edge = session.pose_graph_loop_closure.index_active_edge;
         session.pose_graph_loop_closure.edge_hotkeys = !bow_preview_takes_edge_hotkeys();
-        session.pose_graph_loop_closure.Gui(
+        manual_loop_closure_gui(
+            session.pose_graph_loop_closure,
             session.point_clouds_container,
             index_loop_closure_source,
             index_loop_closure_target,
@@ -5705,12 +5698,13 @@ void display()
 
     if (session.control_points.is_imgui)
     {
-        session.control_points.imgui(
+        control_points_gui(
+            session.control_points,
             session.point_clouds_container,
             Eigen::Vector3f(
                 app_state.camera.euler.rotationCenter.x, app_state.camera.euler.rotationCenter.y, app_state.camera.euler.rotationCenter.z));
 
-        // Appends to the same "Control Point" window ControlPoints::imgui() just built.
+        // Appends to the same "Control Point" window control_points_gui() just built.
         if (session.control_points.is_imgui)
         {
             if (ImGui::Begin("Control Point", &session.control_points.is_imgui))
@@ -5742,9 +5736,9 @@ void display()
 
     if (session.ground_control_points.is_imgui)
     {
-        session.ground_control_points.imgui(session.point_clouds_container);
+        ground_control_points_gui(session.ground_control_points, session.point_clouds_container);
 
-        // Appends to the same "Ground Control Point" window GroundControlPoints::imgui() just built.
+        // Appends to the same "Ground Control Point" window ground_control_points_gui() just built.
         if (session.ground_control_points.is_imgui)
         {
             if (ImGui::Begin("Ground Control Point", &session.ground_control_points.is_imgui))

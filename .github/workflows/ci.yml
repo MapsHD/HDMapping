@@ -40,7 +40,8 @@ jobs:
       - name: Configure compilation database
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DHD_CPU_OPTIMIZATION=GENERIC \
-            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DBUILD_TESTING=ON -DBUILD_WITH_CLI_TOOLS=ON
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON -DBUILD_TESTING=ON -DBUILD_WITH_CLI_TOOLS=ON \
+            -DBUILD_WITH_UTILITY_APPLICATION=ON
       - name: Check project sources and headers
         shell: bash
         run: |

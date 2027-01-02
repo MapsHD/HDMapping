@@ -648,10 +648,15 @@ static bool parseOpenCVYaml(const char* path, Intrinsics& K, int& imgW, int& img
             else
             {
                 active = nullptr;
-                if (trimmed.rfind("image_width:", 0) == 0)
-                    imgW = std::atoi(trimmed.c_str() + 12);
-                else if (trimmed.rfind("image_height:", 0) == 0)
-                    imgH = std::atoi(trimmed.c_str() + 13);
+                if (trimmed.rfind("image_width:", 0) == 0 || trimmed.rfind("image_height:", 0) == 0)
+                {
+                    const auto key = trimmed.substr(0, trimmed.find(':'));
+                    if (!calib::parseYamlImageDimension(trimmed.substr(key.size() + 1), key == "image_width" ? imgW : imgH))
+                    {
+                        err = key + " must be a positive integer";
+                        return false;
+                    }
+                }
                 else if (trimmed.rfind("distortion_model:", 0) == 0)
                 {
                     for (char c : trimmed.substr(17))

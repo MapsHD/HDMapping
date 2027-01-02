@@ -1726,13 +1726,6 @@ void pose_graph_slam_gui()
         ImGui::RadioButton("Optimize point to projection onto plane source to target (Lie-algebra left Jacobian)", &PGSpwmtSelection, 10);
         ImGui::RadioButton("Optimize point to projection onto plane source to target (Lie-algebra right Jacobian)", &PGSpwmtSelection, 11);
 
-#ifdef WITH_PCL
-        ImGui::Separator();
-        ImGui::Text("Method for pair wise matching (with PCL):");
-        ImGui::RadioButton("Optimize with PCL (NDT based pair wise matching)", &PGSpwmtSelection, 12);
-        ImGui::RadioButton("Optimize with PCL (ICP based pair wise matching)", &PGSpwmtSelection, 13);
-#endif
-
         // tls_registration.pose_graph_slam.set_all_to_false();
         tls_registration.pose_graph_slam.is_ndt = (PGSpwmtSelection == 0);
         tls_registration.pose_graph_slam.is_optimization_point_to_point_source_to_target = (PGSpwmtSelection == 1);
@@ -1774,33 +1767,6 @@ void pose_graph_slam_gui()
             // spdlog::info("mean uncertainty impact: " << mui << " rms_initial: " << rms_initial << " rms_final: " << rms_final <<
             // std::endl;
         }
-
-#if WITH_GTSAM
-        if (ImGui::Button("Optimize with GTSAM"))
-        {
-            ImGui::Separator();
-            ImGui::Text("With GTSAM:");
-            tls_registration.pose_graph_slam.ndt_bucket_size[0] = tls_registration.ndt.bucket_size[0];
-            tls_registration.pose_graph_slam.ndt_bucket_size[1] = tls_registration.ndt.bucket_size[1];
-            tls_registration.pose_graph_slam.ndt_bucket_size[2] = tls_registration.ndt.bucket_size[2];
-            double rms_initial = 0.0;
-            double rms_final = 0.0;
-            double mui = 0.0;
-            tls_registration.pose_graph_slam.optimize_with_GTSAM(session.point_clouds_container);
-            // spdlog::info("mean uncertainty impact: " << mui << " rms_initial: " << rms_initial << " rms_final: " << rms_final <<
-            // std::endl;
-        }
-#endif
-
-#if WITH_MANIF
-        ImGui::Separator();
-        ImGui::Text("With MANIF:");
-        if (ImGui::Button("Optimize with manif (a small header-only library for Lie theory)"))
-        {
-            tls_registration.pose_graph_slam.optimize_with_manif(session.point_clouds_container);
-            spdlog::info("Optimize with manif (a small header-only library for Lie theory) DONE" << std::endl;
-        }
-#endif
     }
 
     ImGui::End();
